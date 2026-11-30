@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Disc3 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 
 import { AlbumGrid, AlbumGridSkeleton, type AlbumTile } from "~/components/library/album-grid";
@@ -52,6 +53,7 @@ export function HomeView({ isAdmin }: { isAdmin: boolean }) {
       <Page>
         {isAdmin ? (
           <Empty
+            icon={Disc3}
             action={
               <Button asChild variant="brand">
                 <Link href="/admin/libraries">Add a library</Link>
@@ -61,7 +63,7 @@ export function HomeView({ isAdmin }: { isAdmin: boolean }) {
             The crate is empty. Point it at a folder of music and it fills itself.
           </Empty>
         ) : (
-          <Empty>The crate is empty. Ask whoever runs this server for a library.</Empty>
+          <Empty icon={Disc3}>The crate is empty. Ask whoever runs this server for a library.</Empty>
         )}
       </Page>
     );

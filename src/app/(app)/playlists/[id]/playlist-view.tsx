@@ -4,15 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Copy,
-  Image as ImageIcon,
-  Info,
-  ListEnd,
-  MoreHorizontal,
-  Pencil,
-  Pin,
-} from "lucide-react";
+import { Copy, Image as ImageIcon, Info, ListEnd, ListMusic, MoreHorizontal, Pencil, Pin } from "lucide-react";
 import { toast } from "sonner";
 
 import { Cover } from "~/components/library/cover";
@@ -225,7 +217,7 @@ export function PlaylistView({ id }: { id: number }) {
             from={from}
           />
         ) : (
-          <Empty>
+          <Empty icon={ListMusic}>
             {data.canEdit
               ? "No tracks yet. Add some from any track's menu."
               : "No tracks."}

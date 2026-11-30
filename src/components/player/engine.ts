@@ -337,6 +337,7 @@ export function usePlayerEngine() {
 
   const onBack = useEffectEvent(back);
   const onSeek = useEffectEvent(seek);
+  const onSeekBy = useEffectEvent(seekBy);
   // A media key on the last track leaves it playing, like the key on the deck, which is switched off there.
   const onSkip = useEffectEvent(() => {
     const { index, queue, repeat } = usePlayer.getState();
@@ -357,7 +358,26 @@ export function usePlayerEngine() {
     navigator.mediaSession.setActionHandler("seekto", ({ seekTime }) => {
       if (seekTime !== undefined) onSeek(seekTime);
     });
-  }, [track]);
+    // The lock screen, Control Center and headphones play and pause the queue, not whichever element they last saw,
+    // which with two decks for crossfading may be the spare.
+    navigator.mediaSession.setActionHandler("play", () => setPlaying(true));
+    navigator.mediaSession.setActionHandler("pause", () => setPlaying(false));
+    navigator.mediaSession.setActionHandler("seekbackward", ({ seekOffset }) => onSeekBy(-(seekOffset ?? 10)));
+    navigator.mediaSession.setActionHandler("seekforward", ({ seekOffset }) => onSeekBy(seekOffset ?? 10));
+  }, [track, setPlaying]);
+  // What the system shows: playing or paused, and where the track is, so its scrubber moves on its own and agrees with ours.
+  useEffect(() => {
+    if (!("mediaSession" in navigator)) return;
+    navigator.mediaSession.playbackState = track ? (playing ? "playing" : "paused") : "none";
+  }, [track, playing]);
+  useEffect(() => {
+    if (!("mediaSession" in navigator) || !track || !(duration > 0)) return;
+    try {
+      navigator.mediaSession.setPositionState({ duration, position: Math.min(Math.max(time, 0), duration), playbackRate: 1 });
+    } catch {
+      // Safari refuses a position a moment past the end while a track hands over; the next tick puts it right.
+    }
+  }, [track, duration, time]);
 
   // While something plays, the browser tab is named after it. The page's own title is kept for when it stops, and
   // put under the track again whenever the page changes it.

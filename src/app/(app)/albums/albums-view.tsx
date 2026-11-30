@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Disc3, History } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 
@@ -66,9 +67,10 @@ export function AlbumsView({ isAdmin }: { isAdmin: boolean }) {
         <LoadError error={albums.error} />
       ) : items.length === 0 ? (
         byPlays ? (
-          <Empty>Nothing played yet. This fills in as you listen.</Empty>
+          <Empty icon={History}>Nothing played yet. This fills in as you listen.</Empty>
         ) : isAdmin ? (
           <Empty
+            icon={Disc3}
             action={
               <Button asChild variant="brand">
                 <Link href="/admin/libraries">Add a library</Link>
@@ -78,7 +80,7 @@ export function AlbumsView({ isAdmin }: { isAdmin: boolean }) {
             The crate is empty. Point it at a folder of music and it fills itself.
           </Empty>
         ) : (
-          <Empty>The crate is empty. Ask whoever runs this server for a library.</Empty>
+          <Empty icon={Disc3}>The crate is empty. Ask whoever runs this server for a library.</Empty>
         )
       ) : (
         <div className={cn("transition-opacity", albums.isPlaceholderData && "opacity-60")}>

@@ -1,6 +1,6 @@
 "use client";
 
-import { Pause, Play } from "lucide-react";
+import { Pause, Play, Shuffle } from "lucide-react";
 
 import { usePlayer, usePlayingFrom } from "~/components/player/store";
 import { Button } from "~/components/ui/button";
@@ -26,6 +26,25 @@ export function PlayKey({ from, tracks, size, compact = false, className }: { fr
     >
       {sounding ? <Pause className="fill-current" /> : <Play className="fill-current" />}
       {compact ? null : sounding ? "Pause" : "Play"}
+    </Button>
+  );
+}
+
+/**
+ * Plays a whole list in a random order, turning the queue's shuffle on as the
+ * deck's Shuffle key would. Sits beside `PlayKey`. `iconOnlyOnPhone` keeps its
+ * sign alone on a phone, as the keys under a record's name do.
+ */
+export function ShuffleKey({ from, tracks, size, iconOnlyOnPhone = false }: { from: string; tracks: WebTrack[]; size?: "sm"; iconOnlyOnPhone?: boolean }) {
+  const shuffle = () => {
+    const player = usePlayer.getState();
+    if (player.lineup === null) player.toggleShuffle();
+    player.play(tracks, undefined, from);
+  };
+  return (
+    <Button variant="secondary" size={size} disabled={!tracks.length} onClick={shuffle} aria-label={iconOnlyOnPhone ? "Shuffle" : undefined}>
+      <Shuffle />
+      <span className={cn(iconOnlyOnPhone && "max-sm:sr-only")}>Shuffle</span>
     </Button>
   );
 }

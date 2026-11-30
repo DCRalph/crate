@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Search, SearchX } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
@@ -34,7 +35,7 @@ export function SearchView() {
   if (!query) {
     return (
       <Page>
-        <Empty>Search for an artist, album, playlist or track.</Empty>
+        <Empty icon={Search}>Search for an artist, album, playlist or track.</Empty>
       </Page>
     );
   }
@@ -59,7 +60,7 @@ export function SearchView() {
   if (nothing) {
     return (
       <Page>
-        <Empty>Nothing in the crate for &quot;{query}&quot;. Try fewer words.</Empty>
+        <Empty icon={SearchX}>Nothing in the crate for “{query}”. Try fewer words.</Empty>
       </Page>
     );
   }

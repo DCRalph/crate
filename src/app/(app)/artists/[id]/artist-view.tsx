@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { AlbumGrid, AlbumGridSkeleton } from "~/components/library/album-grid";
-import { PlayKey } from "~/components/library/play-key";
+import { PlayKey, ShuffleKey } from "~/components/library/play-key";
 import { TrackTable } from "~/components/library/track-table";
 import { PageCrumb } from "~/components/shell/crumb";
 import { Page } from "~/components/shell/page";
@@ -25,7 +25,10 @@ export function ArtistView({ id }: { id: number }) {
     <Page
       detail={artist.data ? `${count(artist.data.albums.length, "album")}, ${count(tracks.length, "track")}` : null}
       actions={
-<PlayKey from={from} tracks={tracks} size="sm" />
+        <>
+          <ShuffleKey from={from} tracks={tracks} size="sm" />
+          <PlayKey from={from} tracks={tracks} size="sm" />
+        </>
       }
       className="flex flex-col gap-8"
     >

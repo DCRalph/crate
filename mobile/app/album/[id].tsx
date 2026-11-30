@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams } from "expo-router";
-import { Animated } from "react-native";
+import { ActivityIndicator, Animated } from "react-native";
 
 import { useBottomSpace } from "@/components/bottom";
 import { Backdrop, Hero } from "@/components/hero";
@@ -10,7 +10,7 @@ import { TrackList } from "@/components/track-list";
 import { Note } from "@/components/ui";
 import { useTRPC } from "@/lib/api";
 import { count, formatLength } from "@/lib/format";
-import { space } from "@/lib/theme";
+import { deck, space } from "@/lib/theme";
 
 /** One album: its cover, what it is, and its tracks. */
 export default function AlbumPage() {
@@ -42,7 +42,9 @@ export default function AlbumPage() {
           </>
         ) : album.isError ? (
           <Note>{album.error.message}</Note>
-        ) : null}
+        ) : (
+          <ActivityIndicator color={deck.chrome2} style={{ marginTop: 96 }} />
+        )}
       </Animated.ScrollView>
     </Screen>
   );

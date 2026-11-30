@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ArrowDownToLine, Check, Pencil } from "lucide-react-native";
-import { Alert, Animated } from "react-native";
+import { ActivityIndicator, Alert, Animated } from "react-native";
 
 import { useBottomSpace } from "@/components/bottom";
 import { GlassButton } from "@/components/glass";
@@ -14,7 +14,7 @@ import { useTRPC } from "@/lib/api";
 import { progressOf, useDownloads } from "@/lib/downloads";
 import { count, formatBytes, formatLength } from "@/lib/format";
 import { useActiveServer } from "@/lib/servers";
-import { space } from "@/lib/theme";
+import { deck, space } from "@/lib/theme";
 
 /**
  * One playlist: its cover, its tracks, and the key that downloads it to the
@@ -83,7 +83,9 @@ export default function PlaylistPage() {
           </>
         ) : playlist.isError ? (
           <Note>{playlist.error.message}</Note>
-        ) : null}
+        ) : (
+          <ActivityIndicator color={deck.chrome2} style={{ marginTop: 96 }} />
+        )}
       </Animated.ScrollView>
     </Screen>
   );

@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Toaster } from "sonner";
 
 import "./globals.css";
@@ -11,6 +11,16 @@ import { TRPCReactProvider } from "~/trpc/react";
 export const metadata: Metadata = {
   title: { default: site.name, template: `%s | ${site.name}` },
   robots: { index: false, follow: false },
+  // Added to the home screen, it opens full screen under its own name.
+  appleWebApp: { capable: true, title: site.name, statusBarStyle: "default" },
+};
+
+/** The browser's own chrome (Safari's toolbars, the status bar) takes the cabinet's enamel, by day and by night. */
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#bcdcd5" },
+    { media: "(prefers-color-scheme: dark)", color: "#0e2b2f" },
+  ],
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

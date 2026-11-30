@@ -1,18 +1,16 @@
 "use client";
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { TrendingUp } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { Shuffle } from "lucide-react";
 
-import { PlayKey } from "~/components/library/play-key";
+import { PlayKey, ShuffleKey } from "~/components/library/play-key";
 import { TrackTable, TrackTableSkeleton } from "~/components/library/track-table";
-import { usePlayer } from "~/components/player/store";
 import { Page } from "~/components/shell/page";
 import { Empty, LoadError } from "~/components/shell/states";
 import { Button } from "~/components/ui/button";
 import { count } from "~/lib/format";
 import { defaultPlayRange, playRangeFrom, playRanges, type PlayRange } from "~/lib/most-played";
-import type { WebTrack } from "~/server/api/routers/library";
 import { useTRPC } from "~/trpc/react";
 
 const labels: Record<PlayRange, string> = { "30d": "30 days", "90d": "90 days", all: "All time" };
@@ -37,7 +35,6 @@ export function MostPlayedView() {
 
   return (
     <Page
-      maxWidth="max-w-5xl"
       detail={mostPlayed.data ? count(tracks.length, "track") : null}
       actions={
         <>
@@ -48,7 +45,7 @@ export function MostPlayedView() {
               </Button>
             ))}
           </div>
-          <ShuffleKey from={from} tracks={tracks} />
+          <ShuffleKey from={from} tracks={tracks} size="sm" />
           <PlayKey from={from} tracks={tracks} size="sm" />
         </>
       }
@@ -58,27 +55,12 @@ export function MostPlayedView() {
       ) : mostPlayed.isError ? (
         <LoadError error={mostPlayed.error} />
       ) : tracks.length === 0 ? (
-        <Empty>{range === "all" ? "Nothing played yet. This fills in as you listen." : `Nothing played in the last ${labels[range]}.`}</Empty>
+        <Empty icon={TrendingUp}>{range === "all" ? "Nothing played yet. This fills in as you listen." : `Nothing played in the last ${labels[range]}.`}</Empty>
       ) : (
         // Keyed by the order, so rows chosen before the list was asked again are let go of when it moves:
         // a choice is kept by position and would otherwise land on other tracks.
         <TrackTable key={tracks.map((track) => track.id).join()} tracks={tracks} showAlbum showCover from={from} plays={(track) => track.plays} />
       )}
     </Page>
-  );
-}
-
-/** Plays the list in a random order, turning the queue's shuffle on as the deck's Shuffle key would. */
-function ShuffleKey({ from, tracks }: { from: string; tracks: WebTrack[] }) {
-  const shuffle = () => {
-    const player = usePlayer.getState();
-    if (player.lineup === null) player.toggleShuffle();
-    player.play(tracks, undefined, from);
-  };
-  return (
-    <Button variant="secondary" size="sm" disabled={!tracks.length} onClick={shuffle}>
-      <Shuffle />
-      Shuffle
-    </Button>
   );
 }
