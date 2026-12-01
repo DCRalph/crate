@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, RefreshCw } from "lucide-react";
+import { AudioWaveform, Plus, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 
 import { SourceBadge } from "~/components/admin/library-source-fields";
@@ -72,6 +72,15 @@ export function LibrariesView() {
       onError: (error) => toast.error(error.message),
     }),
   );
+  const analyse = useMutation(
+    trpc.admin.libraries.analyse.mutationOptions({
+      onSuccess: () => {
+        void refresh();
+        setTimeout(refresh, 1500);
+      },
+      onError: (error) => toast.error(error.message),
+    }),
+  );
   useScanAnnouncements(libraries.data?.libraries);
 
   const rows = useMemo<Row[]>(
@@ -88,6 +97,10 @@ export function LibrariesView() {
           <Button variant="secondary" size="sm" disabled={!!libraries.data?.scan || !rows.length || scan.isPending} onClick={() => scan.mutate({})}>
             <RefreshCw />
             Scan all
+          </Button>
+          <Button variant="secondary" size="sm" disabled={!!libraries.data?.scan || !rows.length || analyse.isPending} onClick={() => analyse.mutate({})}>
+            <AudioWaveform />
+            Analyse all
           </Button>
           <Button variant="brand" size="sm" asChild>
             <Link href="/admin/libraries/new">

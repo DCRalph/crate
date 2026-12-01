@@ -13,6 +13,14 @@ type FileRow = { id: number; path: string; relPath: string; size: number; mtimeM
 /** How long a stored waveform is: base64 of one byte a slice. One of another length was drawn at a different detail. */
 const storedLength = 4 * Math.ceil(waveformSlices / 3);
 
+/** Whether a track (joined to its waveform, if any) still has to be analysed: never drawn, drawn of an older file, failed, or drawn at another detail. */
+export const unanalysed = or(
+  isNull(trackWaveform.trackId),
+  ne(trackWaveform.size, track.size),
+  ne(trackWaveform.mtimeMs, track.mtimeMs),
+  sql`length(${trackWaveform.peaks}) <> ${storedLength}`,
+);
+
 /** Failed tries after which scans leave a file alone, until it changes or a full rescan. */
 const maxFailures = 3;
 
@@ -83,15 +91,17 @@ async function draw(source: LibrarySource, file: FileRow) {
  * Draws the waveform of every track in a library that doesn't have one,
  * whose file has changed since it was drawn, or whose waveform was drawn at
  * another level of detail. One that failed is tried again by later scans, up
- * to `maxFailures` times, and by every full rescan. Run at the end of a scan,
- * so a track has its waveform from the moment it is imported.
+ * to `maxFailures` times, and by every full rescan or analysis (`full`). Run
+ * at the end of a scan, so a track has its waveform from the moment it is
+ * imported, and by Analyse tracks. Returns how many it tried and how many of
+ * those failed.
  */
 export async function drawWaveforms(libraryId: number, options: { full: boolean; onProgress: (done: number, total: number) => void }) {
   const source = await getLibrarySource(libraryId);
-  if (!source) return;
+  if (!source) throw new Error("The library can't be reached.");
   if (!(await ffmpegRuns())) {
     console.warn("[waveform] ffmpeg can't be started, so no waveforms were drawn. Is it on the PATH?");
-    return;
+    throw new Error("ffmpeg can't be started. Is it on the server's PATH?");
   }
   const missing = await db
     .select({ id: track.id, path: track.path, relPath: track.relPath, size: track.size, mtimeMs: track.mtimeMs })
@@ -111,15 +121,21 @@ export async function drawWaveforms(libraryId: number, options: { full: boolean;
     );
   let next = 0;
   let done = 0;
+  let failed = 0;
   options.onProgress(0, missing.length);
   await Promise.all(
     Array.from({ length: readers }, async () => {
       for (let file = missing[next++]; file; file = missing[next++]) {
-        await draw(source, file).catch((error: unknown) => console.warn(`[waveform] could not keep ${file.path}:`, error));
+        const peaks = await draw(source, file).catch((error: unknown) => {
+          console.warn(`[waveform] could not keep ${file.path}:`, error);
+          return null;
+        });
+        if (!peaks) failed++;
         options.onProgress(++done, missing.length);
       }
     }),
   );
+  return { total: missing.length, failed };
 }
 
 /**

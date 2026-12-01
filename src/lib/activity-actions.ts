@@ -19,6 +19,7 @@ export const activityActions = {
   "library.updated": { label: "Library changed", tone: "neutral" },
   "library.deleted": { label: "Library removed", tone: "warn" },
   "library.scanned": { label: "Library scanned", tone: "neutral" },
+  "library.analysed": { label: "Tracks analysed", tone: "neutral" },
   "folder_rule.created": { label: "Folder rule added", tone: "neutral" },
   "folder_rule.updated": { label: "Folder rule changed", tone: "neutral" },
   "folder_rule.deleted": { label: "Folder rule removed", tone: "warn" },
