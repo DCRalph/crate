@@ -3,11 +3,11 @@ import { downloadAsync, FileSystemSessionType } from "expo-file-system/legacy";
 import { create } from "zustand";
 
 import { clientFor, type Track } from "./api";
-import { arrivesAs, sealedRequest } from "./media";
+import { arrivesAs, sealedRequest, sentAs } from "./media";
 import { useNetwork } from "./network";
 import { isSealed } from "./sealed";
 import { useServers, type Server } from "./servers";
-import { useSettings } from "./settings";
+import { useSettings, type Quality } from "./settings";
 
 // Playlists downloaded to the phone. Every track arrives sealed for this
 // device (`sealed.ts`) and is stored exactly as it arrived, so what is on the
@@ -16,6 +16,10 @@ import { useSettings } from "./settings";
 // Several tracks arrive at once (Settings says how many), through the
 // system's background transfers, so they carry on while the app is behind
 // another or the screen is locked.
+//
+// A track keeps what it arrived as (`sent`). When the quality in Settings
+// changes, `refresh` fetches every track that would come out different now;
+// each one here plays until its new copy has arrived and taken its place.
 
 type Download = {
   track: Track;
@@ -23,6 +27,10 @@ type Download = {
   suffix: string;
   state: "waiting" | "arriving" | "downloaded" | "failed";
   bytes: number;
+  /** What it arrived as (`sentAs`). Missing on a track downloaded before this was kept. */
+  sent?: string;
+  /** A copy at the quality now chosen is waiting or on its way, to take this one's place. */
+  replacing?: "waiting" | "arriving";
 };
 export type DownloadedPlaylist = { id: number; name: string; coverKey: string; trackIds: number[] };
 type Shelf = { tracks: Record<number, Download>; playlists: Record<number, DownloadedPlaylist> };
@@ -46,6 +54,8 @@ type Downloads = {
   removeAll: (serverId: string) => void;
   /** Brings every downloaded playlist up to date with its server, when Settings asks for that and the connection is one downloads may use. */
   sync: () => Promise<void>;
+  /** Downloads again, at the quality now chosen, every track from a server that would come out different. */
+  refresh: (serverId: string) => void;
 };
 
 /** A folder name for a server, from its id. Not a secret, only something safe to name a folder with. */
@@ -58,6 +68,12 @@ const sealedDirectory = () => new Directory(Paths.document, "sealed");
 const shelfDirectory = (serverId: string) => new Directory(sealedDirectory(), folderOf(serverId));
 /** The sealed file for a track, whether or not it has arrived. */
 export const sealedFile = (serverId: string, trackId: number) => new File(shelfDirectory(serverId), `${trackId}.crt`);
+/** Where a track's new copy arrives, beside the one it replaces. */
+const replacementFile = (serverId: string, trackId: number) => new File(shelfDirectory(serverId), `${trackId}.crt.arriving`);
+
+/** Whether a downloaded track would come out different at `quality`. One from before what it arrived as was kept counts as different unless it is the file as it is. */
+export const outdated = (entry: Download, quality: Quality) =>
+  entry.state === "downloaded" && (entry.sent ?? (entry.suffix === entry.track.suffix.toLowerCase() ? "original" : "unknown")) !== sentAs(entry.track, quality);
 
 const index = () => new File(Paths.document, "downloads.json");
 const write = (shelves: Downloads["shelves"]) => {
@@ -84,7 +100,7 @@ function wanted(serverId: string, tracks: Shelf["tracks"], playlists: Shelf["pla
   const kept: Shelf["tracks"] = {};
   for (const entry of Object.values(tracks)) {
     if (ids.has(entry.track.id)) kept[entry.track.id] = entry;
-    else if (sealedFile(serverId, entry.track.id).exists) sealedFile(serverId, entry.track.id).delete();
+    else for (const file of [sealedFile(serverId, entry.track.id), replacementFile(serverId, entry.track.id)]) if (file.exists) file.delete();
   }
   return kept;
 }
@@ -111,18 +127,34 @@ export const useDownloads = create<Downloads>()((set, get) => {
     for (const server of useServers.getState().servers) {
       for (const entry of Object.values(get().shelves[server.id]?.tracks ?? {})) {
         if (arriving >= useSettings.getState().downloadsAtOnce) return;
-        if (entry.state !== "waiting") continue;
+        const replacing = entry.state === "downloaded" && entry.replacing === "waiting";
+        if (entry.state !== "waiting" && !replacing) continue;
         arriving++;
-        // The quality may have changed since the track was queued, so what it arrives as is settled now.
-        mark(server.id, entry.track.id, { state: "arriving", suffix: arrivesAs(entry.track, quality) });
         const { url, headers } = sealedRequest(server, entry.track, quality);
+        const sent = sentAs(entry.track, quality);
+        // The quality may have changed since the track was queued, so what it arrives as is settled now.
+        const expected = arrivesAs(entry.track, quality);
         const file = sealedFile(server.id, entry.track.id);
-        if (file.exists) file.delete();
+        // A new copy arrives beside the one it replaces, which plays until then.
+        const into = replacing ? replacementFile(server.id, entry.track.id) : file;
+        if (into.exists) into.delete();
+        mark(server.id, entry.track.id, replacing ? { replacing: "arriving" } : { state: "arriving", suffix: expected });
         // The older download call is the one that can hand the transfer to the system to carry on in the background.
-        void downloadAsync(url, file.uri, { headers, sessionType: FileSystemSessionType.BACKGROUND })
-          // The server answers a refusal with a few words, which would be saved like anything else.
-          .then(() => mark(server.id, entry.track.id, isSealed(file) ? { state: "downloaded", bytes: file.size } : { state: "failed" }))
-          .catch(() => mark(server.id, entry.track.id, { state: "failed" }))
+        void downloadAsync(url, into.uri, { headers, sessionType: FileSystemSessionType.BACKGROUND })
+          .then((result) => {
+            // The server answers a refusal with a few words, which would be saved like anything else.
+            if (!isSealed(into)) throw new Error("Not sealed audio.");
+            // The server says what is inside: the account's cap may have made it convert a track the phone asked for as it is.
+            const header = Object.entries(result.headers).find(([name]) => name.toLowerCase() === "x-crate-suffix")?.[1];
+            if (replacing) into.moveSync(file, { overwrite: true });
+            mark(server.id, entry.track.id, { state: "downloaded", bytes: file.size, suffix: header ?? expected, sent, replacing: undefined });
+          })
+          .catch(() => {
+            if (!replacing) return mark(server.id, entry.track.id, { state: "failed" });
+            // The copy already here stays, unless the move took it with it: then it is fetched again.
+            if (into.exists) into.delete();
+            mark(server.id, entry.track.id, file.exists ? { replacing: undefined } : { state: "waiting", replacing: undefined });
+          })
           .finally(() => {
             arriving--;
             pump();
@@ -140,7 +172,10 @@ export const useDownloads = create<Downloads>()((set, get) => {
       const shelves = file.exists ? (JSON.parse(file.textSync()) as Downloads["shelves"]) : {};
       // Anything that was on its way when the app closed starts again.
       for (const shelf of Object.values(shelves)) {
-        for (const entry of Object.values(shelf.tracks)) if (entry.state === "arriving" || entry.state === "failed") entry.state = "waiting";
+        for (const entry of Object.values(shelf.tracks)) {
+          if (entry.state === "arriving" || entry.state === "failed") entry.state = "waiting";
+          if (entry.replacing) entry.replacing = "waiting";
+        }
       }
       sweep(shelves);
       set({ shelves, ready: true });
@@ -194,6 +229,16 @@ export const useDownloads = create<Downloads>()((set, get) => {
           if (fresh && get().shelves[server.id]?.playlists[id]) get().download(server, { id, name: fresh.name, coverKey: fresh.coverKey, tracks: fresh.tracks });
         }
       }
+    },
+    refresh: (serverId) => {
+      const quality = useSettings.getState().downloadQuality;
+      const shelf = get().shelves[serverId];
+      if (!shelf) return;
+      const tracks = Object.fromEntries(Object.entries(shelf.tracks).map(([id, entry]) => [id, outdated(entry, quality) ? { ...entry, replacing: entry.replacing ?? "waiting" } : entry]));
+      const shelves = { ...get().shelves, [serverId]: { ...shelf, tracks } };
+      set({ shelves });
+      write(shelves);
+      pump();
     },
   };
 });

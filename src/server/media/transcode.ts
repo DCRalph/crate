@@ -1,18 +1,23 @@
+const aacRates = "aformat=sample_rates=48000|44100|32000|24000|22050|16000|12000|11025|8000";
+
 /**
  * Formats the server can transcode to, with what ffmpeg needs for each.
  * `maxBitRate` is the most each is encoded at, in kbps: MP3's own ceiling,
  * and what libopus takes for one channel (it refuses a mono file above that).
  * MP3 and Opus bring a high sample rate down by themselves; AAC would keep
  * 96 kHz, which not every browser's decoder takes, so it is held to 48.
+ *
+ * `m4a` is AAC in an MP4 file, which is what the iOS app asks for: it says
+ * how long it is, seeks exactly, and carries the encoder's delay so tracks
+ * still join with no gap. Its index goes at the front, which ffmpeg can only
+ * write once the whole file is done, so it is never streamed as it is made;
+ * it is made into a file first and kept (`transcode-cache.ts`).
  */
 export const transcodeFormats = {
-  mp3: { contentType: "audio/mpeg", maxBitRate: 320, args: ["-c:a", "libmp3lame", "-f", "mp3"] },
-  opus: { contentType: "audio/ogg", maxBitRate: 256, args: ["-c:a", "libopus", "-f", "ogg"] },
-  aac: {
-    contentType: "audio/aac",
-    maxBitRate: 320,
-    args: ["-c:a", "aac", "-af", "aformat=sample_rates=48000|44100|32000|24000|22050|16000|12000|11025|8000", "-f", "adts"],
-  },
+  mp3: { contentType: "audio/mpeg", maxBitRate: 320, toFile: false, args: ["-c:a", "libmp3lame", "-f", "mp3"] },
+  opus: { contentType: "audio/ogg", maxBitRate: 256, toFile: false, args: ["-c:a", "libopus", "-f", "ogg"] },
+  aac: { contentType: "audio/aac", maxBitRate: 320, toFile: false, args: ["-c:a", "aac", "-af", aacRates, "-f", "adts"] },
+  m4a: { contentType: "audio/mp4", maxBitRate: 320, toFile: true, args: ["-c:a", "aac", "-af", aacRates, "-movflags", "+faststart", "-f", "ipod"] },
 } as const;
 
 export type TranscodeFormat = keyof typeof transcodeFormats;
@@ -21,12 +26,13 @@ const isTranscodeFormat = (format: string): format is TranscodeFormat => Object.
 
 /**
  * The ffmpeg arguments that convert a file to `format` at `bitRate` kbps and
- * write it to standard output, starting `offsetSeconds` in. Only the first
- * audio stream is taken, so cover art in the file is left behind.
+ * write it to `output` (standard output unless told otherwise), starting
+ * `offsetSeconds` in. Only the first audio stream is taken, so cover art in
+ * the file is left behind.
  */
 export function transcodeArgs(
   input: string,
-  options: { format: TranscodeFormat; bitRate: number; offsetSeconds?: number; preInputArgs?: string[] },
+  options: { format: TranscodeFormat; bitRate: number; offsetSeconds?: number; preInputArgs?: string[]; output?: string },
 ) {
   return [
     "-v", "error", "-nostdin",
@@ -36,7 +42,7 @@ export function transcodeArgs(
     "-map", "0:a:0", "-vn",
     "-b:a", `${options.bitRate}k`,
     ...transcodeFormats[options.format].args,
-    "pipe:1",
+    options.output ?? "pipe:1",
   ];
 }
 

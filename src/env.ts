@@ -15,8 +15,10 @@ export const env = z
       .string()
       .default("")
       .transform((list) => list.split(",").map((host) => host.trim()).filter(Boolean)),
-    // Cover art cache. Safe to delete.
+    // Cover art and converted audio caches. Safe to delete.
     DATA_DIR: z.string().min(1).default("./data"),
+    // The most the kept conversions for the iOS app (DATA_DIR/transcodes) may take, in MB. The least recently used go first.
+    TRANSCODE_CACHE_MB: z.coerce.number().int().positive().default(4096),
     // Rescan every library on this interval. Unset means scans are started by hand.
     SCAN_INTERVAL_MINUTES: z.coerce.number().int().positive().optional(),
   })

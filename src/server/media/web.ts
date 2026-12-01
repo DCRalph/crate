@@ -6,8 +6,8 @@ import { findTrackFile } from "~/server/library/queries";
 import { logAccess } from "~/server/logs";
 import { clientIp } from "~/server/request-origin";
 import { openLibrarySource } from "~/server/storage";
-import { transcodeResponse } from "./stream";
 import { decideWebStream, parseWebStreamParams } from "./transcode";
+import { convertedResponse } from "./transcode-cache";
 
 /** The scope of whoever a media request is from (the website, or a paired device of the native app), or null. */
 export async function webScope(request: Request): Promise<Scope | null> {
@@ -71,6 +71,5 @@ export async function webTrackResponse(request: Request, idParam: string, mode: 
   }
   const decision = decideWebStream(file, prefs, scope.maxBitRate);
   if (!decision.transcode) return source.fileResponse(request, file);
-  const { input, preInputArgs } = await source.ffmpegInput(file.relPath);
-  return transcodeResponse(request, input, { ...decision, offsetSeconds, preInputArgs });
+  return convertedResponse(request, file, source, decision, offsetSeconds);
 }

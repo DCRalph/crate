@@ -1,20 +1,25 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import Constants from "expo-constants";
+import { Directory, Paths } from "expo-file-system";
+import { Image } from "expo-image";
 import { useRouter } from "expo-router";
+import { ChevronRight } from "lucide-react-native";
 import { Alert, Animated, Pressable, Switch, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Screen } from "@/components/screen";
 import { useHeaderSpace, useScrollHeader } from "@/components/screen-header";
 import { Card, Choice, Key, Note, SectionHeading } from "@/components/ui";
+import { useTRPC } from "@/lib/api";
 import { cloudAvailable, cloudBuiltIn } from "@/lib/cloud";
-import { useDownloads } from "@/lib/downloads";
+import { outdated, useDownloads } from "@/lib/downloads";
 import { count, formatBytes } from "@/lib/format";
 import { usePlayer } from "@/lib/player";
 import { unpair, useActiveServer, useServers } from "@/lib/servers";
-import { accents, appearances, crossfades, downloadCounts, qualities, qualityName, useSettings, type Accent } from "@/lib/settings";
+import { accents, appearances, crossfades, downloadCounts, nowPlayingModes, qualityName, useSettings, type Accent } from "@/lib/settings";
 import { font, ink, ink2, space, usePalette } from "@/lib/theme";
 
-const qualityChoices = qualities.map((value) => ({ value, label: qualityName(value) }));
 const connectionChoices = [
   { value: "wifi", label: "Wi-Fi only" },
   { value: "any", label: "Any connection" },
@@ -27,6 +32,7 @@ const normaliseChoices = [
 ] as const;
 const countChoices = downloadCounts.map((value) => ({ value, label: String(value) }));
 const appearanceChoices = appearances.map((value) => ({ value, label: value }));
+const nowPlayingChoices = nowPlayingModes.map((value) => ({ value, label: value }));
 const accentNames = Object.keys(accents) as Accent[];
 
 function Row({ label: text, value, last = false }: { label: string; value: string; last?: boolean }) {
@@ -38,6 +44,35 @@ function Row({ label: text, value, last = false }: { label: string; value: strin
         {value}
       </Text>
     </View>
+  );
+}
+
+/** A setting chosen on a page of its own: its name, what it is now, and the way there. */
+function LinkRow({ title, value, onPress, last = false }: { title: string; value: string; onPress: () => void; last?: boolean }) {
+  const palette = usePalette();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${title}, ${value}`}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        paddingVertical: 13,
+        marginHorizontal: -14,
+        paddingHorizontal: 14,
+        borderBottomWidth: last ? 0 : 1,
+        borderBottomColor: palette.stripLine,
+        backgroundColor: pressed ? palette.strip2 : "transparent",
+      })}
+    >
+      <Text style={{ flex: 1, fontFamily: font.medium, fontSize: 15, color: ink }}>{title}</Text>
+      <Text numberOfLines={1} style={{ fontFamily: font.body, fontSize: 14.5, color: ink2 }}>
+        {value}
+      </Text>
+      <ChevronRight size={17} color={ink2} strokeWidth={2.2} />
+    </Pressable>
   );
 }
 
@@ -58,11 +93,22 @@ function Setting({ title, note, aside, children, last = false }: { title: string
   );
 }
 
+/** What happens to a track above the quality chosen, and the cap an admin has put on this account, which wins over any quality chosen here. Only under a server. */
+function ConversionNote() {
+  const trpc = useTRPC();
+  const cap = useQuery(trpc.account.playback.queryOptions()).data?.maxBitRate;
+  return <Note>{`The server converts anything above your quality to AAC.${cap ? ` Your account is held to ${cap} kbps.` : ""}`}</Note>;
+}
+
+/** How much the phone's cache folder holds: cover art, and the track opened to play. */
+const cacheBytes = () => new Directory(Paths.cache).size ?? 0;
+
 /**
  * The server in use and who the phone is paired as, then how the app behaves:
- * how music plays (quality, crossfade, evened-out volume, the queue shared
- * between devices), how it downloads, how the app looks, and whether these
- * choices follow the person through iCloud.
+ * the quality music streams and downloads at, on Wi-Fi and on mobile data;
+ * how it plays; how it downloads; the room it takes on the phone; how the
+ * app looks; whether these choices follow the person through iCloud; and
+ * which version this is.
  */
 export default function Settings() {
   const router = useRouter();
@@ -76,8 +122,12 @@ export default function Settings() {
   const shelf = useDownloads((state) => (server ? state.shelves[server.id] : undefined));
   const downloads = Object.values(shelf?.tracks ?? {});
   const bytes = downloads.reduce((sum, entry) => sum + entry.bytes, 0);
+  const stale = downloads.filter((entry) => outdated(entry, settings.downloadQuality) && !entry.replacing).length;
+  const replacing = downloads.filter((entry) => entry.replacing).length;
+  const [cache, setCache] = useState(cacheBytes);
   const hasCloud = cloudAvailable();
   const track = { true: palette.band, false: palette.stripLine };
+  const pick = (key: "streamQuality" | "streamQualityMobile" | "downloadQuality") => router.push({ pathname: "/settings/quality", params: { for: key } });
 
   return (
     <Screen scrollY={scrollY} title="Settings" back ground="cabinet">
@@ -116,25 +166,10 @@ export default function Settings() {
         ) : null}
 
         <View>
-          <SectionHeading title="Playback" />
+          <SectionHeading title="Streaming" />
           <Card style={{ paddingHorizontal: 14 }}>
-            <Setting title="Streaming quality" note="The most a track is sent at, in kbps. Anything above is converted by the server first.">
-              <Choice name="Streaming quality" options={qualityChoices} value={settings.streamQuality} onChange={(streamQuality) => settings.change({ streamQuality })} />
-            </Setting>
-            <Setting title="On mobile data">
-              <Choice name="Streaming quality on mobile data" options={qualityChoices} value={settings.streamQualityMobile} onChange={(streamQualityMobile) => settings.change({ streamQualityMobile })} />
-            </Setting>
-            <Setting title="Crossfade" note="Off, one track starts as the last one ends, with no gap.">
-              <Choice name="Crossfade" options={crossfadeChoices} value={settings.crossfade} onChange={(crossfade) => settings.change({ crossfade })} />
-            </Setting>
-            <Setting title="Even out volume" note="Turns loud tracks down to match the rest, from the ReplayGain in the files. An album keeps its own quiet and loud tracks.">
-              <Choice name="Even out volume" options={normaliseChoices} value={settings.normalise} onChange={(normalise) => settings.change({ normalise })} />
-            </Setting>
-            <Setting
-              title="Share the queue between devices"
-              note="The queue is saved to the server as you listen, and another device offers to carry on from it."
-              aside={<Switch accessibilityLabel="Share the queue between devices" value={settings.syncQueue} onValueChange={(syncQueue) => settings.change({ syncQueue })} trackColor={track} />}
-            />
+            <LinkRow title="On Wi-Fi" value={qualityName(settings.streamQuality)} onPress={() => pick("streamQuality")} />
+            <LinkRow title="On mobile data" value={qualityName(settings.streamQualityMobile)} onPress={() => pick("streamQualityMobile")} />
             <Setting
               last
               title="Encrypt streamed tracks"
@@ -142,14 +177,41 @@ export default function Settings() {
               aside={<Switch accessibilityLabel="Encrypt streamed tracks" value={settings.sealStreams} onValueChange={(sealStreams) => settings.change({ sealStreams })} trackColor={track} />}
             />
           </Card>
+          <View style={{ marginTop: space.sm }}>{server ? <ConversionNote /> : null}</View>
+        </View>
+
+        <View>
+          <SectionHeading title="Playback" />
+          <Card style={{ paddingHorizontal: 14 }}>
+            <Setting title="Crossfade" note="Off, one track starts as the last one ends, with no gap.">
+              <Choice name="Crossfade" options={crossfadeChoices} value={settings.crossfade} onChange={(crossfade) => settings.change({ crossfade })} />
+            </Setting>
+            <Setting title="Even out volume" note="Turns loud tracks down to match the rest, from the ReplayGain in the files. An album keeps its own quiet and loud tracks.">
+              <Choice name="Even out volume" options={normaliseChoices} value={settings.normalise} onChange={(normalise) => settings.change({ normalise })} />
+            </Setting>
+            <Setting title="Now playing" note="Detailed has the waveform and the queue. Minimal is the cover and the keys.">
+              <Choice name="Now playing" options={nowPlayingChoices} value={settings.nowPlaying} onChange={(nowPlaying) => settings.change({ nowPlaying })} />
+            </Setting>
+            <Setting
+              last
+              title="Share the queue between devices"
+              note="The queue is saved to the server as you listen, and another device offers to carry on from it."
+              aside={<Switch accessibilityLabel="Share the queue between devices" value={settings.syncQueue} onValueChange={(syncQueue) => settings.change({ syncQueue })} trackColor={track} />}
+            />
+          </Card>
         </View>
 
         <View>
           <SectionHeading title="Downloads" />
           <Card style={{ paddingHorizontal: 14 }}>
-            <Setting title="Download quality" note="In kbps, for what is downloaded from now on.">
-              <Choice name="Download quality" options={qualityChoices} value={settings.downloadQuality} onChange={(downloadQuality) => settings.change({ downloadQuality })} />
-            </Setting>
+            <LinkRow title="Quality" value={qualityName(settings.downloadQuality)} onPress={() => pick("downloadQuality")} />
+            {stale || replacing ? (
+              <Setting
+                title={replacing ? `Downloading ${count(replacing, "track")} again` : `${count(stale, "track")} at another quality`}
+                note={replacing ? "Each plays as it is until its new copy arrives." : `Download them again at ${qualityName(settings.downloadQuality)} to match.`}
+                aside={replacing || !server ? null : <Key small label="Download" onPress={() => useDownloads.getState().refresh(server.id)} />}
+              />
+            ) : null}
             <Setting title="Download over">
               <Choice name="Download over" options={connectionChoices} value={settings.downloadOver} onChange={(downloadOver) => settings.change({ downloadOver })} />
             </Setting>
@@ -157,14 +219,42 @@ export default function Settings() {
               <Choice name="Tracks downloaded at once" options={countChoices} value={settings.downloadsAtOnce} onChange={(downloadsAtOnce) => settings.change({ downloadsAtOnce })} />
             </Setting>
             <Setting
+              last
               title="Update downloaded playlists"
               note="When a playlist changes on the server, its download follows: new tracks arrive and removed ones go. Checked when the app opens, on the connections above."
               aside={<Switch accessibilityLabel="Update downloaded playlists" value={settings.syncDownloads} onValueChange={(syncDownloads) => settings.change({ syncDownloads })} trackColor={track} />}
             />
-            <Row label="Playlists" value={String(Object.keys(shelf?.playlists ?? {}).length)} />
-            <Row label="Tracks" value={count(downloads.filter((entry) => entry.state === "downloaded").length, "track")} />
-            <Row label="Room taken" value={formatBytes(bytes)} last />
           </Card>
+        </View>
+
+        <View>
+          <SectionHeading title="Storage" />
+          <Card style={{ paddingHorizontal: 14 }}>
+            <Row label="Downloaded" value={`${count(downloads.filter((entry) => entry.state === "downloaded").length, "track")}, ${formatBytes(bytes)}`} />
+            <Row label="Playlists" value={String(Object.keys(shelf?.playlists ?? {}).length)} />
+            <Row label="Cache" value={formatBytes(cache)} />
+            <Row label="Free on this phone" value={formatBytes(Paths.availableDiskSpace)} last />
+          </Card>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm, marginTop: space.md }}>
+            <Key
+              label="Clear cache"
+              onPress={() => {
+                // Cover art comes back as it is next needed. The track playing is held open and stays.
+                void Promise.all([Image.clearDiskCache(), Image.clearMemoryCache()]).then(() => setCache(cacheBytes()));
+              }}
+            />
+            {server && downloads.length ? (
+              <Key
+                label="Remove downloads"
+                onPress={() =>
+                  Alert.alert("Remove all downloads?", `Everything downloaded from ${server.name} is removed from this phone. It still plays when there is a connection.`, [
+                    { text: "Cancel", style: "cancel" },
+                    { text: "Remove", style: "destructive", onPress: () => useDownloads.getState().removeAll(server.id) },
+                  ])
+                }
+              />
+            ) : null}
+          </View>
           <View style={{ marginTop: space.sm }}>
             <Note>Downloads are stored encrypted for this phone, with a key it agreed with the server. Away from this app they are not audio.</Note>
           </View>
@@ -205,6 +295,13 @@ export default function Settings() {
               note={hasCloud ? "The choices above follow you to your other devices. Music, downloads and sign-ins stay on each phone." : cloudBuiltIn ? "Sign in to iCloud on this phone to use this." : "This copy of the app was built without iCloud."}
               aside={<Switch accessibilityLabel="Sync settings with iCloud" disabled={!hasCloud} value={hasCloud && settings.cloudSync} onValueChange={settings.setCloudSync} trackColor={track} />}
             />
+          </Card>
+        </View>
+
+        <View>
+          <SectionHeading title="About" />
+          <Card style={{ paddingHorizontal: 14 }}>
+            <Row label="Version" value={Constants.expoConfig?.version ?? "Unknown"} last />
           </Card>
         </View>
       </Animated.ScrollView>

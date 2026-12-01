@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 
 import { scopeFor } from "~/server/access";
@@ -6,7 +7,8 @@ import { callerOf } from "~/server/auth/caller";
 import { findTrackFile } from "~/server/library/queries";
 import { logAccess } from "~/server/logs";
 import { seal, sealingKey } from "~/server/media/sealed";
-import { decideWebStream, parseWebStreamParams, transcodeArgs } from "~/server/media/transcode";
+import { decideWebStream, parseWebStreamParams, transcodeArgs, transcodeFormats } from "~/server/media/transcode";
+import { keptTranscode } from "~/server/media/transcode-cache";
 import { clientIp } from "~/server/request-origin";
 import { openLibrarySource } from "~/server/storage";
 
@@ -16,7 +18,8 @@ import { openLibrarySource } from "~/server/storage";
  * can only be opened on that device. The app keeps it as it is for playing
  * offline, and plays streamed tracks from it too when asked to keep streams
  * encrypted. `q` and `f` ask for a conversion, as they do for a stream, and
- * the account's bitrate cap applies either way.
+ * the account's bitrate cap applies either way. The app asks for `m4a`,
+ * which is made once and kept (`transcode-cache.ts`).
  */
 export async function GET(request: Request, ctx: { params: Promise<{ id: string }> }) {
   const startedAt = Date.now();
@@ -49,9 +52,19 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
     sourceType: file.sourceType,
     sourceConfig: file.sourceConfig,
   });
-  const decision = decideWebStream(file, parseWebStreamParams(new URL(request.url).searchParams), scope.maxBitRate);
+  const prefs = parseWebStreamParams(new URL(request.url).searchParams);
+  // Anything the account's cap makes the server convert is converted to what the app plays best.
+  const decision = decideWebStream(file, { ...prefs, format: prefs.format ?? "m4a" }, scope.maxBitRate);
   let source: Readable;
-  if (decision.transcode) {
+  if (decision.transcode && transcodeFormats[decision.format].toFile) {
+    // Converted once and kept, so the next phone, or the next play, has it at once.
+    const kept = await keptTranscode(file, librarySource, decision).catch((error: unknown) => {
+      console.error("[transcode] converting failed:", error);
+      return null;
+    });
+    if (!kept) return new Response("Couldn't convert this track.", { status: 500 });
+    source = createReadStream(kept);
+  } else if (decision.transcode) {
     const { input, preInputArgs } = await librarySource.ffmpegInput(file.relPath);
     const ffmpeg = spawn("ffmpeg", transcodeArgs(input, { ...decision, preInputArgs }), { stdio: ["ignore", "pipe", "inherit"] });
     // The app stopped the download: stop converting the rest.

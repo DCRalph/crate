@@ -4,10 +4,24 @@ import { create } from "zustand";
 import type { Normalise } from "~/lib/replay-gain";
 import { onCloudChange, readCloud, writeCloud } from "./cloud";
 
-/** The most a track is asked for at, in kbps, best first. `null` is the file as it is on the server. */
-export const qualities = [null, 320, 192, 128] as const;
+/**
+ * The most a track is asked for at, in kbps, best first. `null` is the file
+ * as it is on the server. Anything above is converted to AAC by the server.
+ */
+export const qualities = [null, 320, 256, 192, 128, 96] as const;
 export type Quality = (typeof qualities)[number];
-export const qualityName = (quality: Quality) => (quality === null ? "Original" : String(quality));
+const qualityNames = {
+  original: "Original",
+  320: "Very high",
+  256: "High",
+  192: "Normal",
+  128: "Low",
+  96: "Data saver",
+} satisfies Record<Exclude<Quality, null> | "original", string>;
+export const qualityName = (quality: Quality) => (quality === null ? qualityNames.original : qualityNames[quality]);
+/** "256 kbps, about 115 MB an hour", or what Original means. */
+export const qualityDetail = (quality: Quality) =>
+  quality === null ? "The file as it is on the server" : `${quality} kbps, about ${Math.round((quality * 3600) / 8 / 1000)} MB an hour`;
 
 /** Seconds one track fades into the next. 0 is none: the next starts as the last one ends. */
 export const crossfades = [0, 3, 6, 9] as const;
@@ -50,13 +64,14 @@ export type Preferences = {
   accent: Accent;
   nowPlaying: (typeof nowPlayingModes)[number];
 };
+// Wi-Fi gets the file as it is; mobile data and downloads are converted, to spare the data plan and the phone's room.
 const defaults: Preferences = {
   streamQuality: null,
-  streamQualityMobile: null,
+  streamQualityMobile: 192,
   normalise: "off",
   crossfade: 0,
   syncQueue: true,
-  downloadQuality: null,
+  downloadQuality: 256,
   sealStreams: true,
   downloadOver: "wifi",
   syncDownloads: true,
