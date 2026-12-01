@@ -68,6 +68,15 @@ export function LibraryView({ id }: { id: number }) {
       onError,
     }),
   );
+  const analyse = useMutation(
+    trpc.admin.libraries.analyse.mutationOptions({
+      onSuccess: () => {
+        void refresh();
+        setTimeout(refresh, 1500);
+      },
+      onError,
+    }),
+  );
   const reconnect = useMutation(
     trpc.admin.libraries.reconnect.mutationOptions({
       onSuccess: (res) => toast(res.detail ?? "Reconnected to share."),
@@ -124,7 +133,9 @@ export function LibraryView({ id }: { id: number }) {
 
       <FormSection
         title="Scanning"
-        description={`${count(data.albumCount, "album")}, ${number.format(data.trackCount)} ${data.trackCount === 1 ? "track" : "tracks"}. A scan picks up new, changed and removed files.`}
+        description={`${count(data.albumCount, "album")}, ${number.format(data.trackCount)} ${data.trackCount === 1 ? "track" : "tracks"}${
+          data.unanalysedCount ? `, ${number.format(data.unanalysedCount)} not analysed yet` : ""
+        }. A scan picks up new, changed and removed files, then analyses each new track for its waveform and loudness.`}
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <ScanStatus library={data} running={data.scan} />
@@ -135,6 +146,10 @@ export function LibraryView({ id }: { id: number }) {
             {/* A normal scan skips files that haven't changed; this reads all of them again. */}
             <Button variant="outline" size="sm" disabled={scanning || scan.isPending} onClick={() => scan.mutate({ id, full: true })}>
               Rescan every file
+            </Button>
+            {/* Only the analysis, of every track still without it, failed ones included. */}
+            <Button variant="outline" size="sm" disabled={scanning || analyse.isPending || !data.trackCount} onClick={() => analyse.mutate({ id })}>
+              Analyse tracks
             </Button>
             {isNetworkMount ? (
               <Button variant="outline" size="sm" disabled={scanning || reconnect.isPending} onClick={() => reconnect.mutate({ id })}>

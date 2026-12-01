@@ -340,6 +340,50 @@ async function readTags(source: LibrarySource, file: ScannedFile, libraryName: s
   };
 }
 
+/** Measures the waveform and loudness of a library's tracks that need it (`drawWaveforms`), shown as the scan's last phase. */
+const analyse = (lib: Library, full: boolean) =>
+  drawWaveforms(lib.id, {
+    full,
+    onProgress: (done, total) => {
+      state.crateScan = { libraryId: lib.id, libraryName: lib.name, phase: "waveforms", done, total, startedAt: state.crateScan?.startedAt ?? Date.now() };
+    },
+  });
+
+/**
+ * Analyses the tracks of the given libraries (all of them by default)
+ * without scanning them: every track with no waveform, one of a file that
+ * has changed since, or one that failed, however often it has, is measured
+ * again. For when tracks show no waveform and a rescan would be slower.
+ * Shares the scan's lock and progress. Returns false if a scan is running.
+ */
+export function startAnalysis(options: { libraryIds?: number[]; actor: { id: string | null; name: string | null } }) {
+  if (state.crateScan) return false;
+  state.crateScan = { libraryId: 0, libraryName: "", phase: "waveforms", done: 0, total: 0, startedAt: Date.now() };
+
+  void (async () => {
+    try {
+      const libraries = await db
+        .select()
+        .from(library)
+        .where(options.libraryIds ? inArray(library.id, options.libraryIds) : undefined)
+        .orderBy(library.name);
+      for (const lib of libraries) {
+        const startedAt = Date.now();
+        const detail = await analyse(lib, true).then(
+          (result) => ({ ...result, durationMs: Date.now() - startedAt }),
+          (error: unknown) => ({ error: error instanceof Error ? error.message : "The analysis failed.", durationMs: Date.now() - startedAt }),
+        );
+        await recordActivity({ action: "library.analysed", actor: options.actor, target: lib.name, detail });
+      }
+    } catch (error) {
+      console.error("[analyse] failed:", error);
+    } finally {
+      state.crateScan = null;
+    }
+  })();
+  return true;
+}
+
 /**
  * Scans the given libraries (all of them by default) one after another, then
  * rebuilds their folder playlists. Returns false if a scan is already running.
@@ -372,14 +416,7 @@ export function startScan(
         if (!result.error) await syncFolderRules(lib.id).catch((error: unknown) => console.error(`[scan] folder rules failed for "${lib.name}":`, error));
         // Last, and after the scan's result is saved: the tracks are all usable already, this only draws them.
         // A scan that stopped on an error still got as far as the library, so only one that couldn't reach it is skipped.
-        if (reached) {
-          await drawWaveforms(lib.id, {
-            full: options.full ?? false,
-            onProgress: (done, total) => {
-              state.crateScan = { libraryId: lib.id, libraryName: lib.name, phase: "waveforms", done, total, startedAt: state.crateScan?.startedAt ?? Date.now() };
-            },
-          }).catch((error: unknown) => console.error(`[waveform] drawing failed for "${lib.name}":`, error));
-        }
+        if (reached) await analyse(lib, options.full ?? false).catch((error: unknown) => console.error(`[waveform] drawing failed for "${lib.name}":`, error));
         await recordActivity({
           action: "library.scanned",
           actor: options.actor ?? { id: null, name: "Schedule" },

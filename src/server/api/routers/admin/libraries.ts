@@ -24,9 +24,10 @@ import {
 } from "~/lib/library-source";
 import { recordActivity } from "~/server/activity";
 import { db } from "~/server/db";
-import { album, folderRule, library, libraryAccess, playlist, track } from "~/server/db/app-schema";
+import { album, folderRule, library, libraryAccess, playlist, track, trackWaveform } from "~/server/db/app-schema";
 import { user } from "~/server/db/schema";
-import { removeUnusedArtists, scanProgress, startScan } from "~/server/library/scanner";
+import { removeUnusedArtists, scanProgress, startAnalysis, startScan } from "~/server/library/scanner";
+import { unanalysed } from "~/server/library/waveform";
 import { encryptSecret } from "~/server/storage/crypto";
 import { openLibrarySource, releaseLibrarySource, resolveS3Config, resolveSmbConfig, testSourceConnection } from "~/server/storage";
 import { buildNfsMountCommand, mountsRoot } from "~/server/storage/mount";
@@ -344,6 +345,12 @@ const counts = () => {
       trackCount: sql<number>`coalesce(${tracks.total}, 0)::int`,
       albumCount: sql<number>`coalesce(${albums.total}, 0)::int`,
       userCount: sql<number>`coalesce(${people.total}, 0)::int`,
+      /** Tracks with no waveform and loudness measured yet, or whose measuring failed. */
+      unanalysedCount: sql<number>`(${db
+        .select({ n: count() })
+        .from(track)
+        .leftJoin(trackWaveform, eq(trackWaveform.trackId, track.id))
+        .where(and(eq(track.libraryId, library.id), unanalysed))})::int`,
       /** Folder rules on this library. */
       ruleCount: sql<number>`(select count(*) from ${folderRule} where ${folderRule.libraryId} = ${library.id})::int`,
     })
@@ -609,6 +616,16 @@ export const librariesRouter = router({
    */
   scan: adminProcedure.input(z.object({ id: id.optional(), full: z.boolean().default(false) })).mutation(({ ctx, input }) => {
     const started = startScan({ libraryIds: input.id === undefined ? undefined : [input.id], full: input.full, actor: ctx.actor });
+    if (!started) throw new TRPCError({ code: "CONFLICT", message: "A scan is already running." });
+  }),
+
+  /**
+   * Analyses the tracks of one library, or all of them, without scanning:
+   * measures the waveform and loudness of every track still without one,
+   * and tries again the ones that failed. Progress comes back as a scan's.
+   */
+  analyse: adminProcedure.input(z.object({ id: id.optional() })).mutation(({ ctx, input }) => {
+    const started = startAnalysis({ libraryIds: input.id === undefined ? undefined : [input.id], actor: ctx.actor });
     if (!started) throw new TRPCError({ code: "CONFLICT", message: "A scan is already running." });
   }),
 });
