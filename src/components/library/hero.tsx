@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 import { Skeleton } from "~/components/ui/skeleton";
 import type { WebTrack } from "~/server/api/routers/library";
-import { PlayKey } from "./play-key";
+import { PlayKey, ShuffleKey } from "./play-key";
 
 /** One line of what is known about a record, in the column under its cover. */
 export type Fact = { label: string; value: ReactNode };
@@ -11,7 +11,7 @@ export type Fact = { label: string; value: ReactNode };
  * An album or playlist page, laid out like a record behind the glass: its
  * cover in a column of its own, lit in its own colour, with what is known
  * about it under the cover; and beside it the name lettered large, the facts
- * that matter most on the coral band, the keys, and then `children` (its
+ * that matter most on the coral band, the keys (Play, Shuffle, then `keys`), and then `children` (its
  * tracks). On a wide screen the cover column stays put while the tracks
  * scroll. On a phone the cover is small and beside the name, with the Play
  * key on its corner, and the facts under it are left out.
@@ -65,6 +65,7 @@ export function RecordLayout({
       </header>
       <div className="animate-arrive col-span-2 flex flex-wrap items-center gap-2 lg:col-span-1 lg:col-start-2">
         <PlayKey from={from} tracks={tracks} className="max-sm:hidden" />
+        <ShuffleKey from={from} tracks={tracks} iconOnlyOnPhone />
         {keys}
       </div>
       <div className="col-span-2 min-w-0 lg:col-span-1 lg:col-start-2">{children}</div>

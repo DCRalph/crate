@@ -1,17 +1,21 @@
 "use client";
 
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { RotateCw } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
 import { isFinal, type Failure } from "~/trpc/failure";
 
-/** The one-line empty state: a muted sentence and, when there is an obvious next step, one button. */
-export function Empty({ children, action }: { children: ReactNode; action?: ReactNode }) {
+/**
+ * The empty state: the page's sign, a muted sentence and, when there is an
+ * obvious next step, one button, centred in the space the list would fill.
+ */
+export function Empty({ children, action, icon: Icon }: { children: ReactNode; action?: ReactNode; icon?: ComponentType<{ className?: string }> }) {
   return (
-    <div className="flex flex-col items-start gap-3 py-6">
-      <p className="text-muted-foreground text-sm">{children}</p>
+    <div className="animate-arrive flex flex-col items-center gap-3 px-4 py-14 text-center sm:py-20">
+      {Icon ? <Icon className="text-muted-foreground/70 mb-1 size-9 stroke-[1.5]" /> : null}
+      <p className="text-muted-foreground max-w-sm text-sm text-balance">{children}</p>
       {action}
     </div>
   );

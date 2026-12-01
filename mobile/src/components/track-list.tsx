@@ -1,4 +1,4 @@
-import { ArrowDownToLine } from "lucide-react-native";
+import { ArrowDownToLine, Ellipsis } from "lucide-react-native";
 import { useRouter } from "expo-router";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
@@ -14,6 +14,8 @@ import { Waveform } from "./waveform";
 
 /** Width of the first column: the lamp and the row's number. */
 const numberWidth = 40;
+/** Width of the last column: each row's … key. */
+const menuWidth = 26;
 
 /**
  * The playing row's waveform, under its title: the played part solid, and a
@@ -36,9 +38,9 @@ function RowWave() {
 /**
  * A list of tracks, printed as a card under a coral heading. Every row has a
  * number and a lamp, lit on the row that is playing, which opens to show its
- * waveform (`RowWave`). A touch plays the list from that row; a long press
- * offers the queue and a playlist (`showTrackMenu`). A small arrow marks a
- * track that is downloaded to the phone.
+ * waveform (`RowWave`). A touch plays the list from that row; the row's …
+ * key, or a long press, offers the queue, a playlist and its album
+ * (`showTrackMenu`). A small arrow marks a track that is downloaded to the phone.
  *  - `showCover`: each track's album cover, for lists that mix albums.
  *  - `plays`: how often each was played, in a column of its own (Most played).
  *  - `from`: names the list for the queue ("album:12"), so its Play key knows it is what is playing.
@@ -58,16 +60,20 @@ export function TrackList({ tracks, showCover = false, plays, from }: { tracks: 
         <Text style={[label, styles.heading, { flex: 1 }]}>Title</Text>
         {plays ? <Text style={[label, styles.heading, { width: 52, textAlign: "right" }]}>Plays</Text> : null}
         <Text style={[label, styles.heading, { width: 40, textAlign: "right" }]}>Time</Text>
+        <View style={{ width: menuWidth }} />
       </View>
       {tracks.map((track, index) => {
         const isCurrent = current?.id === track.id;
+        const menu = () => server && showTrackMenu({ server, track, router, onAlbum: from === `album:${track.albumId}` });
         return (
           <Pressable
             key={`${track.id}-${index}`}
             accessibilityRole="button"
             accessibilityLabel={`Play ${track.title}, ${track.artistName}`}
             onPress={() => server && usePlayer.getState().play(server, tracks, index, from)}
-            onLongPress={() => server && showTrackMenu({ server, track, router })}
+            onLongPress={menu}
+            accessibilityActions={[{ name: "menu", label: "More" }]}
+            onAccessibilityAction={(event) => event.nativeEvent.actionName === "menu" && menu()}
             style={({ pressed }) => [styles.row, { borderTopWidth: index ? 1 : 0, borderTopColor: palette.stripLine, backgroundColor: isCurrent || pressed ? palette.strip2 : "transparent" }]}
           >
             <View style={styles.line}>
@@ -88,6 +94,9 @@ export function TrackList({ tracks, showCover = false, plays, from }: { tracks: 
               {plays ? <Text style={[styles.figure, { width: 52, fontFamily: font.num, fontSize: 15 }]}>{(plays[track.id] ?? 0).toLocaleString()}</Text> : null}
               {/* The playing row's length is at the end of its waveform. */}
               <Text style={[styles.figure, { width: 40 }]}>{isCurrent ? "" : formatDuration(track.duration)}</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel={`More for ${track.title}`} hitSlop={{ top: 12, bottom: 12, left: 4, right: 12 }} onPress={menu} style={styles.more}>
+                <Ellipsis size={18} color={ink2} />
+              </Pressable>
             </View>
             {isCurrent ? <RowWave /> : null}
           </Pressable>
@@ -107,5 +116,6 @@ const styles = StyleSheet.create({
   cover: { width: 34, borderRadius: 3 },
   figure: { fontFamily: font.body, fontSize: 13.5, color: ink2, fontVariant: ["tabular-nums"], textAlign: "right" },
   wave: { flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: numberWidth, paddingTop: 6, paddingBottom: 1 },
+  more: { width: menuWidth, height: 28, alignItems: "flex-end", justifyContent: "center", marginRight: -4 },
   time: { fontFamily: font.body, fontSize: 11, color: ink2, width: 30, fontVariant: ["tabular-nums"] },
 });

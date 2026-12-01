@@ -99,7 +99,8 @@ export function TracksView() {
         header: "Title",
         sortable: true,
         hideable: false,
-        className: "max-w-0 w-2/5 py-1.5",
+        // On a phone the title takes all the room the other columns leave.
+        className: "max-w-0 py-1.5 sm:w-2/5",
         cell: (row) => <TitleCell row={row} />,
       },
       {

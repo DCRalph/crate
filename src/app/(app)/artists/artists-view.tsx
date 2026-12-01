@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { MicVocal } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 
 import { Cover } from "~/components/library/cover";
@@ -29,7 +30,7 @@ export function ArtistsView() {
       ) : artists.isError ? (
         <LoadError error={artists.error} />
       ) : artists.data.length === 0 ? (
-        <Empty>No artists yet.</Empty>
+        <Empty icon={MicVocal}>No artists yet.</Empty>
       ) : (
         // The card holds still and the names fade in, where the placeholder rows were.
         <div className="print rounded-lg px-5 py-2 shadow-[0_1px_2px_rgb(0_0_0/0.14)]">

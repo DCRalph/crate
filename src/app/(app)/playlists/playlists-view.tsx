@@ -88,20 +88,21 @@ export function PlaylistsView() {
       <Button variant="secondary" size="sm" asChild>
         <Link href="/playlists/folders/new">
           <FolderPlus />
-          New folder
+          {/* On a phone the keys show their sign alone, so they fit beside the title. */}
+          <span className="max-sm:sr-only">New folder</span>
         </Link>
       </Button>
       <Button variant="brand" size="sm" asChild>
         <Link href="/playlists/new" onClick={() => usePendingTracks.getState().clear()}>
           <Plus />
-          New playlist
+          <span className="max-sm:sr-only">New playlist</span>
         </Link>
       </Button>
     </>
   );
 
   return (
-    <Page maxWidth="max-w-5xl" detail={tree.data ? count(tree.data.playlists.length, "playlist") : null} actions={actions}>
+    <Page detail={tree.data ? count(tree.data.playlists.length, "playlist") : null} actions={actions}>
       {tree.isPending ? (
         layout === "grid" ? (
           <PlaylistGridSkeleton />
@@ -111,7 +112,7 @@ export function PlaylistsView() {
       ) : tree.isError ? (
         <LoadError error={tree.error} />
       ) : !tree.data.playlists.length && !tree.data.folders.length ? (
-        <Empty>No playlists yet. Start one here, or add tracks to a new one from any track&apos;s menu.</Empty>
+        <Empty icon={ListMusic}>No playlists yet. Start one here, or add tracks to a new one from any track&apos;s menu.</Empty>
       ) : (
         <>
           <div className="mb-4 flex flex-wrap items-center gap-2">

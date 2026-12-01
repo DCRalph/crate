@@ -186,7 +186,7 @@ export function TrackTable<T extends WebTrack>({
                           </span>
                         </button>
                       </TableCell>
-                      <TableCell className={cn("w-1/2 max-w-0", showCover && "py-1.5")}>
+                      <TableCell className={cn("max-w-0 @3xl:w-1/2", showCover && "py-1.5")}>
                         <div className="flex items-center gap-2.5">
                           {showCover ? <Cover type="album" id={track.albumId} size={64} className="size-8" /> : null}
                           <div className="min-w-0">
