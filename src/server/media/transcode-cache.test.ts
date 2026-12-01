@@ -21,7 +21,8 @@ test("the least recently used conversions go until the rest fit", () => {
   expect(overLimit(kept, 120)).toEqual([]);
   expect(overLimit(kept, 100)).toEqual(["old"]);
   expect(overLimit(kept, 40)).toEqual(["old", "middle"]);
-  expect(overLimit(kept, 0)).toEqual(["old", "middle", "new"]);
+  // The newest stays, even alone over the limit: it may be on its way to someone.
+  expect(overLimit(kept, 0)).toEqual(["old", "middle"]);
 });
 
 test("a changed file, or another quality, is another conversion", () => {

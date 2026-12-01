@@ -209,7 +209,7 @@ export default function Settings() {
               <Setting
                 title={replacing ? `Downloading ${count(replacing, "track")} again` : `${count(stale, "track")} at another quality`}
                 note={replacing ? "Each plays as it is until its new copy arrives." : `Download them again at ${qualityName(settings.downloadQuality)} to match.`}
-                aside={replacing ? null : <Key small label="Download" onPress={() => useDownloads.getState().refresh()} />}
+                aside={replacing || !server ? null : <Key small label="Download" onPress={() => useDownloads.getState().refresh(server.id)} />}
               />
             ) : null}
             <Setting title="Download over">

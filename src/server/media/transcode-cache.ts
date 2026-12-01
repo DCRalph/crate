@@ -27,11 +27,15 @@ type Kept = { name: string; size: number; mtimeMs: number };
 export const keptName = (file: TrackFile, wanted: Wanted) =>
   `${file.id}-${file.size}-${Math.round(file.mtimeMs)}-${wanted.bitRate}.${wanted.format}`;
 
-/** The kept files to remove, least recently used first, until what is left fits in `limitBytes`. */
+/**
+ * The kept files to remove, least recently used first, until what is left
+ * fits in `limitBytes`. The most recently used always stays: it is the one
+ * just made or asked for, and may not have been sent yet.
+ */
 export function overLimit(kept: Kept[], limitBytes: number) {
   let total = kept.reduce((sum, file) => sum + file.size, 0);
   const gone: string[] = [];
-  for (const file of [...kept].sort((a, b) => a.mtimeMs - b.mtimeMs)) {
+  for (const file of [...kept].sort((a, b) => a.mtimeMs - b.mtimeMs).slice(0, -1)) {
     if (total <= limitBytes) break;
     total -= file.size;
     gone.push(file.name);
@@ -42,6 +46,8 @@ export function overLimit(kept: Kept[], limitBytes: number) {
 /** Conversions under way, by kept name, so two requests for the same one share it. */
 const making = new Map<string, Promise<string>>();
 let pruning = false;
+/** A conversion finished while a prune was under way, after it had looked: look again once it ends. */
+let pruneAgain = false;
 
 /**
  * The path of `file` converted to `wanted`: the kept one when there is one,
@@ -95,9 +101,13 @@ function run(args: string[]) {
 }
 
 /** Removes the least recently used conversions while they take more than the limit, and anything a stopped server left half-written. */
-async function prune() {
-  if (pruning) return;
+async function prune(): Promise<void> {
+  if (pruning) {
+    pruneAgain = true;
+    return;
+  }
   pruning = true;
+  pruneAgain = false;
   try {
     const dir = cacheDir();
     const kept: Kept[] = [];
@@ -113,6 +123,7 @@ async function prune() {
   } finally {
     pruning = false;
   }
+  if (pruneAgain) return prune();
 }
 
 /**

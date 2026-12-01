@@ -54,8 +54,8 @@ type Downloads = {
   removeAll: (serverId: string) => void;
   /** Brings every downloaded playlist up to date with its server, when Settings asks for that and the connection is one downloads may use. */
   sync: () => Promise<void>;
-  /** Downloads again, at the quality now chosen, every track on the phone that would come out different. */
-  refresh: () => void;
+  /** Downloads again, at the quality now chosen, every track from a server that would come out different. */
+  refresh: (serverId: string) => void;
 };
 
 /** A folder name for a server, from its id. Not a secret, only something safe to name a folder with. */
@@ -151,9 +151,9 @@ export const useDownloads = create<Downloads>()((set, get) => {
           })
           .catch(() => {
             if (!replacing) return mark(server.id, entry.track.id, { state: "failed" });
-            // The copy already here stays.
+            // The copy already here stays, unless the move took it with it: then it is fetched again.
             if (into.exists) into.delete();
-            mark(server.id, entry.track.id, { replacing: undefined });
+            mark(server.id, entry.track.id, file.exists ? { replacing: undefined } : { state: "waiting", replacing: undefined });
           })
           .finally(() => {
             arriving--;
@@ -230,14 +230,12 @@ export const useDownloads = create<Downloads>()((set, get) => {
         }
       }
     },
-    refresh: () => {
+    refresh: (serverId) => {
       const quality = useSettings.getState().downloadQuality;
-      const shelves = Object.fromEntries(
-        Object.entries(get().shelves).map(([serverId, shelf]) => [
-          serverId,
-          { ...shelf, tracks: Object.fromEntries(Object.entries(shelf.tracks).map(([id, entry]) => [id, outdated(entry, quality) ? { ...entry, replacing: entry.replacing ?? "waiting" } : entry])) },
-        ]),
-      );
+      const shelf = get().shelves[serverId];
+      if (!shelf) return;
+      const tracks = Object.fromEntries(Object.entries(shelf.tracks).map(([id, entry]) => [id, outdated(entry, quality) ? { ...entry, replacing: entry.replacing ?? "waiting" } : entry]));
+      const shelves = { ...get().shelves, [serverId]: { ...shelf, tracks } };
       set({ shelves });
       write(shelves);
       pump();
