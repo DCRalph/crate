@@ -24,8 +24,9 @@ import {
 } from "~/server/library/queries";
 import { scanProgress } from "~/server/library/scanner";
 import { recordPlay } from "~/server/logs";
-import { fileResponse, transcodeResponse } from "~/server/media/stream";
+import { fileResponse } from "~/server/media/stream";
 import { decideStream } from "~/server/media/transcode";
+import { convertedResponse } from "~/server/media/transcode-cache";
 import { AudienceError, setAudience } from "~/server/playlists/audience";
 import { namedByFolder, withoutFolderName } from "~/server/playlists/folders";
 import { createPlaylist, deletePlaylist, PlaylistError, updatePlaylist } from "~/server/playlists/mutations";
@@ -278,8 +279,7 @@ async function sendTrack(ctx: Context, mode: "stream" | "download") {
   noteNowPlaying(ctx, id);
   const decision = decideStream(file, { format: params.get("format"), maxBitRate: params.int("maxBitRate") }, scope.maxBitRate);
   if (!decision.transcode) return source.fileResponse(request, file);
-  const { input, preInputArgs } = await source.ffmpegInput(file.relPath);
-  return transcodeResponse(request, input, { ...decision, offsetSeconds: params.int("timeOffset"), preInputArgs });
+  return convertedResponse(request, file, source, decision, params.int("timeOffset"));
 }
 
 const empty = (key: string) => async () => ({ [key]: {} });

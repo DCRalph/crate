@@ -93,7 +93,8 @@ export default function RootLayout() {
         <Stack.Screen name="now-playing" options={{ presentation: "modal" }} />
         <Stack.Screen name="search" />
         <Stack.Screen name="most-played" />
-        <Stack.Screen name="settings" />
+        <Stack.Screen name="settings/index" />
+        <Stack.Screen name="settings/quality" />
         <Stack.Screen name="servers/index" />
         <Stack.Screen name="servers/add" options={{ presentation: "modal" }} />
       </Stack>
