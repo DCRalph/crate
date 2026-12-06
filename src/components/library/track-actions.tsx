@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ComponentType, ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Disc3, Download, Info, ListEnd, ListPlus, ListStart, MicVocal, Plus, Trash2 } from "lucide-react";
+import { Blend, Disc3, Download, Info, ListEnd, ListPlus, ListStart, MicVocal, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { usePlayer } from "~/components/player/store";
@@ -163,6 +163,14 @@ export function TrackActions({ kit, tracks, onInfo, onRemove }: { kit: MenuKit; 
               Go to artist
             </Link>
           </kit.Item>
+          {only.bpm && only.key ? (
+            <kit.Item asChild>
+              <Link href={`/tracks/${only.id}/mixes`}>
+                <Blend />
+                Mixes with this
+              </Link>
+            </kit.Item>
+          ) : null}
           {only.canDownload ? (
             <kit.Item asChild>
               <a href={`/api/download/${only.id}`} download>

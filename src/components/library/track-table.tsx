@@ -14,6 +14,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "~/compon
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "~/components/ui/table";
 import { findTracks } from "~/lib/find";
 import { formatDuration } from "~/lib/format";
+import { formatBpm, keyName } from "~/lib/musical-key";
 import { cn } from "~/lib/utils";
 import type { WebTrack } from "~/server/api/routers/library";
 import { BulkBar } from "./bulk-bar";
@@ -33,6 +34,7 @@ const waveColumn = "@max-lg:hidden";
 const artistColumn = "@max-3xl:hidden";
 const playsColumn = "@max-4xl:hidden";
 const albumColumn = "@max-5xl:hidden";
+const tempoColumn = "@max-xl:hidden";
 
 /** A list longer than this has a find field over it. */
 const findFrom = 20;
@@ -57,6 +59,7 @@ const between = (from: number, to: number) => Array.from({ length: Math.abs(to -
  *  - `plays`: what the Plays column shows for each track, for a list that
  *    counts its own way (Most played's range). Otherwise it is how often
  *    this person has played the track, all time.
+ *  - `showTempo`: adds each track's BPM and key, for lists made for mixing.
  *  - `findable`: a list of more than `findFrom` tracks has a find field at
  *    its head, which shows only the rows whose title, artist or album hold
  *    every word typed. Rows keep their own numbers, so a selection code
@@ -74,6 +77,7 @@ export function TrackTable<T extends WebTrack>({
   onRemove,
   from,
   plays,
+  showTempo = false,
   findable = true,
 }: {
   tracks: T[];
@@ -82,6 +86,7 @@ export function TrackTable<T extends WebTrack>({
   onRemove?: (index: number) => void;
   from?: string;
   plays?: (track: T) => number;
+  showTempo?: boolean;
   findable?: boolean;
 }) {
   // One Get info dialog for the whole list. The track stays after closing, so the dialog doesn't empty as it fades.
@@ -187,6 +192,12 @@ export function TrackTable<T extends WebTrack>({
                   <TableHead>Title</TableHead>
                   <TableHead className={artistColumn}>Artist</TableHead>
                   {showAlbum ? <TableHead className={albumColumn}>Album</TableHead> : null}
+                  {showTempo ? (
+                    <>
+                      <TableHead className={cn("w-14 text-right", tempoColumn)}>BPM</TableHead>
+                      <TableHead className={cn("w-12", tempoColumn)}>Key</TableHead>
+                    </>
+                  ) : null}
                   <TableHead className={cn("w-32", waveColumn)} aria-label="Waveform" />
                   <TableHead className={cn("w-12 text-right sm:w-14", !plays && playsColumn)}>Plays</TableHead>
                   <TableHead className="w-10" />
@@ -259,6 +270,14 @@ export function TrackTable<T extends WebTrack>({
                             {track.albumName}
                           </Link>
                         </TableCell>
+                      ) : null}
+                      {showTempo ? (
+                        <>
+                          <TableCell className={cn("text-muted-foreground t-num text-right text-[15px] font-normal", tempoColumn)}>{track.bpm ? formatBpm(track.bpm) : null}</TableCell>
+                          <TableCell className={cn("text-muted-foreground t-num text-[15px] font-normal", tempoColumn)} title={track.key ? keyName(track.key) : undefined}>
+                            {track.key}
+                          </TableCell>
+                        </>
                       ) : null}
                       <TableCell className={cn("py-0", waveColumn)}>
                         {extras[track.id]?.peaks ? (

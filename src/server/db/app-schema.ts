@@ -16,6 +16,7 @@ import {
 
 import type { Audience } from "~/lib/audience";
 import { librarySourceTypes, type StoredSourceConfig } from "~/lib/library-source";
+import type { Camelot } from "~/lib/musical-key";
 import { user } from "./schema";
 
 const id = () => integer("id").primaryKey().generatedAlwaysAsIdentity();
@@ -164,6 +165,10 @@ export const track = pgTable(
     albumGain: real("album_gain"),
     trackPeak: real("track_peak"),
     albumPeak: real("album_peak"),
+    /** Tempo and key as the file's tags (or, for the key, its name) give them. The tempo the audio is measured at is in `trackWaveform`. */
+    tagBpm: real("tag_bpm"),
+    /** A Camelot code, "8A". */
+    tagKey: text("tag_key").$type<Camelot>(),
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
   },
@@ -210,6 +215,8 @@ export const trackWaveform = pgTable("track_waveform", {
   failures: integer("failures").default(0).notNull(),
   /** When the last of them failed. Null once drawn. */
   failedAt: timestamp("failed_at"),
+  /** The tempo the beat grid model hears: 0 when it hears no beat, null when it hasn't listened (no model when this was measured). */
+  bpm: real("bpm"),
 });
 
 export const annotationTypes = ["track", "album", "artist"] as const;

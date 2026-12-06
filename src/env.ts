@@ -21,6 +21,8 @@ export const env = z
     TRANSCODE_CACHE_MB: z.coerce.number().int().positive().default(4096),
     // Where ffmpeg is, when it isn't on the PATH or in /opt/homebrew/bin, /usr/local/bin or /usr/bin.
     FFMPEG_PATH: z.string().min(1).optional(),
+    // A folder holding the beat grid model (grid.onnx and grid.json). Without it tempos come only from tags.
+    GRID_MODEL_DIR: z.string().min(1).optional(),
     // Rescan every library on this interval. Unset means scans are started by hand.
     SCAN_INTERVAL_MINUTES: z.coerce.number().int().positive().optional(),
   })

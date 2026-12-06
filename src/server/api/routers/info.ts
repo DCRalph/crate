@@ -48,6 +48,8 @@ export const infoRouter = router({
       duration: found.duration,
       suffix: found.suffix,
       bitRate: found.bitRate,
+      bpm: found.bpm,
+      key: found.key,
       size: found.size,
       libraryName: file?.libraryName ?? null,
       /** Path inside the library. */

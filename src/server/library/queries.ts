@@ -1,6 +1,7 @@
 import "server-only";
-import { and, asc, count, countDistinct, desc, eq, gte, inArray, isNotNull, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { and, asc, count, countDistinct, desc, eq, gte, inArray, isNotNull, lte, ne, sql, type AnyColumn, type SQL } from "drizzle-orm";
 
+import { compatibleKeys } from "~/lib/musical-key";
 import { playsSince, type PlayRange } from "~/lib/most-played";
 import { inScope, type Scope } from "~/server/access";
 import { db, type Db } from "~/server/db";
@@ -18,6 +19,7 @@ import {
   ruleItemAudience,
   track,
   trackArtist,
+  trackWaveform,
   type AnnotationType,
 } from "~/server/db/app-schema";
 import { user } from "~/server/db/schema";
@@ -41,6 +43,15 @@ const creditedArtists = sql<{ id: number; name: string }[]>`(
   where credit.track_id = ${track.id}
 )`;
 
+/**
+ * A track's tempo: what the beat grid model measured of the file as it is now
+ * when it heard a beat, otherwise its BPM tag. Null when neither knows.
+ */
+export const trackBpm = sql<number | null>`coalesce(nullif((
+  select ${trackWaveform.bpm} from ${trackWaveform}
+  where ${trackWaveform.trackId} = ${track.id} and ${trackWaveform.size} = ${track.size} and ${trackWaveform.mtimeMs} = ${track.mtimeMs}
+), 0), ${track.tagBpm})`;
+
 const trackColumns = {
   id: track.id,
   title: track.title,
@@ -61,6 +72,9 @@ const trackColumns = {
   albumGain: track.albumGain,
   trackPeak: track.trackPeak,
   albumPeak: track.albumPeak,
+  bpm: trackBpm,
+  /** The key as a Camelot code, from the file's tags or name. */
+  key: track.tagKey,
   size: track.size,
   suffix: track.suffix,
   contentType: track.contentType,
@@ -626,4 +640,30 @@ export async function visibleTrackIds(scope: Scope, trackIds: number[]) {
     .where(and(inArray(track.id, trackIds), inScope(track.libraryId, scope)));
   const visible = new Set(rows.map((row) => row.id));
   return trackIds.filter((id) => visible.has(id));
+}
+
+/** Tempos within this share of each other mix, counting half and double time. */
+const tempoReach = 0.06;
+
+/**
+ * The tracks that mix with one: in a key next to its key on the Camelot wheel
+ * (`compatibleKeys`) and at a tempo within `tempoReach` of its tempo, half or
+ * double time included. The closest tempos first, the same key before its
+ * neighbours. Undefined when the track isn't in scope; empty when it lacks a
+ * key or a tempo, since a mix needs both.
+ */
+export async function listMixes(scope: Scope, trackId: number, limit = 200) {
+  const [seed] = await listTracks(scope, { where: eq(track.id, trackId), limit: 1 });
+  if (!seed) return undefined;
+  const { bpm, key } = seed;
+  if (!bpm || !key) return { track: seed, tracks: [] };
+  // How far a tempo is from the seed's, in BPM, at whichever of its own, double or half is nearest.
+  const tempoGap = sql`least(abs(${trackBpm} - ${bpm}), abs(${trackBpm} * 2 - ${bpm}), abs(${trackBpm} / 2 - ${bpm}))`;
+  const tracks = await listTracks(scope, {
+    // A hair over the reach, so a tempo right on its edge isn't lost to `real` rounding.
+    where: and(ne(track.id, seed.id), inArray(track.tagKey, compatibleKeys(key)), lte(tempoGap, bpm * tempoReach + 0.005)),
+    orderBy: [asc(tempoGap), desc(sql`${track.tagKey} = ${key}`), asc(track.id)],
+    limit,
+  });
+  return { track: seed, tracks };
 }

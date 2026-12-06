@@ -28,7 +28,7 @@ import { album, folderRule, library, libraryAccess, playlist, track, trackWavefo
 import { user } from "~/server/db/schema";
 import { removeUnusedArtists, scanProgress, startAnalysis, startScan, stopScan } from "~/server/library/scanner";
 import { findFfmpeg } from "~/server/media/ffmpeg";
-import { unanalysed } from "~/server/library/waveform";
+import { measuresTempo, unanalysed } from "~/server/library/waveform";
 import { encryptSecret } from "~/server/storage/crypto";
 import { openLibrarySource, releaseLibrarySource, resolveS3Config, resolveSmbConfig, testSourceConnection } from "~/server/storage";
 import { buildNfsMountCommand, mountsRoot } from "~/server/storage/mount";
@@ -317,7 +317,8 @@ async function findLibrary(libraryId: number) {
   return found;
 }
 
-const counts = () => {
+/** Each library with its counts. `withTempo` (from `measuresTempo`) counts tracks whose tempo isn't measured as not analysed. */
+const counts = (withTempo: boolean) => {
   const tracks = db
     .select({ libraryId: track.libraryId, total: count().as("tracks") })
     .from(track)
@@ -346,12 +347,12 @@ const counts = () => {
       trackCount: sql<number>`coalesce(${tracks.total}, 0)::int`,
       albumCount: sql<number>`coalesce(${albums.total}, 0)::int`,
       userCount: sql<number>`coalesce(${people.total}, 0)::int`,
-      /** Tracks with no waveform and loudness measured yet, or whose measuring failed. */
+      /** Tracks with no waveform and loudness (and with the beat grid model, tempo) measured yet, or whose measuring failed. */
       unanalysedCount: sql<number>`(${db
         .select({ n: count() })
         .from(track)
         .leftJoin(trackWaveform, eq(trackWaveform.trackId, track.id))
-        .where(and(eq(track.libraryId, library.id), unanalysed))})::int`,
+        .where(and(eq(track.libraryId, library.id), unanalysed(withTempo)))})::int`,
       /** Folder rules on this library. */
       ruleCount: sql<number>`(select count(*) from ${folderRule} where ${folderRule.libraryId} = ${library.id})::int`,
     })
@@ -375,7 +376,7 @@ export const librariesRouter = router({
    * the ffmpeg the server found, without which nothing is converted or analysed.
    */
   list: adminProcedure.query(async () => ({
-    libraries: (await counts().orderBy(library.name)).map(serializeLibrary),
+    libraries: (await counts(await measuresTempo()).orderBy(library.name)).map(serializeLibrary),
     scan: scanProgress(),
     ffmpeg: await findFfmpeg(),
   })),
@@ -390,7 +391,7 @@ export const librariesRouter = router({
 
   /** One library: its counts, everyone with what they can do in it, and the scan that is running, if one is. */
   byId: adminProcedure.input(z.object({ id })).query(async ({ input }) => {
-    const [found] = await counts().where(eq(library.id, input.id));
+    const [found] = await counts(await measuresTempo()).where(eq(library.id, input.id));
     if (!found) throw new TRPCError({ code: "NOT_FOUND", message: "Library not found." });
     const access = await db
       .select({
