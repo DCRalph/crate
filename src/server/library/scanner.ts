@@ -7,6 +7,7 @@ import { db } from "~/server/db";
 import { album, artist, library, track, trackArtist, type AnalysisResult, type ScanResult } from "~/server/db/app-schema";
 import { syncFolderRules } from "~/server/playlists/folder-rules";
 import { openLibrarySource, type LibrarySource, type ScannedFile } from "~/server/storage";
+import { keyInName, parseKey } from "~/lib/musical-key";
 import { artistKey, fromFileName, readCredit, splitJoint, type Credit } from "./artists";
 import { audioTypes, suffixOf } from "./audio";
 import { drawWaveforms } from "./waveform";
@@ -267,6 +268,8 @@ async function scanLibrary(lib: Library, full: boolean): Promise<Scanned> {
         albumGain: tags.albumGain,
         trackPeak: tags.trackPeak,
         albumPeak: tags.albumPeak,
+        tagBpm: tags.bpm,
+        tagKey: tags.key,
         size: file.size,
         suffix,
         contentType: audioTypes[suffix] ?? "application/octet-stream",
@@ -376,6 +379,9 @@ async function readTags(source: LibrarySource, file: ScannedFile, libraryName: s
     albumGain: tagNumber(common.replaygain_album_gain?.dB),
     trackPeak: tagNumber(common.replaygain_track_peak?.ratio),
     albumPeak: tagNumber(common.replaygain_album_peak?.ratio),
+    // DJ software writes both; many files only say their key in their name ("8A - Artist - Title").
+    bpm: tagNumber(common.bpm) || null,
+    key: parseKey(common.key) ?? keyInName(baseName),
   };
 }
 

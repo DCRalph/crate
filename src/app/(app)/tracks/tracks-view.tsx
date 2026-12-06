@@ -26,6 +26,7 @@ import { LoadError } from "~/components/shell/states";
 import { Button } from "~/components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "~/components/ui/context-menu";
 import { count, formatDuration } from "~/lib/format";
+import { camelotKeys, formatBpm, keyName } from "~/lib/musical-key";
 import { cn } from "~/lib/utils";
 import type { WebTrack } from "~/server/api/routers/library";
 import { audioTypes } from "~/server/library/audio";
@@ -37,6 +38,7 @@ type Track = RouterOutputs["library"]["tracks"]["rows"][number];
 type Row = Track & { index: number };
 
 const formats = Object.keys(audioTypes).map((suffix) => ({ label: suffix.toUpperCase(), value: suffix }));
+const keys = camelotKeys.map((code) => ({ label: `${code} ${keyName(code)}`, value: code }));
 
 /**
  * Cover and title, and how many versions of the song there are when there are others. On a table too narrow for
@@ -144,6 +146,25 @@ export function TracksView() {
       },
       { id: "genre", header: "Genre", sortable: true, filterable: true, showFrom: 1180, cell: (row) => <span className="text-muted-foreground">{row.genre ?? ""}</span> },
       { id: "year", header: "Year", type: "number", sortable: true, filterable: true, showFrom: 1100, cell: (row) => <span className="text-muted-foreground tabular-nums">{row.year ?? ""}</span> },
+      {
+        id: "bpm",
+        header: "BPM",
+        type: "number",
+        sortable: true,
+        filterable: true,
+        showFrom: 900,
+        cell: (row) => <span className="t-num text-muted-foreground text-[15px]">{row.bpm ? formatBpm(row.bpm) : null}</span>,
+      },
+      {
+        id: "key",
+        header: "Key",
+        type: "badge",
+        sortable: true,
+        filterable: true,
+        options: keys,
+        showFrom: 900,
+        cell: (row) => (row.key ? <span className="t-num text-muted-foreground text-[15px]" title={keyName(row.key)}>{row.key}</span> : null),
+      },
       { id: "suffix", header: "Format", type: "badge", sortable: true, filterable: true, options: formats, showFrom: 760, badge: (value) => ({ label: String(value).toUpperCase() }) },
       { id: "bitRate", header: "kbps", type: "number", align: "right", sortable: true, filterable: true, defaultHidden: true, showFrom: 760 },
       {

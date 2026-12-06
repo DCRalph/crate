@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { LoadError } from "~/components/shell/states";
 import { count, formatDate, formatDuration, timeAgo } from "~/lib/format";
+import { formatBpm, keyName } from "~/lib/musical-key";
 import { useTRPC } from "~/trpc/react";
 import { Fact, Facts, FactsSkeleton, formatSize, InfoDialog } from "./info-dialog";
 import { VersionRows, versionsWord } from "./versions";
@@ -63,6 +64,8 @@ function TrackFacts({ id, onLeave }: { id: number; onLeave: () => void }) {
         <Fact label="Year">{data.year}</Fact>
         <Fact label="Genre">{data.genre}</Fact>
         <Fact label="Length">{formatDuration(data.duration)}</Fact>
+        <Fact label="BPM">{data.bpm ? formatBpm(data.bpm) : null}</Fact>
+        <Fact label="Key">{data.key ? `${data.key}, ${keyName(data.key)}` : null}</Fact>
         <Fact label="Format">
           <span className="uppercase">{data.suffix}</span>
         </Fact>

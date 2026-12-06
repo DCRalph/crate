@@ -20,11 +20,13 @@ import {
   listAlbums,
   listAlbumsByPlays,
   listArtists,
+  listMixes,
   listMostPlayed,
   listTracks,
   search,
   searchTotals,
   playCounts,
+  trackBpm,
   tracksWith,
   versionsFor,
   type TrackRow,
@@ -54,6 +56,8 @@ export const toWebTrack = (scope: Scope, row: TrackRow) => ({
   // ReplayGain in dB, for the player's volume levelling.
   trackGain: row.trackGain,
   albumGain: row.albumGain,
+  bpm: row.bpm,
+  key: row.key,
   starred: !!row.starredAt,
   canDownload: scope.downloadLibraryIds.has(row.libraryId),
 });
@@ -99,6 +103,8 @@ const trackListColumns = {
   suffix: { column: track.suffix, type: "enum", sortable: true, filterable: true },
   bitRate: { column: track.bitRate, type: "number", sortable: true, filterable: true },
   duration: { column: track.duration, type: "number", sortable: true },
+  bpm: { column: trackBpm, type: "number", sortable: true, filterable: true },
+  key: { column: track.tagKey, type: "enum", sortable: true, filterable: true },
   createdAt: { column: track.createdAt, type: "date", sortable: true, filterable: true },
 } satisfies ListColumnMap;
 
@@ -121,6 +127,13 @@ export const libraryRouter = router({
     );
   }),
 
+
+  /** A track and the tracks that mix with it: a key beside its key on the Camelot wheel, a tempo near its tempo. */
+  mixes: protectedProcedure.input(z.object({ id: z.number().int().positive() })).query(async ({ ctx, input }) => {
+    const found = await listMixes(ctx.scope, input.id);
+    if (!found) throw new TRPCError({ code: "NOT_FOUND", message: "Track not found." });
+    return { track: toWebTrack(ctx.scope, found.track), tracks: found.tracks.map((row) => toWebTrack(ctx.scope, row)) };
+  }),
 
   /** A page of albums, of a genre or decade if one is given. `recent` and `frequent` follow the user's own plays. */
   albums: protectedProcedure

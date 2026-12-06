@@ -71,6 +71,13 @@
       "when": 1795437452748,
       "tag": "0009_playlist_audience",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796594743349,
+      "tag": "0010_track_tempo_key",
+      "breakpoints": true
     }
   ]
 }
