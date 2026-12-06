@@ -18,8 +18,9 @@ export const oneRow = "one-row";
  * (`lit`) has an amber ring and more light. `overlay` is what sits on the
  * cover (a play key, a pin), as siblings of the link since a button can't sit
  * inside an anchor. `cover` is a picture to load, or `mosaic` for a folder
- * made of the covers inside it. Tiles arrive one after another (`index`),
- * like pages being turned.
+ * made of the covers inside it, or `drawn` for anything else drawn in place
+ * (a genre's label, a decade's plate), with `art` as the colour it is lit
+ * in. Tiles arrive one after another (`index`), like pages being turned.
  */
 export function Tile({
   href,
@@ -35,7 +36,7 @@ export function Tile({
   ...data
 }: {
   href: string;
-  cover: { type: "album" | "playlist"; id: number; version?: string } | { mosaic: ReactNode };
+  cover: { type: "album" | "playlist"; id: number; version?: string } | { mosaic: ReactNode } | { drawn: ReactNode; art?: string };
   name: string;
   band: ReactNode;
   /** The tile's selection code ("B3"), on its plate and read out with its name. */
@@ -47,7 +48,8 @@ export function Tile({
   index: number;
   className?: string;
 } & { [key: `data-${string}`]: string | number }) {
-  const [art, setArt] = useState<string | null>(null);
+  const [read, setArt] = useState<string | null>(null);
+  const art = "drawn" in cover ? cover.art : read;
   return (
     <li
       {...data}
@@ -65,6 +67,8 @@ export function Tile({
       >
         {"mosaic" in cover ? (
           cover.mosaic
+        ) : "drawn" in cover ? (
+          cover.drawn
         ) : (
           <Cover
             type={cover.type}
