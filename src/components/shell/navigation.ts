@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { Disc3, Gauge, Heart, History, House, Library, ListMusic, ListTree, MicVocal, Music, SlidersHorizontal, Smartphone, TrendingUp, UserRound, Users } from "lucide-react";
+import { Disc3, Gauge, Heart, History, House, LayoutGrid, Library, ListMusic, ListTree, MicVocal, Music, SlidersHorizontal, Smartphone, TrendingUp, UserRound, Users } from "lucide-react";
 
 export type NavItem = { title: string; url: string; icon: LucideIcon };
 export type NavGroup = { title: string; items: NavItem[] };
@@ -8,6 +8,7 @@ export type NavGroup = { title: string; items: NavItem[] };
 export const libraryNav: NavItem[] = [
   { title: "Home", url: "/home", icon: House },
   { title: "Albums", url: "/albums", icon: Disc3 },
+  { title: "Browse", url: "/browse", icon: LayoutGrid },
   { title: "Artists", url: "/artists", icon: MicVocal },
   { title: "Tracks", url: "/tracks", icon: Music },
   { title: "Playlists", url: "/playlists", icon: ListMusic },

@@ -142,14 +142,15 @@ export async function listAlbums(scope: Scope, options: Page & { where?: SQL; or
     .offset(options.offset ?? 0);
 }
 
-/** Albums by the user's own listening: most recently played, or most played. */
-export async function listAlbumsByPlays(scope: Scope, by: "recent" | "frequent", page: Page = {}) {
+/** Albums by the user's own listening: most recently played, or most played. `where` narrows the albums, as `listAlbums` takes it. */
+export async function listAlbumsByPlays(scope: Scope, by: "recent" | "frequent", page: Page & { where?: SQL } = {}) {
   const order = by === "recent" ? desc(sql`max(${playEvent.at})`) : desc(count());
   const ranked = await db
     .select({ albumId: track.albumId })
     .from(playEvent)
     .innerJoin(track, eq(track.id, playEvent.trackId))
-    .where(and(eq(playEvent.userId, scope.user.id), inScope(track.libraryId, scope)))
+    .innerJoin(album, eq(album.id, track.albumId))
+    .where(and(eq(playEvent.userId, scope.user.id), inScope(track.libraryId, scope), page.where))
     .groupBy(track.albumId)
     .orderBy(order, asc(track.albumId))
     .limit(page.limit ?? 50)
@@ -378,6 +379,42 @@ export async function listGenres(scope: Scope) {
     .where(and(inScope(track.libraryId, scope), isNotNull(track.genre)))
     .groupBy(track.genre)
     .orderBy(asc(track.genre));
+}
+
+/** Each genre tag in scope with each album that uses it and how many of its tracks do, for `groupGenres` to fold into genres. */
+export async function genreUses(scope: Scope) {
+  return db
+    .select({ genre: sql<string>`${track.genre}`, albumId: track.albumId, tracks: sql<number>`count(*)::int` })
+    .from(track)
+    .where(and(inScope(track.libraryId, scope), isNotNull(track.genre)))
+    .groupBy(track.genre, track.albumId);
+}
+
+/** Every genre tag in scope as it is spelled, for finding the spellings of one genre. */
+export async function genreTags(scope: Scope) {
+  const rows = await db
+    .selectDistinct({ genre: sql<string>`${track.genre}` })
+    .from(track)
+    .where(and(inScope(track.libraryId, scope), isNotNull(track.genre)));
+  return rows.map((row) => row.genre);
+}
+
+/** How many albums in scope carry each year, for `groupDecades`. */
+export async function albumYears(scope: Scope) {
+  return db
+    .select({ year: album.year, albums: sql<number>`count(*)::int` })
+    .from(album)
+    .where(and(inScope(album.libraryId, scope), isNotNull(album.year)))
+    .groupBy(album.year);
+}
+
+/** How many albums in scope match `where`, every album when it is left out. */
+export async function countAlbums(scope: Scope, where?: SQL) {
+  const [row] = await db
+    .select({ total: count() })
+    .from(album)
+    .where(and(inScope(album.libraryId, scope), where));
+  return row?.total ?? 0;
 }
 
 /** Everything the user has starred, newest first. */

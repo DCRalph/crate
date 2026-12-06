@@ -1,15 +1,22 @@
 import { TRPCError } from "@trpc/server";
-import { and, asc, count, desc, eq, isNotNull, sql } from "drizzle-orm";
+import { and, asc, between, count, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { z } from "zod";
 
+import { firstRecording, genreKey, groupDecades, groupGenres } from "~/lib/browse";
 import { playRanges } from "~/lib/most-played";
 import { searchAllCap, searchKinds, type SearchKind } from "~/lib/search";
 import { inScope, type Scope } from "~/server/access";
 import { db } from "~/server/db";
 import { album, annotation, annotationTypes, artist, track } from "~/server/db/app-schema";
+import { drawLabel, labelFor } from "~/server/library/label-cover";
 import {
+  albumOrder,
   albumsWith,
+  albumYears,
   annotate,
+  countAlbums,
+  genreTags,
+  genreUses,
   listAlbums,
   listAlbumsByPlays,
   listArtists,
@@ -58,6 +65,28 @@ const albumSorts = {
   year: [desc(sql`coalesce(${album.year}, 0)`), byAlbumName, asc(album.id)],
 };
 
+/** Browsing by a genre (any spelling of it), a decade (its first year), or both. */
+const browseFilter = z.object({
+  genre: z.string().trim().min(1).max(200).optional(),
+  decade: z.number().int().min(firstRecording).max(2990).multipleOf(10).optional(),
+});
+
+/**
+ * What a browse filter comes to: a condition on albums, and one on tracks
+ * (which `listTracks` joins to their album). A genre is every spelling of it
+ * in scope (see `genreKey`); an album is in it when any of its tracks is.
+ * A decade goes by the album's year.
+ */
+async function filterWhere(scope: Scope, { genre, decade }: z.infer<typeof browseFilter>) {
+  const spellings = genre === undefined ? undefined : (await genreTags(scope)).filter((tag) => genreKey(tag) === genreKey(genre));
+  const byGenre = spellings && (spellings.length ? inArray(track.genre, spellings) : sql`false`);
+  const byDecade = decade === undefined ? undefined : between(album.year, decade, decade + 9);
+  return {
+    albums: and(byGenre && inArray(album.id, db.select({ id: track.albumId }).from(track).where(byGenre)), byDecade),
+    tracks: and(byGenre, byDecade),
+  };
+}
+
 /** What the Tracks page can search, sort and filter on. */
 const trackListColumns = {
   title: { column: track.title, type: "text", searchable: true, sortable: true },
@@ -91,17 +120,18 @@ export const libraryRouter = router({
   }),
 
 
-  /** A page of albums. `recent` and `frequent` follow the user's own plays. */
+  /** A page of albums, of a genre or decade if one is given. `recent` and `frequent` follow the user's own plays. */
   albums: protectedProcedure
     .input(
-      z.object({
+      browseFilter.extend({
         sort: z.enum(["added", "name", "artist", "year", "recent", "frequent"]).default("added"),
         cursor: z.number().int().min(0).default(0),
         limit: z.number().int().min(1).max(120).default(60),
       }),
     )
     .query(async ({ ctx, input }) => {
-      const page = { limit: input.limit, offset: input.cursor };
+      const { albums: where } = await filterWhere(ctx.scope, input);
+      const page = { limit: input.limit, offset: input.cursor, where };
       const items =
         input.sort === "recent" || input.sort === "frequent"
           ? await listAlbumsByPlays(ctx.scope, input.sort, page)
@@ -158,6 +188,37 @@ export const libraryRouter = router({
       ]);
       return { ...found, tracks: found.tracks.map((row) => toWebTrack(ctx.scope, row)), totals };
     }),
+
+  /**
+   * The Browse page: every genre (its tags folded together, biggest first)
+   * with a record label drawn for it as albums without art get, every decade,
+   * and how many albums there are in all. The Albums page's filters read it too.
+   */
+  browse: protectedProcedure.query(async ({ ctx }) => {
+    const [uses, years, total] = await Promise.all([genreUses(ctx.scope), albumYears(ctx.scope), countAlbums(ctx.scope)]);
+    return {
+      total,
+      genres: groupGenres(uses).map((genre) => {
+        const label = labelFor("genre", genre.key);
+        return { ...genre, colour: label.colour[0], cover: drawLabel(label, 400) };
+      }),
+      decades: groupDecades(years),
+    };
+  }),
+
+  /** How many albums a genre or decade (or both) holds, and its tracks oldest album first, to play. */
+  filtered: protectedProcedure.input(browseFilter).query(async ({ ctx, input }) => {
+    const where = await filterWhere(ctx.scope, input);
+    const [albumCount, tracks] = await Promise.all([
+      countAlbums(ctx.scope, where.albums),
+      listTracks(ctx.scope, {
+        where: where.tracks,
+        orderBy: [asc(sql`coalesce(${album.year}, 0)`), byAlbumName, asc(album.id), ...albumOrder],
+        limit: 5000,
+      }),
+    ]);
+    return { albumCount, tracks: tracks.map((row) => toWebTrack(ctx.scope, row)) };
+  }),
 
   /** What the home page opens with: the albums this person last played, the newest in the library, and the ones they play most. */
   home: protectedProcedure.query(async ({ ctx }) => {
