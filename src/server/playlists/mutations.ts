@@ -12,7 +12,7 @@ import { logMove, logNewAudience, placeName, settleAudience } from "./audience";
 import { setPlaylistTracks } from "./folder-rules";
 import { forgetUpload } from "./covers";
 import { assertPlace } from "./folders";
-import { refreshSmartPlaylist } from "./smart";
+import { fillSmartPlaylist, ownerScope } from "./smart";
 
 // Playlist writes, shared by the web API and the Subsonic API.
 
@@ -73,10 +73,11 @@ export async function createPlaylist(
         rules,
       })
       .returning({ id: playlist.id });
-    await setPlaylistTracks(tx, created!.id, trackIds);
+    // A smart one is filled in the same transaction, so a playlist is never made without its tracks.
+    if (rules) await fillSmartPlaylist(tx, created!.id, rules, scope, true);
+    else await setPlaylistTracks(tx, created!.id, trackIds);
     return created!.id;
   });
-  await refreshSmartPlaylist(id, { reshuffle: true });
   await logNewAudience(scope, { type: "playlist", id }, input.name, own, from);
   return id;
 }
@@ -148,12 +149,36 @@ export async function updatePlaylist(
   }
 }
 
-/** Replaces a smart playlist's rules and fills it from them again, shuffled afresh. */
+/**
+ * Replaces a smart playlist's rules and fills it from them again, shuffled
+ * afresh, in one transaction, so the rules and the tracks never disagree.
+ */
 export async function setSmartRules(scope: Scope, id: number, rules: SmartRules) {
   const row = await editable(scope, id);
   if (!row.rules) throw new PlaylistError("not_smart");
-  await db.update(playlist).set({ rules, updatedAt: new Date() }).where(eq(playlist.id, id));
-  await refreshSmartPlaylist(id, { reshuffle: true });
+  const owner = await ownerScope(row.ownerId);
+  await db.transaction(async (tx) => {
+    await tx.update(playlist).set({ rules, updatedAt: new Date() }).where(eq(playlist.id, id));
+    await fillSmartPlaylist(tx, id, rules, owner, true);
+  });
+}
+
+/**
+ * The scope rules are built in: the caller's for a new playlist, and for a
+ * saved one (which the caller must be able to edit) its owner's, since that
+ * is the scope saving fills it in. So an admin building someone else's rules
+ * sees what they will match.
+ */
+export async function smartRulesScope(scope: Scope, id?: number) {
+  if (id === undefined) return scope;
+  const row = await editable(scope, id);
+  return row.ownerId === scope.user.id ? scope : ownerScope(row.ownerId);
+}
+
+/** Refuses a change to a smart playlist's tracks before anything else about it is changed. */
+export async function assertTracksEditable(scope: Scope, id: number) {
+  const row = await editable(scope, id);
+  if (row.rules) throw new PlaylistError("smart");
 }
 
 /**

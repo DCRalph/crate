@@ -43,7 +43,7 @@ export function NewPlaylistView({ folderId: startFolder }: { folderId: number | 
   const [kind, setKind] = useState<(typeof kinds)[number]["value"]>("plain");
   const [rules, setRules] = useState<SmartRules>(emptyRules);
   const smart = kind === "smart";
-  const check = useSmartRulesCheck(rules);
+  const check = useSmartRulesCheck(rules, { enabled: smart });
   const tree = useQuery(trpc.playlists.tree.queryOptions());
   const folder = tree.data?.folders.find((row) => row.id === folderId);
   const create = useMutation(

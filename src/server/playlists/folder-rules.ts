@@ -8,7 +8,8 @@ import { openLibrarySource } from "~/server/storage";
 import { planTree, type TreePlan } from "./plan-tree";
 import { keptAudiences } from "./resolve-audience";
 
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+/** A transaction, as `db.transaction` hands it over. */
+export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Rule = typeof folderRule.$inferSelect;
 
 const audiencesLock = sql`hashtext('crate.audiences')`;

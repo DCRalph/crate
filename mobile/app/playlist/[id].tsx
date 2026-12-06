@@ -26,7 +26,11 @@ export default function PlaylistPage() {
   const trpc = useTRPC();
   const router = useRouter();
   const server = useActiveServer();
-  const playlist = useQuery(trpc.playlists.byId.queryOptions({ id }));
+  const playlist = useQuery({
+    ...trpc.playlists.byId.queryOptions({ id }),
+    // A smart one is filled again on the server each time it is read, so coming back to it always asks.
+    refetchOnMount: (query) => (query.state.data?.rules ? "always" : true),
+  });
   const shelf = useDownloads((state) => (server ? state.shelves[server.id] : undefined));
   const downloaded = shelf?.playlists[id];
   const held = useDownloads((state) => state.held);

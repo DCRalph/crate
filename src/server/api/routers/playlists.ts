@@ -8,8 +8,8 @@ import { canEditPlaylist, canSetPlaylistCover, canShare, genreUses, getPlaylist,
 import { AudienceError, audienceSettings, setAudience, sharePeople } from "~/server/playlists/audience";
 import { choosePlaylistCover, CoverError, pinPlaylist } from "~/server/playlists/covers";
 import { createFolder, deleteFolder, FolderError, getPlaylistTree, updateFolder } from "~/server/playlists/folders";
-import { createPlaylist, deletePlaylist, duplicatePlaylist, PlaylistError, setSmartRules, updatePlaylist } from "~/server/playlists/mutations";
-import { countSmartMatches, refreshSmartPlaylist } from "~/server/playlists/smart";
+import { createPlaylist, deletePlaylist, duplicatePlaylist, PlaylistError, setSmartRules, smartRulesScope, updatePlaylist } from "~/server/playlists/mutations";
+import { countSmartMatches, refreshBeforeReading } from "~/server/playlists/smart";
 import { protectedProcedure, router } from "../trpc";
 import { toWebTrack } from "./library";
 
@@ -75,9 +75,9 @@ export const playlistsRouter = router({
     };
   }),
 
-  /** One playlist and its tracks. A smart one is filled from its rules first, so rules about plays are up to date. */
+  /** One playlist and its tracks. A smart one the caller can see is filled from its rules first, so rules about plays are up to date. */
   byId: protectedProcedure.input(z.object({ id })).query(async ({ ctx, input }) => {
-    await refreshSmartPlaylist(input.id);
+    await refreshBeforeReading(ctx.scope, input.id);
     const found = await getPlaylist(ctx.scope, input.id);
     if (!found) throw new TRPCError({ code: "NOT_FOUND", message: "Playlist not found." });
     return {
@@ -123,15 +123,21 @@ export const playlistsRouter = router({
     .mutation(({ ctx, input }) => write(() => setSmartRules(ctx.scope, input.id, input.rules))),
 
   /**
-   * What a smart playlist's rules can choose from in this person's libraries
-   * (genres as Browse names them, file types, libraries), and how many tracks
-   * the rules given match, for building them.
+   * What a smart playlist's rules can choose from (genres as Browse names
+   * them, file types, libraries), and how many tracks the rules given match,
+   * for building them. With `id`, a saved playlist the caller can edit, both
+   * are its owner's, as saving will be (see `smartRulesScope`).
    */
-  smartOptions: protectedProcedure.query(async ({ ctx }) => {
-    const [genres, formats, libraries] = await Promise.all([genreUses(ctx.scope), libraryFormats(ctx.scope), scopedLibraries(ctx.scope)]);
-    return { genres: groupGenres(genres).map((genre) => genre.name), formats, libraries };
-  }),
-  smartMatches: protectedProcedure.input(z.object({ rules: smartRulesSchema })).query(({ ctx, input }) => countSmartMatches(ctx.scope, input.rules)),
+  smartOptions: protectedProcedure.input(z.object({ id: id.optional() })).query(({ ctx, input }) =>
+    write(async () => {
+      const scope = await smartRulesScope(ctx.scope, input.id);
+      const [genres, formats, libraries] = await Promise.all([genreUses(scope), libraryFormats(scope), scopedLibraries(scope)]);
+      return { genres: groupGenres(genres).map((genre) => genre.name), formats, libraries };
+    }),
+  ),
+  smartMatches: protectedProcedure
+    .input(z.object({ id: id.optional(), rules: smartRulesSchema }))
+    .query(({ ctx, input }) => write(async () => countSmartMatches(await smartRulesScope(ctx.scope, input.id), input.rules))),
 
   addTracks: protectedProcedure
     .input(z.object({ id, trackIds: trackIds.min(1) }))

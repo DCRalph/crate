@@ -36,9 +36,11 @@ const majors = camelotKeys.filter((code) => code.endsWith("B"));
 /**
  * What a set of rules comes to while it is being built: whether it can be
  * saved (and if not, why), the line the playlist page will show, and how
- * many tracks it matches now, asked for once typing pauses.
+ * many tracks it matches now, asked for once typing pauses and only while
+ * `enabled`. `playlistId` names a saved playlist, whose rules match in its
+ * owner's libraries.
  */
-export function useSmartRulesCheck(rules: SmartRules) {
+export function useSmartRulesCheck(rules: SmartRules, { playlistId, enabled = true }: { playlistId?: number; enabled?: boolean } = {}) {
   const trpc = useTRPC();
   const checked = smartRulesSchema.safeParse(rules);
   const [settled, setSettled] = useState(rules);
@@ -48,8 +50,8 @@ export function useSmartRulesCheck(rules: SmartRules) {
   }, [rules]);
   const settledOk = smartRulesSchema.safeParse(settled);
   const matches = useQuery({
-    ...trpc.playlists.smartMatches.queryOptions({ rules: settledOk.success ? settledOk.data : rules }),
-    enabled: settledOk.success,
+    ...trpc.playlists.smartMatches.queryOptions({ id: playlistId, rules: settledOk.success ? settledOk.data : rules }),
+    enabled: enabled && settledOk.success,
     placeholderData: keepPreviousData,
   });
   return {
@@ -62,10 +64,21 @@ export function useSmartRulesCheck(rules: SmartRules) {
 /**
  * Builds a smart playlist's rules: each one switched on with its box and set
  * beside it, all of them for a track to be in, then the order and how many.
+ * `playlistId` names a saved playlist, whose choices are its owner's.
  */
-export function SmartRulesFields({ value, onChange, id }: { value: SmartRules; onChange: (rules: SmartRules) => void; id: string }) {
+export function SmartRulesFields({
+  value,
+  onChange,
+  id,
+  playlistId,
+}: {
+  value: SmartRules;
+  onChange: (rules: SmartRules) => void;
+  id: string;
+  playlistId?: number;
+}) {
   const trpc = useTRPC();
-  const options = useQuery(trpc.playlists.smartOptions.queryOptions());
+  const options = useQuery(trpc.playlists.smartOptions.queryOptions({ id: playlistId }));
   const set = (change: Partial<SmartRules>) => onChange({ ...value, ...change });
   const toggle = (rule: Rule, on: boolean) => {
     if (rule === "folder" && on) return set({ folder: { libraryId: options.data?.libraries[0]?.id ?? 0, path: "" } });

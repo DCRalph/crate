@@ -36,7 +36,11 @@ export function PlaylistView({ id }: { id: number }) {
   const trpc = useTRPC();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const playlist = useQuery(trpc.playlists.byId.queryOptions({ id }));
+  const playlist = useQuery({
+    ...trpc.playlists.byId.queryOptions({ id }),
+    // A smart one is filled again on the server each time it is read, so coming back to it always asks.
+    refetchOnMount: (query) => (query.state.data?.rules ? "always" : true),
+  });
   const { enqueue } = usePlayer.getState();
   const from = `playlist:${id}`;
   // The cover's address changes with the cover, so until the playlist has loaded it is only known if the list of playlists is in hand.

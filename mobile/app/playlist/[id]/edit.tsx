@@ -46,7 +46,8 @@ function Form({ playlist }: { playlist: Playlist }) {
   const setOrder = useMutation(trpc.playlists.setTracks.mutationOptions());
   const remove = useMutation(trpc.playlists.delete.mutationOptions());
   const busy = update.isPending || setOrder.isPending || remove.isPending;
-  const sameTracks = tracks.length === playlist.tracks.length && tracks.every((track, index) => track === playlist.tracks[index]);
+  // A smart playlist's tracks come from its rules, so they are never sent back.
+  const sameTracks = !!playlist.rules || (tracks.length === playlist.tracks.length && tracks.every((track, index) => track === playlist.tracks[index]));
   const done = () => queryClient.invalidateQueries(trpc.playlists.pathFilter());
 
   const move = (from: number, to: number) => {

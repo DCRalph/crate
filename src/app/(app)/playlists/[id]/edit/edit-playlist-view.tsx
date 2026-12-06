@@ -226,7 +226,9 @@ function Rules({ id, saved }: { id: number; saved: SmartRules }) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const [rules, setRules] = useState(saved);
-  const check = useSmartRulesCheck(rules);
+  // Bumped by Undo, so the fields start over from the saved rules, typed numbers and all.
+  const [resets, setResets] = useState(0);
+  const check = useSmartRulesCheck(rules, { playlistId: id });
   const save = useMutation(
     trpc.playlists.setRules.mutationOptions({
       onSuccess: async () => {
@@ -246,14 +248,21 @@ function Rules({ id, saved }: { id: number; saved: SmartRules }) {
       }}
     >
       <FormSection title="Rules" description="A track is in when it meets every rule that is on. Saving fills the playlist again." className="grid gap-4">
-        <SmartRulesFields id="smart" value={rules} onChange={setRules} />
+        <SmartRulesFields key={resets} id="smart" playlistId={id} value={rules} onChange={setRules} />
         <SmartRulesStatus check={check} />
         <FormActions>
           <Button type="submit" disabled={!changed || !!check.error || save.isPending}>
             Save rules
           </Button>
           {changed ? (
-            <Button type="button" variant="outline" onClick={() => setRules(saved)}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setRules(saved);
+                setResets(resets + 1);
+              }}
+            >
               Undo changes
             </Button>
           ) : null}
