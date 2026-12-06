@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { artistKey, fromFileName, readCredit, splitCredit, splitJoint } from "./artists";
+import { albumKey, artistKey, bestSpelling, fromFileName, readCredit, splitCredit, splitJoint } from "./artists";
 
 test("separators that only ever join artists always split", () => {
   expect(splitCredit("Total Science/FD")).toEqual(["Total Science", "FD"]);
@@ -108,4 +108,31 @@ test("fromFileName guesses no artist without a spaced dash, and keeps numbers th
   expect(fromFileName("count down x lion king")).toEqual({ title: "count down x lion king" });
   expect(fromFileName("50 Cent - In Da Club")).toEqual({ artist: "50 Cent", title: "In Da Club" });
   expect(fromFileName("4K-dub")).toEqual({ title: "4K-dub" });
+});
+
+test("spellings that differ only in case, accents, punctuation, spacing or a leading The are one artist", () => {
+  const same = (...names: string[]) => expect(new Set(names.map(artistKey)).size).toBe(1);
+  same("Fred again..", "Fred Again", "fred again...", "FRED AGAIN", "Fred  again");
+  same("SNAP!", "Snap");
+  same("Gigi D'agostino", "Gigi D´agostino", "Gigi Dagostino");
+  same("Tiësto", "Tiesto");
+  same("Chase & Status", "Chase and Status");
+  same("The Prodigy", "Prodigy");
+  same("Charli XcX", "charli xcx");
+  // Different names stay apart.
+  expect(artistKey("Fred again..")).not.toBe(artistKey("Fred V"));
+  expect(artistKey("Theory")).not.toBe(artistKey("ory"));
+  // A name of nothing but symbols is still a name.
+  expect(artistKey("!!!")).toBe("!!!");
+  expect(albumKey("Skrillex", "Soma")).toBe(albumKey("SKRILLEX", "SOMA"));
+});
+
+test("the spelling most used wins; a tie goes to the more deliberate one, whatever the order", () => {
+  const pick = (uses: [string, number][]) => [bestSpelling(new Map(uses)), bestSpelling(new Map(uses.toReversed()))];
+  expect(pick([["Fred again", 2], ["Fred again..", 13]])).toEqual(["Fred again..", "Fred again.."]);
+  expect(pick([["Kettama", 1], ["KETTAMA", 4]])).toEqual(["KETTAMA", "KETTAMA"]);
+  expect(pick([["charli xcx", 1], ["Charli XcX", 1]])).toEqual(["Charli XcX", "Charli XcX"]);
+  expect(pick([["Snap", 1], ["SNAP!", 1]])).toEqual(["SNAP!", "SNAP!"]);
+  expect(pick([["Sophie", 1], ["SOPHIE", 1]])).toEqual(["SOPHIE", "SOPHIE"]);
+  expect(pick([["Tiesto", 1], ["Tiësto", 1]])).toEqual(["Tiësto", "Tiësto"]);
 });

@@ -88,7 +88,7 @@ export const libraryAccess = pgTable(
 export const artist = pgTable("artist", {
   id: id(),
   name: text("name").notNull(),
-  /** Lowercased, trimmed name: what makes two spellings the same artist. */
+  /** The name as `artistKey` reads it (case, accents and punctuation aside): what makes two spellings the same artist. */
   nameKey: text("name_key").notNull().unique(),
   createdAt: createdAt(),
 });

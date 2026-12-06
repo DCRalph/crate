@@ -10,8 +10,9 @@ import { syncFolderRules } from "~/server/playlists/folder-rules";
 import { refreshSmartPlaylists } from "~/server/playlists/smart";
 import { openLibrarySource, type LibrarySource, type ScannedFile } from "~/server/storage";
 import { keyInName, parseKey } from "~/lib/musical-key";
-import { artistKey, fromFileName, readCredit, splitJoint, type Credit } from "./artists";
+import { albumKey, artistKey, fromFileName, readCredit, splitJoint, type Credit } from "./artists";
 import { audioTypes, suffixOf } from "./audio";
+import { tidyNames } from "./tidy-names";
 import { drawWaveforms } from "./waveform";
 
 type Library = typeof library.$inferSelect;
@@ -79,7 +80,7 @@ async function inPool<T>(items: T[], limit: number, work: (item: T) => Promise<v
   );
 }
 
-/** The id of the artist with this name, added if it is new. Spellings that differ only in case are one artist. */
+/** The id of the artist with this name, added if it is new. Spellings `artistKey` reads as one are one artist. */
 async function addArtist(name: string) {
   const key = artistKey(name);
   const [row] = await db
@@ -117,8 +118,9 @@ export async function removeUnusedArtists() {
 async function splitJointArtists() {
   // Until nothing changes: the parts of one split can be what another was waiting for.
   for (;;) {
-    const artists = await db.select({ id: artist.id, name: artist.name, nameKey: artist.nameKey }).from(artist);
-    const keys = new Set(artists.map((row) => row.nameKey));
+    const artists = await db.select({ id: artist.id, name: artist.name }).from(artist);
+    // Keyed afresh rather than read from `nameKey`, which an earlier reading of names may have written.
+    const keys = new Set(artists.map((row) => artistKey(row.name)));
     const joint = artists.flatMap((row) => {
       const names = splitJoint(row.name, (name) => keys.has(artistKey(name)));
       return names.length > 1 ? [{ id: row.id, names }] : [];
@@ -196,6 +198,13 @@ async function scanLibrary(lib: Library, full: boolean): Promise<Scanned> {
   progress.phase = "reading";
   const artistIds = new Map<string, Promise<number>>();
   const albumIds = new Map<string, Promise<number>>();
+  /** The library's albums by `albumKey`, so a track whose tags spell its album or credit another way joins the album already there. */
+  const knownAlbums = new Map(
+    (await db.select({ id: album.id, artistCredit: album.artistCredit, name: album.name }).from(album).where(eq(album.libraryId, lib.id))).map((row) => [
+      albumKey(row.artistCredit, row.name),
+      row.id,
+    ]),
+  );
   /** The cover file for each album seen this scan, including albums whose tracks didn't change. */
   const albumCovers = new Map<number, string | null>();
 
@@ -210,8 +219,18 @@ async function scanLibrary(lib: Library, full: boolean): Promise<Scanned> {
   };
 
   const albumId = (values: { artistId: number; artistCredit: string; name: string; year: number | null; genre: string | null }) => {
-    const key = `${values.artistCredit}\0${values.name}`;
+    const key = albumKey(values.artistCredit, values.name);
     let id = albumIds.get(key);
+    const known = knownAlbums.get(key);
+    if (!id && known !== undefined) {
+      // Tags win over whatever an earlier scan guessed, as below; the album keeps the spelling it has.
+      id = db
+        .update(album)
+        .set({ artistId: values.artistId, year: sql`coalesce(${values.year}, ${album.year})`, genre: sql`coalesce(${values.genre}, ${album.genre})` })
+        .where(eq(album.id, known))
+        .then(() => known);
+      albumIds.set(key, id);
+    }
     if (!id) {
       id = db
         .insert(album)
@@ -313,6 +332,7 @@ async function scanLibrary(lib: Library, full: boolean): Promise<Scanned> {
   // Joint artists are split before unused ones are removed. A full rescan credits "A & B" whole
   // again for a moment, and B, known only from that split, has to still be there to keep its id.
   await splitJointArtists();
+  await tidyNames();
   await removeUnusedArtists();
   await db.execute(sql`
     update ${album} set track_count = totals.tracks, duration = totals.duration

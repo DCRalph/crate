@@ -1,8 +1,48 @@
 // Working out who is credited on a track from what its tags say. Pure: the
 // scanner feeds it tag values and, for joint names, what the library holds.
 
-/** Lowercased, trimmed name: what makes two spellings the same artist. */
-export const artistKey = (name: string) => name.trim().toLowerCase();
+/**
+ * What makes two spellings one name: case, accents, punctuation and spacing
+ * don't count, nor does a leading "The", and "&" is "and". So "Fred again..",
+ * "Fred Again" and "fred again..." are one artist, as are "SNAP!" and "Snap",
+ * and "Tiësto" and "Tiesto". A name of nothing but symbols keys on itself.
+ */
+export function artistKey(name: string) {
+  const plain = name.trim().toLowerCase();
+  const loose = plain
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .replace(/\s*&\s*/g, " and ")
+    .replace(/^the\s+(?=\S)/, "")
+    .replace(/[^\p{L}\p{N}]+/gu, "");
+  return loose || plain;
+}
+
+/** What makes two albums in a library one: the same credit and the same name, each as loosely as `artistKey` reads a name. */
+export const albumKey = (credit: string, name: string) => `${artistKey(credit)}\0${artistKey(name)}`;
+
+/**
+ * The spelling to show for a name written several ways, from how often each
+ * is used. A tie goes to the more deliberate spelling: not all lower case,
+ * then the one with more accents ("Tiësto"), then more punctuation ("Fred
+ * again.."), then more capitals ("SOPHIE"), then the first in alphabetical
+ * order, so the choice never depends on the order rows come in.
+ */
+export function bestSpelling(uses: Map<string, number>) {
+  const marks = (text: string, pattern: RegExp) => text.match(pattern)?.length ?? 0;
+  const rank = (text: string) => [
+    uses.get(text) ?? 0,
+    text === text.toLowerCase() ? 0 : 1,
+    marks(text.normalize("NFKD"), /\p{M}/gu),
+    marks(text, /[^\p{L}\p{N}\s]/gu),
+    marks(text, /\p{Lu}/gu),
+  ];
+  return [...uses.keys()].reduce((best, text) => {
+    const [a, b] = [rank(text), rank(best)];
+    const better = a.findIndex((value, i) => value !== b[i]);
+    return better === -1 ? (text < best ? text : best) : a[better]! > b[better]! ? text : best;
+  });
+}
 
 /** Who a track or album is credited to: the line to show, and each artist on it in order (never empty). */
 export type Credit = { credit: string; names: string[] };
