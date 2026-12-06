@@ -2,6 +2,7 @@ import { router } from "../../trpc";
 import { folderRulesRouter } from "./folder-rules";
 import { librariesRouter } from "./libraries";
 import { logsRouter } from "./logs";
+import { overviewRouter } from "./overview";
 import { playlistsRouter } from "./playlists";
 import { usersRouter } from "./users";
 
@@ -12,4 +13,5 @@ export const adminRouter = router({
   folderRules: folderRulesRouter,
   playlists: playlistsRouter,
   logs: logsRouter,
+  overview: overviewRouter,
 });

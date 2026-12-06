@@ -1,23 +1,52 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { LocalTime } from "~/components/local-time";
-import { Status } from "~/components/shell/status";
+import { Status, type Tone } from "~/components/shell/status";
 import { scanSummary } from "~/lib/format";
-import type { RouterOutputs } from "~/trpc/react";
+import { useTRPC, type RouterOutputs } from "~/trpc/react";
 
 type Library = RouterOutputs["admin"]["libraries"]["list"]["libraries"][number];
 type Scan = RouterOutputs["admin"]["libraries"]["list"]["scan"];
+export type RunningScan = NonNullable<Scan>;
 type Analysis = NonNullable<NonNullable<Library["lastScan"]>["analysis"]>;
 
 const number = new Intl.NumberFormat("en");
 
 const phaseLabels = { listing: "Finding files", reading: "Scanning", cleaning: "Tidying up", waveforms: "Analysing tracks" } as const;
 
+/** What a running scan is doing, in a word or two: "Scanning", "Analysing tracks", "Stopping". */
+export const runningLabel = (running: RunningScan) => (running.stopping ? "Stopping" : phaseLabels[running.phase]);
+
+/** How far a running scan is, for real: files read over files found. */
+export function ScanBar({ running }: { running: RunningScan }) {
+  return (
+    <div className="bg-secondary mt-1.5 h-0.5 overflow-hidden rounded-full">
+      <div
+        className="bg-brand h-full origin-left transition-transform duration-700 ease-out"
+        style={{ transform: `scaleX(${running.total ? running.done / running.total : 0})` }}
+      />
+    </div>
+  );
+}
+
+/** Where a library's last scan left it, as a mark, a word and the reason: failed, stopped, done with what it did, or never run. */
+export function lastScanStatus(library: Pick<Library, "lastScan" | "lastScanAt">): { tone: Tone; label: React.ReactNode; reason?: React.ReactNode } {
+  const scan = library.lastScan;
+  if (!scan || !library.lastScanAt) return { tone: "neutral", label: "Not scanned" };
+  if (scan.error) return { tone: "bad", label: "Failed", reason: scan.error };
+  return {
+    tone: scan.stopped ? "neutral" : scan.failed ? "warn" : "ok",
+    label: scan.stopped ? "Stopped" : <LocalTime date={library.lastScanAt} format="relative" />,
+    reason: <span className="tabular-nums">{scanSummary(scan)}</span>,
+  };
+}
+
 /** How the analysis after a scan went, when there is something to say: it couldn't run, it stopped, or some tracks failed. */
-function analysisNote(analysis: Analysis | undefined) {
+export function analysisNote(analysis: Analysis | undefined) {
   if (!analysis) return null;
   if (analysis.error) return { tone: "bad", label: "Analysis failed", reason: analysis.error } as const;
   if (analysis.stopped) return { tone: "neutral", label: "Analysis stopped", reason: `${number.format(analysis.done)} of ${number.format(analysis.total)} done` } as const;
@@ -36,49 +65,64 @@ export function ScanStatus({ library, running }: { library: Pick<Library, "id" |
       <div className="w-56 max-w-full">
         <Status
           tone="warn"
-          label={running.stopping ? "Stopping" : phaseLabels[running.phase]}
+          label={runningLabel(running)}
           reason={<span className="tabular-nums">{`${number.format(running.done)} of ${number.format(running.total)}`}</span>}
         />
-        {/* How far through, for real: files read over files found. */}
-        <div className="bg-secondary mt-1.5 h-0.5 overflow-hidden rounded-full">
-          <div
-            className="bg-brand h-full origin-left transition-transform duration-700 ease-out"
-            style={{ transform: `scaleX(${running.total ? running.done / running.total : 0})` }}
-          />
-        </div>
+        <ScanBar running={running} />
       </div>
     );
   }
-  const scan = library.lastScan;
-  if (!scan || !library.lastScanAt) return <Status tone="neutral" label="Not scanned" />;
-  const note = analysisNote(scan.analysis);
+  const last = lastScanStatus(library);
+  const note = analysisNote(library.lastScan?.analysis);
   return (
     <div className="flex flex-col gap-1">
-      {scan.error ? (
-        <Status tone="bad" label="Failed" reason={scan.error} className="whitespace-normal" />
-      ) : (
-        <Status
-          tone={scan.stopped ? "neutral" : scan.failed ? "warn" : "ok"}
-          label={scan.stopped ? "Stopped" : <LocalTime date={library.lastScanAt} format="relative" />}
-          reason={<span className="tabular-nums">{scanSummary(scan)}</span>}
-        />
-      )}
+      <Status {...last} className={last.tone === "bad" ? "whitespace-normal" : undefined} />
       {note ? <Status {...note} className="whitespace-normal" /> : null}
     </div>
   );
 }
 
+/** What having no ffmpeg turns off, and the fix. */
+export const ffmpegMissing =
+  "Tracks can't be analysed or converted, so AIFF won't play in Chrome and the iOS app can't download conversions. Install ffmpeg on the server, or set FFMPEG_PATH.";
+
 /** Says, where scans are started, that the server has no ffmpeg, and what that turns off. Nothing when it has one. */
 export function FfmpegNotice({ ffmpeg }: { ffmpeg: { version: string } | null | undefined }) {
   if (ffmpeg !== null) return null;
-  return (
-    <Status
-      tone="bad"
-      label="No ffmpeg"
-      reason="Tracks can't be analysed or converted, so AIFF won't play in Chrome and the iOS app can't download conversions. Install ffmpeg on the server, or set FFMPEG_PATH."
-      className="whitespace-normal"
-    />
+  return <Status tone="bad" label="No ffmpeg" reason={ffmpegMissing} className="whitespace-normal" />;
+}
+
+/**
+ * The scan, analyse and stop keys' mutations, for every page that has them.
+ * Each looks at the libraries again afterwards, and again shortly, since a
+ * quick one can finish before the page ever sees it running.
+ */
+export function useScanControls() {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  const refresh = () => queryClient.invalidateQueries(trpc.admin.libraries.pathFilter());
+  const onError = (error: { message: string }) => toast.error(error.message);
+  const scan = useMutation(
+    trpc.admin.libraries.scan.mutationOptions({
+      onSuccess: () => {
+        void refresh();
+        setTimeout(refresh, 1500);
+        setTimeout(refresh, 4000);
+      },
+      onError,
+    }),
   );
+  const analyse = useMutation(
+    trpc.admin.libraries.analyse.mutationOptions({
+      onSuccess: () => {
+        void refresh();
+        setTimeout(refresh, 1500);
+      },
+      onError,
+    }),
+  );
+  const stop = useMutation(trpc.admin.libraries.stop.mutationOptions({ onSuccess: () => void refresh(), onError }));
+  return { scan, analyse, stop };
 }
 
 /**

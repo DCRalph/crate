@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { Disc3, Heart, History, House, Library, ListMusic, ListTree, MicVocal, Music, SlidersHorizontal, Smartphone, TrendingUp, UserRound, Users } from "lucide-react";
+import { Disc3, Gauge, Heart, History, House, Library, ListMusic, ListTree, MicVocal, Music, SlidersHorizontal, Smartphone, TrendingUp, UserRound, Users } from "lucide-react";
 
 export type NavItem = { title: string; url: string; icon: LucideIcon };
 export type NavGroup = { title: string; items: NavItem[] };
@@ -25,10 +25,11 @@ export const youNav: NavGroup = {
   ],
 };
 
-/** Admin is one tab, for admins only, that opens these as a second row. Folder playlists are set up on each library's page. */
+/** Admin is one tab, for admins only, that opens these as a second row, on the Overview. Folder playlists are set up on each library's page. */
 export const adminNav: NavGroup = {
   title: "Admin",
   items: [
+    { title: "Overview", url: "/admin", icon: Gauge },
     { title: "Users", url: "/admin/users", icon: Users },
     { title: "Libraries", url: "/admin/libraries", icon: Library },
     { title: "All playlists", url: "/admin/playlists", icon: ListTree },
