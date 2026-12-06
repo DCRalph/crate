@@ -1,10 +1,10 @@
 import "server-only";
 import path from "node:path";
-import { and, asc, eq, inArray, notExists, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, notExists, sql } from "drizzle-orm";
 
 import { recordActivity } from "~/server/activity";
 import { db } from "~/server/db";
-import { album, artist, library, track, trackArtist, type ScanResult } from "~/server/db/app-schema";
+import { album, artist, library, track, trackArtist, type AnalysisResult, type ScanResult } from "~/server/db/app-schema";
 import { syncFolderRules } from "~/server/playlists/folder-rules";
 import { openLibrarySource, type LibrarySource, type ScannedFile } from "~/server/storage";
 import { artistKey, fromFileName, readCredit, splitJoint, type Credit } from "./artists";
@@ -22,13 +22,48 @@ export type ScanProgress = {
   done: number;
   total: number;
   startedAt: number;
+  /** Stop was pressed: what is under way finishes, and nothing more starts. */
+  stopping: boolean;
 };
 
-// One scan at a time, across dev hot reloads too.
-const state = globalThis as unknown as { crateScan?: ScanProgress | null };
+// One scan at a time, across dev hot reloads too. `crateScanStop` outlives the progress object, which each phase replaces.
+const state = globalThis as unknown as { crateScan?: ScanProgress | null; crateScanStop?: boolean };
 
 export function scanProgress(): ScanProgress | null {
-  return state.crateScan ?? null;
+  return state.crateScan ? { ...state.crateScan, stopping: !!state.crateScanStop } : null;
+}
+
+/** Asks the scan or analysis that is running to stop after the files it is on. False when none is running. */
+export function stopScan() {
+  if (!state.crateScan) return false;
+  state.crateScanStop = true;
+  return true;
+}
+
+const stopping = () => !!state.crateScanStop;
+
+/** Claims the one scan slot. False when a scan or analysis already has it. */
+function claim(phase: ScanProgress["phase"]) {
+  if (state.crateScan) return false;
+  // Claimed synchronously, so two requests can't both start one.
+  state.crateScan = { libraryId: 0, libraryName: "", phase, done: 0, total: 0, startedAt: Date.now(), stopping: false };
+  state.crateScanStop = false;
+  return true;
+}
+
+function release() {
+  state.crateScan = null;
+  state.crateScanStop = false;
+}
+
+/** How long one file's tags may take to read. Longer is a read from a share that stalled, and the scan moves on without it. */
+const tagReadMs = 2 * 60_000;
+
+/** `work`, or a failure once it has taken longer than `ms`. The work itself carries on, unwatched. */
+function withinTime<T>(work: Promise<T>, ms: number, message: string) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(message)), ms)));
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
 /** Runs `work` over `items`, `limit` at a time. */
@@ -110,7 +145,7 @@ async function splitJointArtists() {
   }
 }
 
-/** What a scan did, and whether it reached the library. One that didn't changed nothing. */
+/** What a scan did, and whether it reached the library. One that didn't changed nothing. One stopped part way removed nothing. */
 type Scanned = { result: ScanResult; reached: boolean };
 
 /**
@@ -121,7 +156,7 @@ type Scanned = { result: ScanResult; reached: boolean };
  */
 async function scanLibrary(lib: Library, full: boolean): Promise<Scanned> {
   const startedAt = Date.now();
-  const progress: ScanProgress = { libraryId: lib.id, libraryName: lib.name, phase: "listing", done: 0, total: 0, startedAt };
+  const progress: ScanProgress = { libraryId: lib.id, libraryName: lib.name, phase: "listing", done: 0, total: 0, startedAt, stopping: false };
   state.crateScan = progress;
   const result = { added: 0, updated: 0, removed: 0, failed: 0 };
   const finish = (error?: string, reached = true): Scanned => ({ result: { ...result, durationMs: Date.now() - startedAt, error }, reached });
@@ -196,6 +231,7 @@ async function scanLibrary(lib: Library, full: boolean): Promise<Scanned> {
 
   const seen = new Set<string>();
   await inPool(files, 6, async (file) => {
+    if (stopping()) return;
     seen.add(file.path);
     const known = existing.get(file.path);
     try {
@@ -203,7 +239,7 @@ async function scanLibrary(lib: Library, full: boolean): Promise<Scanned> {
         if (!albumCovers.get(known.albumId)) albumCovers.set(known.albumId, file.coverPath);
         return;
       }
-      const tags = await readTags(source, file, lib.name);
+      const tags = await withinTime(readTags(source, file, lib.name), tagReadMs, `Reading its tags took over ${tagReadMs / 60_000} minutes.`);
       const trackArtistIds = await Promise.all(tags.artist.names.map(artistId));
       const trackAlbumId = await albumId({
         artistId: await artistId(tags.albumArtist.names[0]!),
@@ -255,6 +291,9 @@ async function scanLibrary(lib: Library, full: boolean): Promise<Scanned> {
       progress.done++;
     }
   });
+
+  // Files it didn't get to look like files that are gone, so a stopped scan removes nothing.
+  if (stopping()) return { result: { ...result, durationMs: Date.now() - startedAt, stopped: true }, reached: true };
 
   progress.phase = "cleaning";
   const gone = [...existing.values()].filter((row) => !seen.has(row.path)).map((row) => row.id);
@@ -340,14 +379,41 @@ async function readTags(source: LibrarySource, file: ScannedFile, libraryName: s
   };
 }
 
-/** Measures the waveform and loudness of a library's tracks that need it (`drawWaveforms`), shown as the scan's last phase. */
-const analyse = (lib: Library, full: boolean) =>
-  drawWaveforms(lib.id, {
+/**
+ * Measures the waveform and loudness of a library's tracks that need it
+ * (`drawWaveforms`), shown as the scan's last phase, and says how it went.
+ * It never throws: what stopped it, no ffmpeg say, is in `error`.
+ */
+async function analyse(lib: Library, full: boolean): Promise<AnalysisResult> {
+  const startedAt = Date.now();
+  const outcome = await drawWaveforms(lib.id, {
     full,
+    stopped: stopping,
     onProgress: (done, total) => {
-      state.crateScan = { libraryId: lib.id, libraryName: lib.name, phase: "waveforms", done, total, startedAt: state.crateScan?.startedAt ?? Date.now() };
+      state.crateScan = {
+        libraryId: lib.id,
+        libraryName: lib.name,
+        phase: "waveforms",
+        done,
+        total,
+        startedAt: state.crateScan?.startedAt ?? startedAt,
+        stopping: false,
+      };
     },
+  }).catch((error: unknown) => {
+    console.error(`[waveform] analysing "${lib.name}" failed:`, error);
+    return { total: 0, done: 0, failed: 0, error: error instanceof Error ? error.message : "The analysis failed." };
   });
+  return { ...outcome, durationMs: Date.now() - startedAt, ...(stopping() ? { stopped: true } : {}) };
+}
+
+/** Keeps how the last analysis went with the library's last scan, where the admin pages show it. */
+async function saveAnalysis(libraryId: number, analysis: AnalysisResult) {
+  await db
+    .update(library)
+    .set({ lastScan: sql`${library.lastScan} || jsonb_build_object('analysis', ${JSON.stringify(analysis)}::jsonb)` })
+    .where(and(eq(library.id, libraryId), isNotNull(library.lastScan)));
+}
 
 /**
  * Analyses the tracks of the given libraries (all of them by default)
@@ -357,8 +423,7 @@ const analyse = (lib: Library, full: boolean) =>
  * Shares the scan's lock and progress. Returns false if a scan is running.
  */
 export function startAnalysis(options: { libraryIds?: number[]; actor: { id: string | null; name: string | null } }) {
-  if (state.crateScan) return false;
-  state.crateScan = { libraryId: 0, libraryName: "", phase: "waveforms", done: 0, total: 0, startedAt: Date.now() };
+  if (!claim("waveforms")) return false;
 
   void (async () => {
     try {
@@ -368,17 +433,15 @@ export function startAnalysis(options: { libraryIds?: number[]; actor: { id: str
         .where(options.libraryIds ? inArray(library.id, options.libraryIds) : undefined)
         .orderBy(library.name);
       for (const lib of libraries) {
-        const startedAt = Date.now();
-        const detail = await analyse(lib, true).then(
-          (result) => ({ ...result, durationMs: Date.now() - startedAt }),
-          (error: unknown) => ({ error: error instanceof Error ? error.message : "The analysis failed.", durationMs: Date.now() - startedAt }),
-        );
+        if (stopping()) break;
+        const detail = await analyse(lib, true);
+        await saveAnalysis(lib.id, detail);
         await recordActivity({ action: "library.analysed", actor: options.actor, target: lib.name, detail });
       }
     } catch (error) {
       console.error("[analyse] failed:", error);
     } finally {
-      state.crateScan = null;
+      release();
     }
   })();
   return true;
@@ -392,9 +455,7 @@ export function startAnalysis(options: { libraryIds?: number[]; actor: { id: str
 export function startScan(
   options: { libraryIds?: number[]; full?: boolean; actor?: { id: string | null; name: string | null } } = {},
 ) {
-  if (state.crateScan) return false;
-  // Claimed synchronously, so two requests can't both start one.
-  state.crateScan = { libraryId: 0, libraryName: "", phase: "listing", done: 0, total: 0, startedAt: Date.now() };
+  if (!claim("listing")) return false;
 
   void (async () => {
     try {
@@ -404,6 +465,7 @@ export function startScan(
         .where(options.libraryIds ? inArray(library.id, options.libraryIds) : undefined)
         .orderBy(library.name);
       for (const lib of libraries) {
+        if (stopping()) break;
         const { result, reached } = await scanLibrary(lib, options.full ?? false).catch(
           (error: unknown): Scanned => ({
             result: { added: 0, updated: 0, removed: 0, failed: 0, durationMs: 0, error: error instanceof Error ? error.message : "The scan failed." },
@@ -412,22 +474,26 @@ export function startScan(
           }),
         );
         await db.update(library).set({ lastScanAt: new Date(), lastScan: result }).where(eq(library.id, lib.id));
-        // Neither step stops the scans of the libraries after this one.
-        if (!result.error) await syncFolderRules(lib.id).catch((error: unknown) => console.error(`[scan] folder rules failed for "${lib.name}":`, error));
+        // Neither step stops the scans of the libraries after this one. A stopped scan saw only some of the files, so
+        // its folder playlists are left as they were.
+        if (!result.error && !result.stopped) {
+          await syncFolderRules(lib.id).catch((error: unknown) => console.error(`[scan] folder rules failed for "${lib.name}":`, error));
+        }
         // Last, and after the scan's result is saved: the tracks are all usable already, this only draws them.
         // A scan that stopped on an error still got as far as the library, so only one that couldn't reach it is skipped.
-        if (reached) await analyse(lib, options.full ?? false).catch((error: unknown) => console.error(`[waveform] drawing failed for "${lib.name}":`, error));
+        const analysis = reached && !stopping() ? await analyse(lib, options.full ?? false) : undefined;
+        if (analysis) await saveAnalysis(lib.id, analysis);
         await recordActivity({
           action: "library.scanned",
           actor: options.actor ?? { id: null, name: "Schedule" },
           target: lib.name,
-          detail: result,
+          detail: analysis ? { ...result, analysis } : result,
         });
       }
     } catch (error) {
       console.error("[scan] failed:", error);
     } finally {
-      state.crateScan = null;
+      release();
     }
   })();
   return true;

@@ -6,6 +6,7 @@ import path from "node:path";
 
 import { env } from "~/env";
 import type { LibrarySource } from "~/server/storage";
+import { ffmpegCommand, FfmpegMissingError } from "./ffmpeg";
 import { fileResponse, transcodeResponse } from "./stream";
 import { transcodeArgs, transcodeFormats, type TranscodeFormat } from "./transcode";
 
@@ -88,9 +89,10 @@ export function keptTranscode(file: TrackFile, source: LibrarySource, wanted: Wa
   return work;
 }
 
-function run(args: string[]) {
+async function run(args: string[]) {
+  const command = await ffmpegCommand();
   return new Promise<void>((resolve, reject) => {
-    const ffmpeg = spawn("ffmpeg", ["-y", ...args], { stdio: ["ignore", "ignore", "pipe"] });
+    const ffmpeg = spawn(command, ["-y", ...args], { stdio: ["ignore", "ignore", "pipe"] });
     let said = "";
     ffmpeg.stderr.on("data", (piece: Buffer) => {
       said = (said + piece.toString()).slice(-2000);
@@ -126,6 +128,13 @@ async function prune(): Promise<void> {
   if (pruneAgain) return prune();
 }
 
+/** The answer when a kept conversion couldn't be made: 503 when there is no ffmpeg at all, which is the server's to fix. */
+export function conversionFailed(error: Error) {
+  return error instanceof FfmpegMissingError
+    ? new Response(error.message, { status: 503 })
+    : new Response("Couldn't convert this track.", { status: 502 });
+}
+
 /**
  * A track converted to `wanted` for the website, the app or a Subsonic
  * client. A format made into files is sent from its kept file, which seeks
@@ -137,9 +146,9 @@ export async function convertedResponse(request: Request, file: TrackFile, sourc
   if (format.toFile) {
     const kept = await keptTranscode(file, source, wanted).catch((error: unknown) => {
       console.error("[transcode] converting failed:", error);
-      return null;
+      return error instanceof Error ? error : new Error(String(error));
     });
-    return kept ? fileResponse(request, kept, format.contentType) : new Response("Couldn't convert this track.", { status: 500 });
+    return kept instanceof Error ? conversionFailed(kept) : fileResponse(request, kept, format.contentType);
   }
   const { input, preInputArgs } = await source.ffmpegInput(file.relPath);
   return transcodeResponse(request, input, { ...wanted, offsetSeconds, preInputArgs });

@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 
@@ -7,8 +6,9 @@ import { callerOf } from "~/server/auth/caller";
 import { findTrackFile } from "~/server/library/queries";
 import { logAccess } from "~/server/logs";
 import { seal, sealingKey } from "~/server/media/sealed";
-import { decideWebStream, parseWebStreamParams, transcodeArgs, transcodeFormats } from "~/server/media/transcode";
-import { keptTranscode } from "~/server/media/transcode-cache";
+import { startConversion } from "~/server/media/stream";
+import { decideWebStream, parseWebStreamParams, transcodeFormats } from "~/server/media/transcode";
+import { conversionFailed, keptTranscode } from "~/server/media/transcode-cache";
 import { clientIp } from "~/server/request-origin";
 import { openLibrarySource } from "~/server/storage";
 
@@ -60,16 +60,16 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
     // Converted once and kept, so the next phone, or the next play, has it at once.
     const kept = await keptTranscode(file, librarySource, decision).catch((error: unknown) => {
       console.error("[transcode] converting failed:", error);
-      return null;
+      return error instanceof Error ? error : new Error(String(error));
     });
-    if (!kept) return new Response("Couldn't convert this track.", { status: 500 });
+    if (kept instanceof Error) return conversionFailed(kept);
     source = createReadStream(kept);
   } else if (decision.transcode) {
     const { input, preInputArgs } = await librarySource.ffmpegInput(file.relPath);
-    const ffmpeg = spawn("ffmpeg", transcodeArgs(input, { ...decision, preInputArgs }), { stdio: ["ignore", "pipe", "inherit"] });
-    // The app stopped the download: stop converting the rest.
-    request.signal.addEventListener("abort", () => ffmpeg.kill("SIGKILL"));
-    source = ffmpeg.stdout;
+    // Stopped when the app stops the download.
+    const conversion = await startConversion(input, { ...decision, preInputArgs }, request.signal);
+    if (!conversion.ok) return new Response(conversion.reason, { status: conversion.status });
+    source = conversion.audio;
   } else {
     source = await librarySource.openReadStream(file.relPath, request.signal);
   }

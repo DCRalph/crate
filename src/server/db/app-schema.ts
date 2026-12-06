@@ -32,6 +32,21 @@ export type ScanResult = {
   durationMs: number;
   /** Set when the scan stopped early, e.g. the folder was unreachable. */
   error?: string;
+  /** Stop was pressed part way. Nothing was removed. */
+  stopped?: boolean;
+  /** How the analysis after it went, or the last Analyse tracks since. */
+  analysis?: AnalysisResult;
+};
+
+/** What measuring tracks' waveforms and loudness did: how many needed it, how many it got to, and how many of those failed. */
+export type AnalysisResult = {
+  total: number;
+  done: number;
+  failed: number;
+  durationMs: number;
+  /** Why it couldn't run at all, e.g. no ffmpeg. */
+  error?: string;
+  stopped?: boolean;
 };
 
 /** A music library: a local folder, S3 bucket, SMB share, or NFS export. Access is granted per library. */

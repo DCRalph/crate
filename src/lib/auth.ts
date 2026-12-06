@@ -51,6 +51,9 @@ export const auth = betterAuth({
     "/admin/impersonate-user",
     "/admin/stop-impersonating",
   ],
+  // Signed in for a year from the last visit, so a browser used now and then stays signed in. Each day it is
+  // used the year starts again. Chrome keeps a cookie for at most 400 days.
+  session: { expiresIn: 365 * 24 * 60 * 60, updateAge: 24 * 60 * 60 },
   emailAndPassword: { enabled: true, disableSignUp: true, minPasswordLength: 12 },
   user: {
     additionalFields: {

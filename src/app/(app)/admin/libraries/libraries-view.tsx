@@ -4,11 +4,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AudioWaveform, Plus, RefreshCw } from "lucide-react";
+import { AudioWaveform, Plus, RefreshCw, Square } from "lucide-react";
 import { toast } from "sonner";
 
 import { SourceBadge } from "~/components/admin/library-source-fields";
-import { ScanStatus, useScanAnnouncements } from "~/components/admin/scan";
+import { FfmpegNotice, ScanStatus, useScanAnnouncements } from "~/components/admin/scan";
 import { DataTable, useDataTable, type DataTableColumn } from "~/components/data-table";
 import { Page } from "~/components/shell/page";
 import { LoadError } from "~/components/shell/states";
@@ -81,7 +81,9 @@ export function LibrariesView() {
       onError: (error) => toast.error(error.message),
     }),
   );
+  const stop = useMutation(trpc.admin.libraries.stop.mutationOptions({ onSuccess: () => void refresh(), onError: (error) => toast.error(error.message) }));
   useScanAnnouncements(libraries.data?.libraries);
+  const running = libraries.data?.scan;
 
   const rows = useMemo<Row[]>(
     () => (libraries.data?.libraries ?? []).map((library) => ({ ...library, running: libraries.data?.scan ?? null })),
@@ -94,6 +96,13 @@ export function LibrariesView() {
       detail={libraries.data ? count(rows.length, "library", "libraries") : null}
       actions={
         <>
+          {/* A scan carries on with the page closed; this is the way to end one early. */}
+          {running ? (
+            <Button variant="outline" size="sm" disabled={running.stopping || stop.isPending} onClick={() => stop.mutate()}>
+              <Square />
+              {running.stopping ? "Stopping" : "Stop"}
+            </Button>
+          ) : null}
           <Button variant="secondary" size="sm" disabled={!!libraries.data?.scan || !rows.length || scan.isPending} onClick={() => scan.mutate({})}>
             <RefreshCw />
             Scan all
@@ -114,17 +123,20 @@ export function LibrariesView() {
       {libraries.isError ? (
         <LoadError error={libraries.error} />
       ) : (
-        <DataTable
-          api={table}
-          columns={columns}
-          data={rows}
-          total={rows.length}
-          isLoading={libraries.isPending}
-          enableToolbar={false}
-          enablePagination={false}
-          onRowClick={(row) => router.push(`/admin/libraries/${row.id}`)}
-          emptyMessage="No libraries yet. Add a folder of music to get started."
-        />
+        <div className="flex flex-col gap-4">
+          <FfmpegNotice ffmpeg={libraries.data?.ffmpeg} />
+          <DataTable
+            api={table}
+            columns={columns}
+            data={rows}
+            total={rows.length}
+            isLoading={libraries.isPending}
+            enableToolbar={false}
+            enablePagination={false}
+            onRowClick={(row) => router.push(`/admin/libraries/${row.id}`)}
+            emptyMessage="No libraries yet. Add a folder of music to get started."
+          />
+        </div>
       )}
     </Page>
   );

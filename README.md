@@ -11,7 +11,7 @@ bun create-admin you "Your Name" # prints a password once
 bun dev
 ```
 
-Sign in, add a library under Admin > Libraries (a folder path on the server), and it scans straight away. `ffmpeg` on the PATH is needed for transcoding; everything else works without it.
+Sign in, add a library under Admin > Libraries (a folder path on the server), and it scans straight away. `ffmpeg` is needed for converting tracks and measuring their waveforms. It is found on the PATH or in `/opt/homebrew/bin`, `/usr/local/bin` or `/usr/bin`, so a server started from a desktop app with a short PATH still finds it; set `FFMPEG_PATH` for anywhere else. Admin > Libraries says when there is none.
 
 ## What it does
 
@@ -33,7 +33,7 @@ Sign in, add a library under Admin > Libraries (a folder path on the server), an
 - **Home.** The playlists you pinned, the albums you last played, what is newest, and what you play most, each row lettered so any tile can be played by its code ("B3").
 - **Now playing.** The console's cover, its key or `V` opens the track that is playing over the glass, in one of two ways that it remembers. Detailed has the cover, the waveform large, everything known about the file and your plays, and what is up next. Minimal is the cover on its own blurred art, with keys that step back when the pointer is still; `F` takes it to full screen.
 - **Your playlists always in reach.** The rail down the side holds the pages, your pinned playlists and your whole playlist tree, with folders that open in place.
-- **The console.** Each track is drawn as its waveform, measured from the audio when it is scanned, and that is what you seek on. Analyse tracks, on a library's page in Admin (or Analyse all on Libraries), measures any track still without one, failed ones too, without a rescan. Every track row also shows its waveform small, which a click or tap plays from that point, and how often you have played it; the columns give way to the title as the list narrows. Tracks follow each other with no gap, or over a crossfade if you set one. Shuffle, repeat, a queue you can reorder, a sleep timer, and keyboard shortcuts (press `?` for the list).
+- **The console.** Each track is drawn as its waveform, measured from the audio when it is scanned, and that is what you seek on. Analyse tracks, on a library's page in Admin (or Analyse all on Libraries), measures any track still without one, failed ones too, without a rescan. Scans and analyses run on the server, so the page can be closed and opened again to see how far they are; Stop ends one after the files it is on, and a stopped scan removes nothing. How the analysis went (none possible without ffmpeg, or how many files couldn't be read) shows under the library's last scan. A file whose tags or audio stall for minutes on a network share is skipped, so one bad read can't hold up the scan. Every track row also shows its waveform small, which a click or tap plays from that point, and how often you have played it; the columns give way to the title as the list narrows. Tracks follow each other with no gap, or over a crossfade if you set one. Shuffle, repeat, a queue you can reorder, a sleep timer, and keyboard shortcuts (press `?` for the list).
 - **Selecting.** Click, Shift-click or Ctrl/Cmd-click tracks, then queue them or add them to a playlist together. A right-click on a track, an album or a playlist brings up its menu.
 - **On a phone's home screen.** The website can be added to the home screen and opens full screen, in the cabinet's colours, with what is playing and its keys on the lock screen, in Control Center and on headphones.
 - **Shuffle** sits beside Play on every album, playlist, artist, Liked and Most played.
@@ -73,6 +73,7 @@ Keyboard: `/` jumps to search, `Space` plays and pauses, and typing a row's numb
 Sign-in works at the public address (`BETTER_AUTH_URL`) and, with nothing to configure, over the local network: by IP address (`http://192.168.1.20:3000`), by `.local` name, and over Tailscale. For any other name, list it in `ALLOWED_HOSTS`.
 
 - The address is worked out per request (`src/lib/auth.ts`). Requests from any other origin are refused.
+- A browser stays signed in for a year from the last time it was used.
 - Session cookies are marked Secure when a request came over https and not otherwise (`src/app/api/auth/[...all]/route.ts`). A Secure cookie would never be stored by a browser on plain http, and sign-in would silently do nothing.
 - Account shows the server address you are using at that moment, so the address you copy into a music app works from where you are.
 - A reverse proxy should pass on `Host` and `X-Forwarded-Proto`. Caddy and Traefik do. nginx needs `proxy_set_header Host $host;` and `proxy_set_header X-Forwarded-Proto $scheme;`.
