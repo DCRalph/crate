@@ -41,13 +41,30 @@ describe("versionOf", () => {
     expect(versionOf("053 Saat").song).toBe("saat");
     expect(versionOf("1. Saat").song).toBe("saat");
     expect(versionOf("02 - Saat (Extended Mix)").song).toBe("saat");
+    expect(versionOf("053 Impérieux - Saat").song).toBe("imperieux saat");
     expect(versionOf("1999").song).toBe("1999");
     expect(versionOf("22").song).toBe("22");
+    expect(versionOf("99 Problems").song).toBe("99 problems");
+    expect(versionOf("1.5 Degrees").song).toBe("1 5 degrees");
+  });
+
+  test("a year alone in brackets is not a version", () => {
+    expect(versionOf("Song (2019)")).toEqual({ song: "song 2019", label: null, labelKey: "" });
+    expect(versionOf("Song (2019 Remaster)").label).toBe("2019 Remaster");
+  });
+
+  test("the same label words in another order are the same version", () => {
+    expect(versionOf("Blessings (Intro - Dirty)").labelKey).toBe(versionOf("Blessings (Dirty Intro)").labelKey);
   });
 
   test("guests, case and accents don't make another song", () => {
     expect(versionOf("Impérieux feat. Darby (Radio Edit)").song).toBe(versionOf("IMPERIEUX").song);
     expect(versionOf("Blessings (feat. Chance the Rapper)").song).toBe("blessings");
+  });
+
+  test("a bare feat. stops at a spaced dash, keeping the label after it", () => {
+    expect(versionOf("Titanium feat. Sia - Alesso Remix")).toMatchObject({ song: "titanium alesso remix", label: null });
+    expect(versionOf("Levels feat. Etta James - Radio Edit")).toMatchObject({ song: "levels", label: "Radio Edit" });
   });
 });
 
@@ -64,6 +81,10 @@ describe("songsOf", () => {
     ]);
     expect(groups.map((group) => group.map((track) => track.id))).toEqual([[1, 2, 5]]);
   });
+
+  test("generic titles don't make one song across an artist's albums", () => {
+    expect(songsOf([row(1, "Intro", 60), row(2, "Intro", 90), row(3, "Skit", 30), row(4, "02 - Skit", 40)])).toEqual([]);
+  });
 });
 
 describe("copiesOf", () => {
@@ -71,10 +92,15 @@ describe("copiesOf", () => {
     const sets = copiesOf([
       row(1, "Saat", 301),
       row(2, "053 Saat", 300),
-      row(3, "Saat (Original Mix)", 303),
+      row(3, "Saat (Original Mix)", 302),
       row(4, "Saat (Radio Edit)", 300),
       row(5, "Saat", 420),
     ]);
     expect(sets.map((set) => set.map((track) => track.id))).toEqual([[2, 1, 3]]);
+  });
+
+  test("lengths that creep two seconds at a time don't chain into one set", () => {
+    const sets = copiesOf([row(1, "Saat", 300), row(2, "Saat", 302), row(3, "Saat", 304), row(4, "Saat", 306)]);
+    expect(sets.map((set) => set.map((track) => track.id))).toEqual([[1, 2], [3, 4]]);
   });
 });

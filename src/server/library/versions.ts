@@ -40,11 +40,19 @@ const versionWords = new Set([
 /** Labels that are the song as it was first released, the same as having none. */
 const originalLabels = new Set(["original", "original mix", "original version", "main mix"]);
 
-/** A guest in the title ("feat. B", "(ft. B)"): not part of what the song is. */
-const guest = /\s*[([]\s*(?:feat\.?|ft\.?|featuring|with)\s+[^)\]]*[)\]]|\s+(?:feat\.?|ft\.?|featuring)\s+[^([]*/giu;
+/**
+ * A guest in the title ("feat. B", "(ft. B)"): not part of what the song is.
+ * Unbracketed, it runs to the next bracket or spaced dash, so the label after
+ * it ("Titanium feat. Sia - Alesso Remix") stays.
+ */
+const guest = /\s*[([]\s*(?:feat\.?|ft\.?|featuring|with)\s+[^)\]]*[)\]]|\s+(?:feat\.?|ft\.?|featuring)\s+[^([]*?(?=\s+-\s|\s*[([]|$)/giu;
 
-/** A position left at the front by a download or a crate: "053 ", "1. ", "02 - ". Not when it is all there is. */
-const position = /^\d{1,3}(?:\s*[-.)]\s*|\s+)(?=\S)/u;
+/**
+ * A position left at the front by a download or a crate: "1. ", "02 - ", or a
+ * zero-padded "02 " or DJ pool "053 ". A bare number is part of the title
+ * ("99 Problems"), and so is one that is all there is.
+ */
+const position = /^(?:\d{1,3}\s*[-.]\s*(?!\d)|0\d{1,2}\s+)(?=\S)/u;
 
 /** A bracketed part of a title, round or square. */
 const bracketed = /\s*[([]([^()[\]]*)[)\]]/gu;
@@ -58,10 +66,10 @@ const fold = (text: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
-/** Whether a label keeps the song the same: every word in it is a version word (a year may ride along). */
+/** Whether a label keeps the song the same: every word in it is a version word (a year may ride along, but not alone). */
 const keepsSong = (label: string) => {
   const words = fold(label).split(" ").filter(Boolean);
-  return words.length > 0 && words.every((word) => versionWords.has(word) || /^(?:19|20)\d\d$/.test(word));
+  return words.some((word) => versionWords.has(word)) && words.every((word) => versionWords.has(word) || /^(?:19|20)\d\d$/.test(word));
 };
 
 export type Version = {
@@ -69,7 +77,7 @@ export type Version = {
   song: string;
   /** The version label as written ("Extended Mix", "Clean, Intro"), null for the original. */
   label: string | null;
-  /** The label folded, "" for the original: two tracks with the same song and key are the same version. */
+  /** The label's words folded and sorted, "" for the original: two tracks with the same song and key are the same version. */
   labelKey: string;
 };
 
@@ -99,7 +107,9 @@ export function versionOf(title: string): Version {
 
   const song = fold(rest) || fold(trimmed);
   const shown = labels.filter((label) => !originalLabels.has(fold(label)));
-  return { song, label: shown.length ? shown.join(", ") : null, labelKey: fold(shown.join(" ")) };
+  // Sorted and deduped, so "(Dirty Intro)" and "(Intro - Dirty)" are one version.
+  const labelKey = [...new Set(fold(shown.join(" ")).split(" ").filter(Boolean))].sort().join(" ");
+  return { song, label: shown.length ? shown.join(", ") : null, labelKey };
 }
 
 /** What grouping needs of a track: who it is by (the first credited artist), its title and its length. */
@@ -108,13 +118,20 @@ export type SongRow = { id: number; artistId: number; title: string; duration: n
 /** Tracks are the same recording when their lengths are this close, in seconds. */
 export const sameLength = 2;
 
+/** Titles an artist reuses for different tracks across albums, so they never make one song. */
+const genericSongs = new Set(["intro", "outro", "interlude", "skit", "prelude", "untitled"]);
+
 /**
  * The songs among `rows` that have more than one version: tracks by the same
- * first artist whose titles come to the same song. Each group keeps the order
- * the rows came in.
+ * first artist whose titles come to the same song. Generic titles ("Intro",
+ * "Skit") are left out. Each group keeps the order the rows came in.
  */
 export function songsOf<T extends SongRow>(rows: T[]): T[][] {
-  const songs = Map.groupBy(rows, (row) => `${row.artistId}\0${versionOf(row.title).song}`);
+  const songs = Map.groupBy(rows, (row) => {
+    const { song } = versionOf(row.title);
+    // A generic title keys on the row itself, so it groups with nothing.
+    return genericSongs.has(song) ? row : `${row.artistId}\0${song}`;
+  });
   return [...songs.values()].filter((group) => group.length > 1);
 }
 
@@ -126,10 +143,10 @@ export function songsOf<T extends SongRow>(rows: T[]): T[][] {
 export function copiesOf<T extends SongRow>(versions: T[]): T[][] {
   const sets: T[][] = [];
   for (const same of Map.groupBy(versions, (row) => versionOf(row.title).labelKey).values()) {
-    // Lengths in order, cut wherever the gap to the last one grows past `sameLength`.
+    // Lengths in order, cut wherever one is more than `sameLength` past the run's first, so runs don't chain.
     let run: T[] = [];
     for (const row of same.toSorted((a, b) => a.duration - b.duration)) {
-      if (run.length && row.duration - run.at(-1)!.duration > sameLength) {
+      if (run.length && row.duration - run[0]!.duration > sameLength) {
         if (run.length > 1) sets.push(run);
         run = [];
       }

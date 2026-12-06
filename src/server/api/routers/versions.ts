@@ -21,11 +21,14 @@ export type VersionTrack = ReturnType<typeof toVersion>;
 const versionOrder = (a: VersionTrack, b: VersionTrack) =>
   (a.label ?? "").localeCompare(b.label ?? "") || a.duration - b.duration || a.folder.localeCompare(b.folder) || a.id - b.id;
 
-/** The full rows for `ids`, in scope, as versions. */
+/** Ids per query: well under postgres's 65,535 bind parameters, however many copies a library has. */
+const idsPerQuery = 5_000;
+
+/** The full rows for `ids`, in scope, as versions. Read a chunk of ids at a time. */
 async function versionTracks(scope: Scope, ids: number[]) {
-  if (!ids.length) return [];
-  const rows = await listTracks(scope, { where: inArray(track.id, ids), limit: ids.length });
-  return rows.map((row) => toVersion(scope, row));
+  const chunks = Array.from({ length: Math.ceil(ids.length / idsPerQuery) }, (_, i) => ids.slice(i * idsPerQuery, (i + 1) * idsPerQuery));
+  const rows = await Promise.all(chunks.map((chunk) => listTracks(scope, { where: inArray(track.id, chunk), limit: chunk.length })));
+  return rows.flat().map((row) => toVersion(scope, row));
 }
 
 /**
