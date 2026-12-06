@@ -27,7 +27,7 @@ export function MixesView({ id }: { id: number }) {
   return (
     <Page
       detail={seed ? [seed.bpm ? `${formatBpm(seed.bpm)} BPM` : null, seed.key ? `${seed.key} ${keyName(seed.key)}` : null].filter(Boolean).join(", ") : null}
-      actions={tracks.length > 1 ? <PlayKey from={from} tracks={tracks} size="sm" /> : null}
+      actions={tracks.length > 1 ? <PlayKey from={from} tracks={tracks} start={0} size="sm" /> : null}
     >
       {seed ? <PageCrumb label={`Mixes with ${seed.title}`} /> : null}
       {mixes.isPending ? (

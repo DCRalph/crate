@@ -107,7 +107,7 @@ async function readFile(command: string, source: LibrarySource, relPath: string,
   return { peaks: audio.peaks, bpm: tempoRate ? await tempoOf(audio.samples) : null } satisfies Reading;
 }
 
-/** The tempo of the model's audio, rounded to a hundredth. A track it can't be measured on is kept as having no beat, so it isn't tried on every scan. */
+/** The tempo of the model's audio, rounded to a hundredth. Null when it couldn't be measured, so a later analysis tries again. */
 async function tempoOf(chunks: Buffer[]) {
   const bytes = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
   // Copied rather than viewed: a Float32Array needs its start aligned to 4 bytes.
@@ -123,7 +123,7 @@ async function tempoOf(chunks: Buffer[]) {
     return tempo ? Math.round(tempo.bpm * 100) / 100 : null;
   } catch (error) {
     console.warn("[waveform] the beat grid model couldn't measure a tempo:", error);
-    return 0;
+    return null;
   }
 }
 

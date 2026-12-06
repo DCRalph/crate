@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { camelotOf, compatibleKeys, formatBpm, keyInName, keyName, parseKey, tempoMixes } from "./musical-key";
+import { camelotOf, compatibleKeys, formatBpm, keyInName, keyName, parseKey } from "./musical-key";
 
 test("the wheel: C major is 8B, A minor 8A, and a fifth up is one step round", () => {
   expect(camelotOf(0, false)).toBe("8B");
@@ -43,11 +43,7 @@ test("neighbours on the wheel and the relative key mix; the wheel wraps", () => 
   expect(compatibleKeys("1A")).toEqual(["1A", "12A", "2A", "1B"]);
 });
 
-test("tempos mix within six percent, and at half or double time", () => {
-  expect(tempoMixes(128, 125)).toBe(true);
-  expect(tempoMixes(128, 140)).toBe(false);
-  expect(tempoMixes(87, 174)).toBe(true);
-  expect(tempoMixes(174, 87)).toBe(true);
+test("a tempo reads whole when it nearly is", () => {
   expect(formatBpm(127.98)).toBe("128");
   expect(formatBpm(127.5)).toBe("127.5");
 });

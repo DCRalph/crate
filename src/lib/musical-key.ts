@@ -75,14 +75,6 @@ export function keyInName(name: string): Camelot | null {
   return found ? `${Number(found[1])}${found[2] as "A" | "B"}` : null;
 }
 
-/**
- * Whether two tempos mix: within `within` of each other, counting half and
- * double time (87 against 174) as the same pulse.
- */
-export function tempoMixes(a: number, b: number, within = 0.06) {
-  return [b, b * 2, b / 2].some((other) => Math.abs(a / other - 1) <= within);
-}
-
 /** A tempo as DJs read it: whole when it is within a twentieth of one, otherwise to one decimal. */
 export function formatBpm(bpm: number) {
   const whole = Math.round(bpm);

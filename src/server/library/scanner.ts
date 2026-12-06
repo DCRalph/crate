@@ -1,5 +1,6 @@
 import "server-only";
 import path from "node:path";
+import type { IAudioMetadata } from "music-metadata";
 import { and, asc, eq, inArray, isNotNull, notExists, sql } from "drizzle-orm";
 
 import { recordActivity } from "~/server/activity";
@@ -335,6 +336,18 @@ async function scanLibrary(lib: Library, full: boolean): Promise<Scanned> {
  */
 const tagNumber = (value: number | undefined) => (value !== undefined && Number.isFinite(value) ? value : null);
 
+/**
+ * The key tag in the file's own tag format, for the ones music-metadata
+ * doesn't carry into `common.key`: Vorbis and APE's INITIALKEY, MP4's
+ * iTunes "initialkey".
+ */
+function nativeKey(native: IAudioMetadata["native"]) {
+  const tag = Object.values(native)
+    .flat()
+    .find((found) => /^(?:TKEY|INITIALKEY|----:com\.apple\.iTunes:initialkey)$/i.test(found.id));
+  return typeof tag?.value === "string" ? tag.value : undefined;
+}
+
 /** A credit to one artist. */
 const named = (name: string): Credit => ({ credit: name, names: [name] });
 
@@ -345,9 +358,9 @@ const named = (name: string): Credit => ({ credit: name, names: [name] });
  */
 async function readTags(source: LibrarySource, file: ScannedFile, libraryName: string) {
   const mimeType = audioTypes[suffixOf(file.relPath)];
-  let { common, format } = await source.parseMetadata(file.relPath, { size: file.size, mimeType }, { skipCovers: true });
+  let { common, format, native } = await source.parseMetadata(file.relPath, { size: file.size, mimeType }, { skipCovers: true });
   // Some files (VBR MP3 without a header, raw AAC) only give a length when read through.
-  if (!format.duration) ({ common, format } = await source.parseMetadata(file.relPath, { size: file.size, mimeType }, { skipCovers: true, duration: true }));
+  if (!format.duration) ({ common, format, native } = await source.parseMetadata(file.relPath, { size: file.size, mimeType }, { skipCovers: true, duration: true }));
 
   // A file with no tags usually still says who and what it is in its name.
   const baseName = path.posix.basename(file.relPath, path.posix.extname(file.relPath));
@@ -381,7 +394,7 @@ async function readTags(source: LibrarySource, file: ScannedFile, libraryName: s
     albumPeak: tagNumber(common.replaygain_album_peak?.ratio),
     // DJ software writes both; many files only say their key in their name ("8A - Artist - Title").
     bpm: tagNumber(common.bpm) || null,
-    key: parseKey(common.key) ?? keyInName(baseName),
+    key: parseKey(common.key ?? nativeKey(native)) ?? keyInName(baseName),
   };
 }
 

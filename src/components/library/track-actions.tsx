@@ -163,7 +163,7 @@ export function TrackActions({ kit, tracks, onInfo, onRemove }: { kit: MenuKit; 
               Go to artist
             </Link>
           </kit.Item>
-          {only.bpm || only.key ? (
+          {only.bpm && only.key ? (
             <kit.Item asChild>
               <Link href={`/tracks/${only.id}/mixes`}>
                 <Blend />
