@@ -5,6 +5,7 @@ import { and, eq, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { inScope, type Scope } from "~/server/access";
 import { db } from "~/server/db";
 import { track, trackWaveform } from "~/server/db/app-schema";
+import { ffmpegCommand, findFfmpeg } from "~/server/media/ffmpeg";
 import { getLibrarySource, type LibrarySource } from "~/server/storage";
 import { downsample, loudnessMeter, thumbBuckets, toPeaks, waveformSampleRate, waveformSlices } from "./peaks";
 
@@ -27,32 +28,44 @@ const maxFailures = 3;
 /** Files read at once. Each is an ffmpeg decoding as fast as it can. */
 const readers = 4;
 
-/** Whether ffmpeg starts at all. Without it nothing is drawn, and nothing is held against the files. */
-function ffmpegRuns() {
-  return new Promise<boolean>((resolve) => {
-    const ffmpeg = spawn("ffmpeg", ["-version"], { stdio: "ignore" });
-    ffmpeg.on("error", () => resolve(false));
-    ffmpeg.on("close", (code) => resolve(code === 0));
-  });
-}
+/** How long a decode may go without any audio coming out before it is given up on: a read from a share that stalled. */
+const stallMs = 60_000;
 
-/** Decodes a file and measures it. Fails when the file can't be opened or ffmpeg stops short of a clean finish. */
-async function readPeaks(source: LibrarySource, relPath: string) {
+/** Decodes a file and measures it. Fails when the file can't be opened, ffmpeg stops short of a clean finish, or the read stalls. */
+async function readPeaks(command: string, source: LibrarySource, relPath: string) {
   const target = await source.ffmpegInput(relPath);
   return new Promise<Uint8Array>((resolve, reject) => {
     const ffmpeg = spawn(
-      "ffmpeg",
+      command,
       ["-v", "error", ...(target.preInputArgs ?? []), "-i", target.input, "-map", "0:a:0", "-ac", "1", "-ar", String(waveformSampleRate), "-f", "s16le", "-"],
       { stdio: ["ignore", "pipe", "pipe"] },
     );
+    let stalled = false;
+    let stall: ReturnType<typeof setTimeout> | undefined;
+    const waitForAudio = () => {
+      clearTimeout(stall);
+      stall = setTimeout(() => {
+        stalled = true;
+        ffmpeg.kill("SIGKILL");
+      }, stallMs);
+    };
+    waitForAudio();
     const meter = loudnessMeter();
     // What ffmpeg said, for the log. It can repeat its input, which for S3 is a signed URL carrying credentials,
     // so addresses are taken out. The start is kept, not the end, so an address is never cut off before its scheme.
     let said = "";
-    ffmpeg.stdout.on("data", (chunk: Uint8Array) => meter.add(chunk));
+    ffmpeg.stdout.on("data", (chunk: Uint8Array) => {
+      waitForAudio();
+      meter.add(chunk);
+    });
     ffmpeg.stderr.on("data", (chunk: Buffer) => (said = (said + chunk.toString()).slice(0, 2000)));
-    ffmpeg.on("error", reject);
+    ffmpeg.on("error", (error) => {
+      clearTimeout(stall);
+      reject(error);
+    });
     ffmpeg.on("close", (code) => {
+      clearTimeout(stall);
+      if (stalled) return reject(new Error(`No audio came out for ${stallMs / 1000}s, so it was stopped. Is the library reachable?`));
       // An error partway leaves a waveform of part of the track, which would be kept as if it were all of it.
       if (code !== 0) reject(new Error(`ffmpeg exited with ${code ?? "a signal"}. ${said.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "<input>").trim().slice(-300)}`));
       else if (!meter.windows.length) reject(new Error("No audio was decoded."));
@@ -66,8 +79,8 @@ async function readPeaks(source: LibrarySource, relPath: string) {
  * failure is counted against it instead, from one again if the file has
  * changed since the last try.
  */
-async function draw(source: LibrarySource, file: FileRow) {
-  const peaks = await readPeaks(source, file.relPath).catch((error: unknown) => {
+async function draw(command: string, source: LibrarySource, file: FileRow) {
+  const peaks = await readPeaks(command, source, file.relPath).catch((error: unknown) => {
     console.warn(`[waveform] could not draw ${file.path}:`, error instanceof Error ? error.message : error);
     return null;
   });
@@ -93,16 +106,17 @@ async function draw(source: LibrarySource, file: FileRow) {
  * another level of detail. One that failed is tried again by later scans, up
  * to `maxFailures` times, and by every full rescan or analysis (`full`). Run
  * at the end of a scan, so a track has its waveform from the moment it is
- * imported, and by Analyse tracks. Returns how many it tried and how many of
- * those failed.
+ * imported, and by Analyse tracks. `stopped` is asked before each file, and
+ * once it says so no more are started. Returns how many it had to do, how
+ * many of those it did, and how many of those failed.
  */
-export async function drawWaveforms(libraryId: number, options: { full: boolean; onProgress: (done: number, total: number) => void }) {
+export async function drawWaveforms(
+  libraryId: number,
+  options: { full: boolean; onProgress: (done: number, total: number) => void; stopped: () => boolean },
+) {
   const source = await getLibrarySource(libraryId);
   if (!source) throw new Error("The library can't be reached.");
-  if (!(await ffmpegRuns())) {
-    console.warn("[waveform] ffmpeg can't be started, so no waveforms were drawn. Is it on the PATH?");
-    throw new Error("ffmpeg can't be started. Is it on the server's PATH?");
-  }
+  const command = await ffmpegCommand();
   const missing = await db
     .select({ id: track.id, path: track.path, relPath: track.relPath, size: track.size, mtimeMs: track.mtimeMs })
     .from(track)
@@ -125,8 +139,8 @@ export async function drawWaveforms(libraryId: number, options: { full: boolean;
   options.onProgress(0, missing.length);
   await Promise.all(
     Array.from({ length: readers }, async () => {
-      for (let file = missing[next++]; file; file = missing[next++]) {
-        const peaks = await draw(source, file).catch((error: unknown) => {
+      for (let file = missing[next++]; file && !options.stopped(); file = missing[next++]) {
+        const peaks = await draw(command, source, file).catch((error: unknown) => {
           console.warn(`[waveform] could not keep ${file.path}:`, error);
           return null;
         });
@@ -135,7 +149,7 @@ export async function drawWaveforms(libraryId: number, options: { full: boolean;
       }
     }),
   );
-  return { total: missing.length, failed };
+  return { total: missing.length, done, failed };
 }
 
 /**
@@ -152,7 +166,9 @@ export async function waveformOf(trackId: number) {
     .where(eq(track.id, trackId));
   if (!file) return null;
   const source = await getLibrarySource(file.libraryId);
-  const peaks = source ? await draw(source, file) : null;
+  const ffmpeg = await findFfmpeg();
+  // Without ffmpeg nothing is kept, so the track isn't counted as failed for it.
+  const peaks = source && ffmpeg ? await draw(ffmpeg.command, source, file) : null;
   return peaks ? [...peaks] : null;
 }
 

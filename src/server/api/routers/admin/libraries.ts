@@ -26,7 +26,8 @@ import { recordActivity } from "~/server/activity";
 import { db } from "~/server/db";
 import { album, folderRule, library, libraryAccess, playlist, track, trackWaveform } from "~/server/db/app-schema";
 import { user } from "~/server/db/schema";
-import { removeUnusedArtists, scanProgress, startAnalysis, startScan } from "~/server/library/scanner";
+import { removeUnusedArtists, scanProgress, startAnalysis, startScan, stopScan } from "~/server/library/scanner";
+import { findFfmpeg } from "~/server/media/ffmpeg";
 import { unanalysed } from "~/server/library/waveform";
 import { encryptSecret } from "~/server/storage/crypto";
 import { openLibrarySource, releaseLibrarySource, resolveS3Config, resolveSmbConfig, testSourceConnection } from "~/server/storage";
@@ -369,10 +370,14 @@ function serializeLibrary<T extends { sourceType: LibrarySourceType; sourceConfi
 }
 
 export const librariesRouter = router({
-  /** Every library with its counts, and the scan that is running, if one is. */
+  /**
+   * Every library with its counts, the scan that is running, if one is, and
+   * the ffmpeg the server found, without which nothing is converted or analysed.
+   */
   list: adminProcedure.query(async () => ({
     libraries: (await counts().orderBy(library.name)).map(serializeLibrary),
     scan: scanProgress(),
+    ffmpeg: await findFfmpeg(),
   })),
 
   /** Just the names, for pickers. */
@@ -399,7 +404,7 @@ export const librariesRouter = router({
       .from(user)
       .leftJoin(libraryAccess, and(eq(libraryAccess.userId, user.id), eq(libraryAccess.libraryId, input.id)))
       .orderBy(asc(sql`lower(coalesce(${user.username}, ${user.name}))`));
-    return { ...serializeLibrary(found), access, scan: scanProgress() };
+    return { ...serializeLibrary(found), access, scan: scanProgress(), ffmpeg: await findFfmpeg() };
   }),
 
   /** Folders at a path on the server, for picking a local library's folder. Hidden folders are left out. */
@@ -627,5 +632,12 @@ export const librariesRouter = router({
   analyse: adminProcedure.input(z.object({ id: id.optional() })).mutation(({ ctx, input }) => {
     const started = startAnalysis({ libraryIds: input.id === undefined ? undefined : [input.id], actor: ctx.actor });
     if (!started) throw new TRPCError({ code: "CONFLICT", message: "A scan is already running." });
+  }),
+
+  /** Stops the scan or analysis that is running once the files it is on are done. What it did so far is kept. */
+  stop: adminProcedure.mutation(async ({ ctx }) => {
+    const running = scanProgress();
+    if (!running || !stopScan()) return;
+    await recordActivity({ action: "library.scan_stopped", actor: ctx.actor, target: running.libraryName || undefined, headers: ctx.headers });
   }),
 });

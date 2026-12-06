@@ -16,7 +16,7 @@ import {
   toSourcePayload,
   type SourceFormState,
 } from "~/components/admin/library-source-fields";
-import { ScanStatus, useScanAnnouncements } from "~/components/admin/scan";
+import { FfmpegNotice, ScanStatus, useScanAnnouncements } from "~/components/admin/scan";
 import { useConfirm } from "~/components/confirm-provider";
 import { PageCrumb } from "~/components/shell/crumb";
 import { Field, FormActions, FormSection } from "~/components/shell/form";
@@ -77,6 +77,7 @@ export function LibraryView({ id }: { id: number }) {
       onError,
     }),
   );
+  const stop = useMutation(trpc.admin.libraries.stop.mutationOptions({ onSuccess: () => void refresh(), onError }));
   const reconnect = useMutation(
     trpc.admin.libraries.reconnect.mutationOptions({
       onSuccess: (res) => toast(res.detail ?? "Reconnected to share."),
@@ -135,11 +136,18 @@ export function LibraryView({ id }: { id: number }) {
         title="Scanning"
         description={`${count(data.albumCount, "album")}, ${number.format(data.trackCount)} ${data.trackCount === 1 ? "track" : "tracks"}${
           data.unanalysedCount ? `, ${number.format(data.unanalysedCount)} not analysed yet` : ""
-        }. A scan picks up new, changed and removed files, then analyses each new track for its waveform and loudness.`}
+        }. A scan picks up new, changed and removed files, then analyses each new track for its waveform and loudness. It carries on with this page closed.`}
       >
+        <FfmpegNotice ffmpeg={data.ffmpeg} />
         <div className="flex flex-wrap items-center justify-between gap-3">
           <ScanStatus library={data} running={data.scan} />
           <FormActions>
+            {/* Another library's scan blocks this one's buttons too, so it can be stopped from here as well. */}
+            {data.scan ? (
+              <Button variant="outline" size="sm" disabled={data.scan.stopping || stop.isPending} onClick={() => stop.mutate()}>
+                {data.scan.stopping ? "Stopping" : data.scan.libraryId === id ? "Stop" : `Stop ${data.scan.libraryName || "scan"}`}
+              </Button>
+            ) : null}
             <Button variant="secondary" size="sm" disabled={scanning || scan.isPending} onClick={() => scan.mutate({ id })}>
               Scan now
             </Button>

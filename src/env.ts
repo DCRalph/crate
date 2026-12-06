@@ -19,6 +19,8 @@ export const env = z
     DATA_DIR: z.string().min(1).default("./data"),
     // The most the kept conversions for the iOS app (DATA_DIR/transcodes) may take, in MB. The least recently used go first.
     TRANSCODE_CACHE_MB: z.coerce.number().int().positive().default(4096),
+    // Where ffmpeg is, when it isn't on the PATH or in /opt/homebrew/bin, /usr/local/bin or /usr/bin.
+    FFMPEG_PATH: z.string().min(1).optional(),
     // Rescan every library on this interval. Unset means scans are started by hand.
     SCAN_INTERVAL_MINUTES: z.coerce.number().int().positive().optional(),
   })
