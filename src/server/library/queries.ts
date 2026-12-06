@@ -19,12 +19,12 @@ import {
   ruleItemAudience,
   track,
   trackArtist,
-  trackWaveform,
   type AnnotationType,
 } from "~/server/db/app-schema";
 import { user } from "~/server/db/schema";
 import { seenBy } from "~/lib/audience";
 import { audienceResolver, canListen, type AudienceResolver } from "~/server/playlists/resolve-audience";
+import { trackBpm } from "./track-bpm";
 import { songsOf, type SongRow } from "./versions";
 
 // Every read of the library, for both the web API and the Subsonic API. Each
@@ -42,15 +42,6 @@ const creditedArtists = sql<{ id: number; name: string }[]>`(
   from ${trackArtist} as credit inner join ${artist} as credited on credited.id = credit.artist_id
   where credit.track_id = ${track.id}
 )`;
-
-/**
- * A track's tempo: what the beat grid model measured of the file as it is now
- * when it heard a beat, otherwise its BPM tag. Null when neither knows.
- */
-export const trackBpm = sql<number | null>`coalesce(nullif((
-  select ${trackWaveform.bpm} from ${trackWaveform}
-  where ${trackWaveform.trackId} = ${track.id} and ${trackWaveform.size} = ${track.size} and ${trackWaveform.mtimeMs} = ${track.mtimeMs}
-), 0), ${track.tagBpm})`;
 
 const trackColumns = {
   id: track.id,
@@ -433,6 +424,50 @@ export async function genreTags(scope: Scope) {
   return rows.map((row) => row.genre);
 }
 
+/** Every file type in scope, as lower-case suffixes ("flac"), in order. */
+export async function libraryFormats(scope: Scope) {
+  const rows = await db
+    .selectDistinct({ suffix: sql<string>`lower(${track.suffix})` })
+    .from(track)
+    .where(inScope(track.libraryId, scope))
+    .orderBy(sql`lower(${track.suffix})`);
+  return rows.map((row) => row.suffix);
+}
+
+/** The libraries a scope reaches, by name. */
+export async function scopedLibraries(scope: Scope) {
+  return db
+    .select({ id: library.id, name: library.name })
+    .from(library)
+    .where(inScope(library.id, scope))
+    .orderBy(asc(library.name));
+}
+
+/**
+ * The folders inside a library that hold music, from what is already
+ * scanned, each with the tracks directly in it. Paths are relative to the
+ * library, "" being the library's own folder. Empty for a library out of scope.
+ */
+export async function libraryFolders(scope: Scope, libraryId: number) {
+  const dir = sql<string>`case when position('/' in ${track.relPath}) = 0 then '' else regexp_replace(${track.relPath}, '/[^/]*$', '') end`;
+  const rows = await db
+    .select({ path: dir, tracks: count() })
+    .from(track)
+    .where(and(eq(track.libraryId, libraryId), inScope(track.libraryId, scope)))
+    .groupBy(dir);
+  // Folders that only hold other folders have no tracks of their own, so they are added here.
+  const folders = new Map(rows.map((row) => [row.path, row.tracks]));
+  for (const row of rows) {
+    for (let at = row.path; at.includes("/"); ) {
+      at = at.slice(0, at.lastIndexOf("/"));
+      if (!folders.has(at)) folders.set(at, 0);
+    }
+  }
+  if (rows.length && !folders.has("")) folders.set("", 0);
+  const sorter = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+  return [...folders].map(([path, tracks]) => ({ path, tracks })).sort((a, b) => sorter.compare(a.path, b.path));
+}
+
 /** How many albums in scope carry each year, for `groupDecades`. */
 export async function albumYears(scope: Scope) {
   return db
@@ -480,7 +515,11 @@ export async function annotate(
 
 // --- Playlists ---
 
-/** Whether a scope may rename, fill or delete a playlist. Ones a folder rule made follow the disk, so nobody may. */
+/**
+ * Whether a scope may rename, fill or delete a playlist. Ones a folder rule
+ * made follow the disk, so nobody may. A smart playlist can be edited, but
+ * its tracks come from its rules, so they aren't changed by hand.
+ */
 export const canEditPlaylist = (scope: Scope, row: { ownerId: string; readOnly: boolean }) =>
   !row.readOnly && (row.ownerId === scope.user.id || scope.isAdmin);
 
@@ -571,6 +610,8 @@ export async function listPlaylists(scope: Scope, where?: SQL, within?: { tx: Re
           ownerId: playlist.ownerId,
           ownerName: sql<string>`coalesce(${user.username}, ${user.name})`,
           readOnly: playlist.readOnly,
+          /** Set on a smart playlist: what its tracks are filled from. */
+          rules: playlist.rules,
           comment: playlist.comment,
           folderId: playlist.folderId,
           coverSeed: playlist.coverSeed,
@@ -606,7 +647,15 @@ export async function listPlaylists(scope: Scope, where?: SQL, within?: { tx: Re
     const audience = resolver.playlist({ folderId: row.folderId, ruleId: row.ruleId, audience: ownAudience });
     if (canShare(scope, row)) return [{ ...row, audience, ownAudience }];
     if (!row.trackCount || !canListen(audience, row.ownerId, viewer)) return [];
-    return [{ ...row, audience: seenBy(audience, scope.user.id), ownAudience: ownAudience && seenBy(ownAudience, scope.user.id) }];
+    return [
+      {
+        ...row,
+        // A folder rule names a folder in the owner's library, which a listener may not reach.
+        rules: row.rules && { ...row.rules, folder: undefined },
+        audience: seenBy(audience, scope.user.id),
+        ownAudience: ownAudience && seenBy(ownAudience, scope.user.id),
+      },
+    ];
   });
 }
 

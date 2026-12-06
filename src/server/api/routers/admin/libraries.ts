@@ -424,31 +424,6 @@ export const librariesRouter = router({
     };
   }),
 
-  /**
-   * The folders inside a library that hold music, from what is already
-   * scanned, each with the tracks directly in it. Paths are relative to the
-   * library, "" being the library's own folder.
-   */
-  folders: adminProcedure.input(z.object({ id })).query(async ({ input }) => {
-    const dir = sql<string>`case when position('/' in ${track.relPath}) = 0 then '' else regexp_replace(${track.relPath}, '/[^/]*$', '') end`;
-    const rows = await db
-      .select({ path: dir, tracks: count() })
-      .from(track)
-      .where(eq(track.libraryId, input.id))
-      .groupBy(dir);
-    // Folders that only hold other folders have no tracks of their own, so they are added here.
-    const folders = new Map(rows.map((row) => [row.path, row.tracks]));
-    for (const row of rows) {
-      for (let at = row.path; at.includes("/"); ) {
-        at = at.slice(0, at.lastIndexOf("/"));
-        if (!folders.has(at)) folders.set(at, 0);
-      }
-    }
-    if (rows.length && !folders.has("")) folders.set("", 0);
-    const sorter = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
-    return [...folders].map(([folder, tracks]) => ({ path: folder, tracks })).sort((a, b) => sorter.compare(a.path, b.path));
-  }),
-
   /** Tests whether a local folder, S3 bucket, SMB share, or NFS share is reachable before saving. */
   testConnection: adminProcedure
     .input(z.object({ source: sourceInput, libraryId: id.optional() }))

@@ -9,19 +9,27 @@ import { toast } from "sonner";
 import { usePendingTracks } from "~/components/library/pending-tracks";
 import { AudiencePicker } from "~/components/playlists/audience-picker";
 import { FolderSelect } from "~/components/playlists/folder-select";
+import { SmartRulesFields, SmartRulesStatus, useSmartRulesCheck } from "~/components/playlists/smart-rules-fields";
 import { PageCrumb } from "~/components/shell/crumb";
-import { Field, FormActions, FormSection } from "~/components/shell/form";
+import { Field, FormActions, FormSection, RadioCards } from "~/components/shell/form";
 import { Page } from "~/components/shell/page";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Textarea } from "~/components/ui/textarea";
 import type { Audience } from "~/lib/audience";
+import { emptyRules, type SmartRules } from "~/lib/smart-rules";
 import { useTRPC } from "~/trpc/react";
+
+const kinds = [
+  { value: "plain", label: "Playlist", detail: "Tracks you add and order yourself." },
+  { value: "smart", label: "Smart playlist", detail: "Filled from rules, such as a tempo or a key, and kept up to date." },
+] as const;
 
 /**
  * Names a new playlist and says where it goes and who can listen, which
- * starts as whatever its folder says. Tracks picked from a track's menu on the
- * way here are added as it is made.
+ * starts as whatever its folder says. A smart one also takes its rules.
+ * Tracks picked from a track's menu on the way here are added to a plain one
+ * as it is made.
  */
 export function NewPlaylistView({ folderId: startFolder }: { folderId: number | null }) {
   const trpc = useTRPC();
@@ -32,6 +40,10 @@ export function NewPlaylistView({ folderId: startFolder }: { folderId: number | 
   const [comment, setComment] = useState("");
   const [folderId, setFolderId] = useState(startFolder);
   const [audience, setAudience] = useState<Audience | null>(null);
+  const [kind, setKind] = useState<(typeof kinds)[number]["value"]>("plain");
+  const [rules, setRules] = useState<SmartRules>(emptyRules);
+  const smart = kind === "smart";
+  const check = useSmartRulesCheck(rules);
   const tree = useQuery(trpc.playlists.tree.queryOptions());
   const folder = tree.data?.folders.find((row) => row.id === folderId);
   const create = useMutation(
@@ -52,10 +64,11 @@ export function NewPlaylistView({ folderId: startFolder }: { folderId: number | 
         className="flex flex-col gap-6"
         onSubmit={(event) => {
           event.preventDefault();
-          create.mutate({ name, comment, folderId, audience, trackIds: pending.trackIds });
+          create.mutate(smart ? { name, comment, folderId, audience, rules } : { name, comment, folderId, audience, trackIds: pending.trackIds });
         }}
       >
         <FormSection title="New playlist" className="grid gap-4">
+          <RadioCards label="Kind" options={kinds} value={kind} onChange={setKind} />
           <Field label="Name" htmlFor="playlist-name" error={create.error?.message}>
             <Input id="playlist-name" value={name} onChange={(event) => setName(event.target.value)} maxLength={120} autoFocus />
           </Field>
@@ -71,7 +84,7 @@ export function NewPlaylistView({ folderId: startFolder }: { folderId: number | 
             onChange={setAudience}
             follows={folder ? { name: folder.name, audience: folder.audience } : null}
           />
-          {pending.trackIds.length ? (
+          {pending.trackIds.length && !smart ? (
             <p className="text-muted-foreground text-sm">
               Starts with {pending.label}.{" "}
               <button type="button" className="hover:text-foreground underline underline-offset-4" onClick={pending.clear}>
@@ -80,8 +93,14 @@ export function NewPlaylistView({ folderId: startFolder }: { folderId: number | 
             </p>
           ) : null}
         </FormSection>
+        {smart ? (
+          <FormSection title="Rules" description="A track is in when it meets every rule that is on." className="grid gap-4">
+            <SmartRulesFields id="smart" value={rules} onChange={setRules} />
+            <SmartRulesStatus check={check} />
+          </FormSection>
+        ) : null}
         <FormActions>
-          <Button type="submit" variant="brand" disabled={!name.trim() || create.isPending}>
+          <Button type="submit" variant="brand" disabled={!name.trim() || create.isPending || (smart && !!check.error)}>
             Create playlist
           </Button>
           <Button variant="outline" asChild>

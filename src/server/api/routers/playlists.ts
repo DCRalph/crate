@@ -2,11 +2,14 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
 import { audienceSchema, audienceTargetSchema } from "~/lib/audience";
-import { canEditPlaylist, canSetPlaylistCover, canShare, getPlaylist, listPlaylists } from "~/server/library/queries";
+import { groupGenres } from "~/lib/browse";
+import { smartRulesSchema } from "~/lib/smart-rules";
+import { canEditPlaylist, canSetPlaylistCover, canShare, genreUses, getPlaylist, libraryFormats, listPlaylists, scopedLibraries } from "~/server/library/queries";
 import { AudienceError, audienceSettings, setAudience, sharePeople } from "~/server/playlists/audience";
 import { choosePlaylistCover, CoverError, pinPlaylist } from "~/server/playlists/covers";
 import { createFolder, deleteFolder, FolderError, getPlaylistTree, updateFolder } from "~/server/playlists/folders";
-import { createPlaylist, deletePlaylist, duplicatePlaylist, PlaylistError, updatePlaylist } from "~/server/playlists/mutations";
+import { createPlaylist, deletePlaylist, duplicatePlaylist, PlaylistError, setSmartRules, updatePlaylist } from "~/server/playlists/mutations";
+import { countSmartMatches, refreshSmartPlaylist } from "~/server/playlists/smart";
 import { protectedProcedure, router } from "../trpc";
 import { toWebTrack } from "./library";
 
@@ -72,7 +75,9 @@ export const playlistsRouter = router({
     };
   }),
 
+  /** One playlist and its tracks. A smart one is filled from its rules first, so rules about plays are up to date. */
   byId: protectedProcedure.input(z.object({ id })).query(async ({ ctx, input }) => {
+    await refreshSmartPlaylist(input.id);
     const found = await getPlaylist(ctx.scope, input.id);
     if (!found) throw new TRPCError({ code: "NOT_FOUND", message: "Playlist not found." });
     return {
@@ -84,7 +89,10 @@ export const playlistsRouter = router({
     };
   }),
 
-  /** Makes a playlist. Without an `audience` of its own it follows the folder it is made in. */
+  /**
+   * Makes a playlist, or with `rules` a smart one filled from them. Without
+   * an `audience` of its own it follows the folder it is made in.
+   */
   create: protectedProcedure
     .input(
       z.object({
@@ -93,6 +101,7 @@ export const playlistsRouter = router({
         audience: audienceSchema.nullable().default(null),
         folderId: id.nullable().optional(),
         trackIds: trackIds.optional(),
+        rules: smartRulesSchema.nullable().default(null),
       }),
     )
     .mutation(({ ctx, input }) => write(() => createPlaylist(ctx.scope, input, { headers: ctx.headers }))),
@@ -107,6 +116,22 @@ export const playlistsRouter = router({
       }),
     )
     .mutation(({ ctx, input: { id: playlistId, ...change } }) => write(() => updatePlaylist(ctx.scope, playlistId, change, { headers: ctx.headers }))),
+
+  /** Replaces a smart playlist's rules and fills it from them again. */
+  setRules: protectedProcedure
+    .input(z.object({ id, rules: smartRulesSchema }))
+    .mutation(({ ctx, input }) => write(() => setSmartRules(ctx.scope, input.id, input.rules))),
+
+  /**
+   * What a smart playlist's rules can choose from in this person's libraries
+   * (genres as Browse names them, file types, libraries), and how many tracks
+   * the rules given match, for building them.
+   */
+  smartOptions: protectedProcedure.query(async ({ ctx }) => {
+    const [genres, formats, libraries] = await Promise.all([genreUses(ctx.scope), libraryFormats(ctx.scope), scopedLibraries(ctx.scope)]);
+    return { genres: groupGenres(genres).map((genre) => genre.name), formats, libraries };
+  }),
+  smartMatches: protectedProcedure.input(z.object({ rules: smartRulesSchema })).query(({ ctx, input }) => countSmartMatches(ctx.scope, input.rules)),
 
   addTracks: protectedProcedure
     .input(z.object({ id, trackIds: trackIds.min(1) }))

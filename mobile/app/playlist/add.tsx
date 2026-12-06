@@ -16,7 +16,8 @@ export default function AddToPlaylist() {
   const queryClient = useQueryClient();
   const trackId = Number(useLocalSearchParams<{ trackId: string }>().trackId);
   const tree = useQuery(trpc.playlists.tree.queryOptions());
-  const playlists = (tree.data?.playlists ?? []).filter((playlist) => playlist.canEdit);
+  // Smart playlists are filled from their rules, so tracks aren't added to them by hand.
+  const playlists = (tree.data?.playlists ?? []).filter((playlist) => playlist.canEdit && !playlist.rules);
   const add = useMutation(
     trpc.playlists.addTracks.mutationOptions({
       onSuccess: async () => {

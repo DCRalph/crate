@@ -17,6 +17,7 @@ import {
   countAlbums,
   genreTags,
   genreUses,
+  libraryFolders,
   listAlbums,
   listAlbumsByPlays,
   listArtists,
@@ -26,11 +27,11 @@ import {
   search,
   searchTotals,
   playCounts,
-  trackBpm,
   tracksWith,
   versionsFor,
   type TrackRow,
 } from "~/server/library/queries";
+import { trackBpm } from "~/server/library/track-bpm";
 import { copiesOf } from "~/server/library/versions";
 import { waveformOf, waveformThumbs } from "~/server/library/waveform";
 import { buildListQuery, listResult, type ListColumnMap } from "~/server/list/build-list-query";
@@ -129,6 +130,9 @@ export const libraryRouter = router({
 
 
   /** A track and the tracks that mix with it: a key beside its key on the Camelot wheel, a tempo near its tempo. */
+  /** The folders inside a library the user reaches that hold music, for picking one (a folder rule's, a smart playlist's). */
+  folders: protectedProcedure.input(z.object({ id: z.number().int() })).query(({ ctx, input }) => libraryFolders(ctx.scope, input.id)),
+
   mixes: protectedProcedure.input(z.object({ id: z.number().int().positive() })).query(async ({ ctx, input }) => {
     const found = await listMixes(ctx.scope, input.id);
     if (!found) throw new TRPCError({ code: "NOT_FOUND", message: "Track not found." });

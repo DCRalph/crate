@@ -78,6 +78,13 @@
       "when": 1796594743349,
       "tag": "0010_track_tempo_key",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796596050033,
+      "tag": "0011_smart_playlists",
+      "breakpoints": true
     }
   ]
 }

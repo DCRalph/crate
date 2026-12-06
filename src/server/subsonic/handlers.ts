@@ -30,6 +30,7 @@ import { convertedResponse } from "~/server/media/transcode-cache";
 import { AudienceError, setAudience } from "~/server/playlists/audience";
 import { namedByFolder, withoutFolderName } from "~/server/playlists/folders";
 import { createPlaylist, deletePlaylist, PlaylistError, updatePlaylist } from "~/server/playlists/mutations";
+import { refreshSmartPlaylist } from "~/server/playlists/smart";
 import { openLibrarySource } from "~/server/storage";
 import { SubsonicError, type Payload } from "./respond";
 import {
@@ -435,9 +436,13 @@ export const handlers: Record<string, Handler> = {
     const [playlists, top] = await Promise.all([listPlaylists(scope).then(namedByFolder), listMostPlayed(scope, mostPlayed.range)]);
     return { playlists: { playlist: [toMostPlayedPlaylist(scope, top), ...playlists.map(toPlaylist)] } };
   },
+  // A smart playlist is filled from its rules first, so rules about plays are up to date.
   getPlaylist: async (ctx) => {
     const id = ctx.params.required("id");
-    return id === mostPlayed.id ? mostPlayedPayload(ctx) : playlistPayload(ctx, idOf(id, "playlist"));
+    if (id === mostPlayed.id) return mostPlayedPayload(ctx);
+    const playlistId = idOf(id, "playlist");
+    await refreshSmartPlaylist(playlistId);
+    return playlistPayload(ctx, playlistId);
   },
 
   createPlaylist: async (ctx) => {
