@@ -53,7 +53,7 @@ const subscribeNothing = () => () => {};
  * played". Worked out from the source's own id, so tracks added to the queue
  * from elsewhere don't change it.
  */
-function useFromLabel(from: string | null) {
+export function useFromLabel(from: string | null) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const queue = usePlayer((state) => state.queue);
