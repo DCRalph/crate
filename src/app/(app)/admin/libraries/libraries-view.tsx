@@ -3,12 +3,11 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { AudioWaveform, Plus, RefreshCw, Square } from "lucide-react";
-import { toast } from "sonner";
 
 import { SourceBadge } from "~/components/admin/library-source-fields";
-import { FfmpegNotice, ScanStatus, useScanAnnouncements } from "~/components/admin/scan";
+import { FfmpegNotice, ScanStatus, useScanAnnouncements, useScanControls } from "~/components/admin/scan";
 import { DataTable, useDataTable, type DataTableColumn } from "~/components/data-table";
 import { Page } from "~/components/shell/page";
 import { LoadError } from "~/components/shell/states";
@@ -53,35 +52,13 @@ const columns: DataTableColumn<Row>[] = [
 export function LibrariesView() {
   const trpc = useTRPC();
   const router = useRouter();
-  const queryClient = useQueryClient();
   const libraries = useQuery(
     trpc.admin.libraries.list.queryOptions(undefined, {
       // While a scan runs, the row's count is the progress display.
       refetchInterval: (query) => (query.state.data?.scan ? 1000 : false),
     }),
   );
-  const refresh = () => queryClient.invalidateQueries(trpc.admin.libraries.pathFilter());
-  const scan = useMutation(
-    trpc.admin.libraries.scan.mutationOptions({
-      // A quick scan can finish before the page ever sees it running, so look again shortly.
-      onSuccess: () => {
-        void refresh();
-        setTimeout(refresh, 1500);
-        setTimeout(refresh, 4000);
-      },
-      onError: (error) => toast.error(error.message),
-    }),
-  );
-  const analyse = useMutation(
-    trpc.admin.libraries.analyse.mutationOptions({
-      onSuccess: () => {
-        void refresh();
-        setTimeout(refresh, 1500);
-      },
-      onError: (error) => toast.error(error.message),
-    }),
-  );
-  const stop = useMutation(trpc.admin.libraries.stop.mutationOptions({ onSuccess: () => void refresh(), onError: (error) => toast.error(error.message) }));
+  const { scan, analyse, stop } = useScanControls();
   useScanAnnouncements(libraries.data?.libraries);
   const running = libraries.data?.scan;
 

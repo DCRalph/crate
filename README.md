@@ -11,12 +11,13 @@ bun create-admin you "Your Name" # prints a password once
 bun dev
 ```
 
-Sign in, add a library under Admin > Libraries (a folder path on the server), and it scans straight away. `ffmpeg` is needed for converting tracks and measuring their waveforms. It is found on the PATH or in `/opt/homebrew/bin`, `/usr/local/bin` or `/usr/bin`, so a server started from a desktop app with a short PATH still finds it; set `FFMPEG_PATH` for anywhere else. Admin > Libraries says when there is none.
+Sign in, add a library under Admin > Libraries (a folder path on the server), and it scans straight away. `ffmpeg` is needed for converting tracks and measuring their waveforms. It is found on the PATH or in `/opt/homebrew/bin`, `/usr/local/bin` or `/usr/bin`, so a server started from a desktop app with a short PATH still finds it; set `FFMPEG_PATH` for anywhere else. Admin's Overview and Libraries say when there is none.
 
 ## What it does
 
 - **Access control.** A library is a root folder. Users reach a library only when an admin grants it, with downloads as a separate permission, and can be given a streaming bitrate cap. Admins reach everything. Accounts are made by admins; there is no sign-up.
 - **App passwords.** Subsonic apps never see the account password. Each app gets its own generated password from Account, shown once, revocable on its own, with when and where it was last used.
+- **Admin overview.** The Admin key opens a status sheet: whether ffmpeg is there (and the fix when it isn't), the scan or analysis running now with a Stop key, each library's last scan and what is still to analyse with a key that does it, and, for today, plays, who listened and who is listening now (anyone whose latest stream would still be playing), with the last few changes linking to Activity.
 - **Logs.** Admin > Activity has three: sign-ins and every change (who, what, from where), every Subsonic and media request, and every play.
 - **Playlist folders.** Playlists sit in a tree. Folders hold folders and playlists; a playlist is always a leaf. Subsonic apps, which have no folders, see a playlist's folders in its name ("Mixes / 2025 / Summer").
 - **Who can listen.** A playlist or folder is for its owner only, everyone on the server, or chosen people. Anything without a setting of its own follows the folder it is in, and at the top level only its owner listens. Sharing is for listening: only the owner and admins edit, and people still only see and hear tracks from libraries they reach. Every change is in the activity log, including a move into or out of a folder (or of where a folder rule puts what it makes) that changes who listens. Subsonic apps see a playlist everyone can listen to as public.

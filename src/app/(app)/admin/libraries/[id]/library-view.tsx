@@ -16,7 +16,7 @@ import {
   toSourcePayload,
   type SourceFormState,
 } from "~/components/admin/library-source-fields";
-import { FfmpegNotice, ScanStatus, useScanAnnouncements } from "~/components/admin/scan";
+import { FfmpegNotice, ScanStatus, useScanAnnouncements, useScanControls } from "~/components/admin/scan";
 import { useConfirm } from "~/components/confirm-provider";
 import { PageCrumb } from "~/components/shell/crumb";
 import { Field, FormActions, FormSection } from "~/components/shell/form";
@@ -57,27 +57,7 @@ export function LibraryView({ id }: { id: number }) {
   const rules = useQuery(trpc.admin.folderRules.list.queryOptions({ libraryId: id }));
   const refresh = () => queryClient.invalidateQueries(trpc.admin.pathFilter());
   const onError = (error: { message: string }) => toast.error(error.message);
-  const scan = useMutation(
-    trpc.admin.libraries.scan.mutationOptions({
-      // A quick scan can finish before the page ever sees it running, so look again shortly.
-      onSuccess: () => {
-        void refresh();
-        setTimeout(refresh, 1500);
-        setTimeout(refresh, 4000);
-      },
-      onError,
-    }),
-  );
-  const analyse = useMutation(
-    trpc.admin.libraries.analyse.mutationOptions({
-      onSuccess: () => {
-        void refresh();
-        setTimeout(refresh, 1500);
-      },
-      onError,
-    }),
-  );
-  const stop = useMutation(trpc.admin.libraries.stop.mutationOptions({ onSuccess: () => void refresh(), onError }));
+  const { scan, analyse, stop } = useScanControls();
   const reconnect = useMutation(
     trpc.admin.libraries.reconnect.mutationOptions({
       onSuccess: (res) => toast(res.detail ?? "Reconnected to share."),
