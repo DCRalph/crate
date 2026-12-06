@@ -25,6 +25,8 @@ Sign in, add a library under Admin > Libraries (a folder path on the server), an
 - **Playlist files.** A `.m3u` or `.m3u8` file inside a followed folder sets that folder's playlist: its tracks and their order. Several files in one folder each become a playlist.
 - **Artists.** A joint credit ("A, B feat. C", "A/B", "A x B") is split into its artists, using a file's own multi-value tags when it has them. "A & B" is split only when one of the two also appears alone, so duos stay whole. Tracks keep showing the full credit. Files with no tags take artist and title from an "Artist - Title" file name.
 - **Tracks.** One table of every track, with search, sorting and filters. Any track or playlist has Get info.
+- **Search as you type.** The closest artist, albums, tracks and playlists come up under the search box, with how many of each there are. The arrows choose, `Enter` plays, `Shift Enter` (or See everything) opens the results page, which counts every kind and lists all of one (up to 2,000) on request.
+- **Find in a list.** A track list longer than 20 rows (a playlist, Liked, an album, an artist) has a find field at its head that keeps the rows whose title, artist or album hold every word typed. Rows keep their numbers, so typing one still plays what is printed.
 - **Any format in the browser.** The browser says what it can play; anything else (AIFF, for one) is converted on the way out, and a file that fails as it is gets retried as a conversion.
 - **Playlist covers** are generated: a grainy gradient coloured from the playlist's own album art. Its owner can pick another generated one, the art of an album in the playlist, or upload a picture.
 - **Albums without art** get a cover drawn for them: a record whose label is in a colour of its own and carries the album's first letter. It is the same every time, on the website, in the iOS app and in Subsonic apps, and its tracks and artists show it too.
@@ -67,7 +69,7 @@ The look is called Wallbox: the app as a jukebox, built as one machine. An ename
 - **Type** is Jost, with Big Shoulders for numbers and titles (`t-num`, `t-display`, `font-title`; `t-label` is capitals for strips and keys).
 - **Motion** plays once and stops (`animate-rise`, `animate-pop`, `animate-roll`, `animate-arrive`), nothing loops, and all of it yields to reduced motion. Going from page to page, the new page rises into place inside its own scroller, so it stays inside the glass, while the rail and console hold still. It is plain CSS (`page-enter`), not a view transition, so it is the same in Safari as in Chrome.
 
-Keyboard: `/` jumps to search, `Space` plays and pauses, and typing a row's number (or a tile's code) then `Enter` plays it.
+Keyboard: `/` jumps to search (arrows and `Enter` pick from the results under it), `Space` plays and pauses, and typing a row's number (or a tile's code) then `Enter` plays it.
 
 ## Reaching it on your network
 

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { MoreHorizontal, Pause, Play } from "lucide-react";
+import { MoreHorizontal, Pause, Play, Search } from "lucide-react";
 
 import { startTrackAt } from "~/components/player/playhead";
 import { rowNumber, useNumbered } from "~/components/player/selection";
@@ -12,6 +12,7 @@ import { Button } from "~/components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "~/components/ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "~/components/ui/dropdown-menu";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "~/components/ui/table";
+import { findTracks } from "~/lib/find";
 import { formatDuration } from "~/lib/format";
 import { cn } from "~/lib/utils";
 import type { WebTrack } from "~/server/api/routers/library";
@@ -31,6 +32,9 @@ const waveColumn = "@max-lg:hidden";
 const artistColumn = "@max-3xl:hidden";
 const playsColumn = "@max-4xl:hidden";
 const albumColumn = "@max-5xl:hidden";
+
+/** A list longer than this has a find field over it. */
+const findFrom = 20;
 
 /** The rows from `from` to `to`, whichever way round they were clicked. */
 const between = (from: number, to: number) => Array.from({ length: Math.abs(to - from) + 1 }, (_, i) => Math.min(from, to) + i);
@@ -52,6 +56,11 @@ const between = (from: number, to: number) => Array.from({ length: Math.abs(to -
  *  - `plays`: what the Plays column shows for each track, for a list that
  *    counts its own way (Most played's range). Otherwise it is how often
  *    this person has played the track, all time.
+ *  - `findable`: a list of more than `findFrom` tracks has a find field at
+ *    its head, which shows only the rows whose title, artist or album hold
+ *    every word typed. Rows keep their own numbers, so a selection code
+ *    still picks what is printed. Off for a list that is only part of what
+ *    it stands for (the tracks on the search page).
  *
  * Beside each track is its small waveform (on a wide screen) and how often
  * you have played it, fetched for the whole list in one go.
@@ -63,6 +72,7 @@ export function TrackTable<T extends WebTrack>({
   onRemove,
   from,
   plays,
+  findable = true,
 }: {
   tracks: T[];
   showAlbum?: boolean;
@@ -70,6 +80,7 @@ export function TrackTable<T extends WebTrack>({
   onRemove?: (index: number) => void;
   from?: string;
   plays?: (track: T) => number;
+  findable?: boolean;
 }) {
   // One Get info dialog for the whole list. The track stays after closing, so the dialog doesn't empty as it fades.
   const [info, setInfo] = useState<{ track: WebTrack; open: boolean } | null>(null);
@@ -79,7 +90,18 @@ export function TrackTable<T extends WebTrack>({
   const playing = usePlayer((state) => state.playing);
   const { play, setPlaying } = usePlayer.getState();
   const playFrom = (index: number) => play(tracks, index, from);
-  useNumbered(tracks.length, playFrom);
+
+  const [find, setFind] = useState({ text: "", from });
+  // Another list in the same place starts with nothing found.
+  if (find.from !== from) setFind({ text: "", from });
+  const canFind = findable && tracks.length > findFrom;
+  const finding = canFind && find.text.trim().length > 0;
+  const shown = useMemo(() => findTracks(tracks, canFind ? find.text : ""), [tracks, canFind, find.text]);
+  const shownRows = useMemo(() => new Set(shown.map((row) => row.index)), [shown]);
+  /** Whether a row is on screen; one a find hides can't be picked or chosen. */
+  const isShown = (index: number) => !finding || shownRows.has(index);
+
+  useNumbered(tracks.length, (index) => isShown(index) && playFrom(index));
   const extras = useTrackRows(useMemo(() => tracks.map((track) => track.id), [tracks]));
 
   const clear = () => setChosen({ rows: new Set(), anchor: 0 });
@@ -100,13 +122,13 @@ export function TrackTable<T extends WebTrack>({
   }, [any]);
 
   const choose = (index: number, event: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }) => {
-    if (event.shiftKey) return setChosen({ rows: new Set(between(chosen.anchor, index)), anchor: chosen.anchor });
+    if (event.shiftKey) return setChosen({ rows: new Set(between(chosen.anchor, index).filter(isShown)), anchor: chosen.anchor });
     if (!event.metaKey && !event.ctrlKey) return setChosen({ rows: new Set([index]), anchor: index });
     const rows = new Set(chosen.rows);
     if (!rows.delete(index)) rows.add(index);
     setChosen({ rows, anchor: index });
   };
-  const chosenRows = [...chosen.rows].filter((index) => index < tracks.length).sort((a, b) => a - b);
+  const chosenRows = [...chosen.rows].filter((index) => index < tracks.length && isShown(index)).sort((a, b) => a - b);
   const chosenTracks = chosenRows.flatMap((index) => tracks[index] ?? []);
   // From the end, so taking one out doesn't move the ones still to go.
   const removeChosen = onRemove
@@ -132,6 +154,30 @@ export function TrackTable<T extends WebTrack>({
               if (!chosen.rows.has(index)) setChosen({ rows: new Set([index]), anchor: index });
             }}
           >
+            {canFind ? (
+              // A right-click in the field is the field's own (paste, say), not the list's.
+              <label className="flex items-center gap-2.5 border-b px-3 sm:px-4" onContextMenu={(event) => event.stopPropagation()}>
+                <Search className="text-muted-foreground size-4 shrink-0" />
+                <input
+                  type="search"
+                  aria-label="Find in list"
+                  placeholder="Find in list"
+                  value={find.text}
+                  onChange={(event) => setFind({ text: event.target.value, from })}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Escape") return;
+                    if (find.text) setFind({ text: "", from });
+                    else event.currentTarget.blur();
+                  }}
+                  className="placeholder:text-muted-foreground h-10 min-w-0 flex-1 bg-transparent text-sm outline-none [&::-webkit-search-cancel-button]:hidden"
+                />
+                {finding ? (
+                  <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
+                    {shown.length.toLocaleString()} of {tracks.length.toLocaleString()}
+                  </span>
+                ) : null}
+              </label>
+            ) : null}
             <Table>
               <TableHeader>
                 <TableRow>
@@ -147,7 +193,7 @@ export function TrackTable<T extends WebTrack>({
                 </TableRow>
               </TableHeader>
               <TableBody className="animate-arrive">
-                {tracks.map((track, index) => {
+                {shown.map(({ track, index }) => {
                   const isCurrent = current?.id === track.id;
                   const isChosen = chosen.rows.has(index);
                   // The playing row's button pauses and resumes; any other row starts the list from there.
@@ -240,6 +286,7 @@ export function TrackTable<T extends WebTrack>({
                 })}
               </TableBody>
             </Table>
+            {finding && !shown.length ? <p className="text-muted-foreground px-4 py-6 text-sm">Nothing here matches “{find.text.trim()}”.</p> : null}
           </div>
         </ContextMenuTrigger>
         <ContextMenuContent className="w-52">

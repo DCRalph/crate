@@ -10,26 +10,31 @@ import { Cover } from "~/components/library/cover";
 import { TrackTable, TrackTableSkeleton } from "~/components/library/track-table";
 import { Page } from "~/components/shell/page";
 import { Empty, LoadError, SectionHeading } from "~/components/shell/states";
+import { finder } from "~/lib/find";
+import { parseSearchKind, searchAllCap, searchHref, type SearchKind } from "~/lib/search";
 import { cn } from "~/lib/utils";
-import { useTRPC } from "~/trpc/react";
+import { useTRPC, type RouterOutputs } from "~/trpc/react";
 
-/** Lower case with accents dropped, so "cafe" finds "Café". */
-const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+type Found = RouterOutputs["library"]["search"];
 
 /**
- * Results for the header's search box: artists, albums, playlists and tracks
- * matching ?q=. Playlists are few and already listed for the menus, so they
- * are matched here by name, every word having to appear.
+ * Results for the rail's search box: artists, albums, playlists and tracks
+ * matching ?q=, each with how many there are in all and, when there are more
+ * than shown, a way to all of them (?all=tracks). Playlists are few and
+ * already listed for the menus, so they are matched here by name, every word
+ * having to appear, and all of them show.
  */
 export function SearchView() {
   const trpc = useTRPC();
-  const query = useSearchParams().get("q")?.trim() ?? "";
-  const allPlaylists = useQuery(trpc.playlists.list.queryOptions(undefined, { enabled: query.length > 0 }));
-  const words = fold(query).split(/\s+/);
-  const playlists = (allPlaylists.data ?? []).filter((playlist) => words.every((word) => fold(playlist.name).includes(word)));
+  const params = useSearchParams();
+  const query = params.get("q")?.trim() ?? "";
+  const all = parseSearchKind(params.get("all"));
+  const allPlaylists = useQuery(trpc.playlists.list.queryOptions(undefined, { enabled: query.length > 0 && !all }));
+  const matches = finder(query);
+  const playlists = all ? [] : (allPlaylists.data ?? []).filter((playlist) => matches(playlist.name));
   const results = useQuery(
     // The last results stay up while the next letter's are fetched.
-    trpc.library.search.queryOptions({ query }, { enabled: query.length > 0, placeholderData: keepPreviousData }),
+    trpc.library.search.queryOptions({ query, all }, { enabled: query.length > 0, placeholderData: keepPreviousData }),
   );
 
   if (!query) {
@@ -56,7 +61,6 @@ export function SearchView() {
       </Page>
     );
   }
-  const { artists, albums, tracks } = found;
   if (nothing) {
     return (
       <Page>
@@ -65,33 +69,41 @@ export function SearchView() {
     );
   }
 
+  const stale = results.isPlaceholderData && "opacity-60";
+  if (all) {
+    return (
+      <Page className={cn("transition-opacity", stale)}>
+        <AllOfKind kind={all} query={query} found={found} />
+      </Page>
+    );
+  }
+
+  const { artists, albums, tracks, totals } = found;
+  /** A section's heading: its count, and the way to all of it when not all of it shows. */
+  const heading = (title: string, shown: number, total: number, kind?: SearchKind) => (
+    <SectionHeading title={title} detail={total.toLocaleString()}>
+      {kind && total > shown ? <ShowAll href={searchHref(query, kind)} total={total} /> : null}
+    </SectionHeading>
+  );
+
   return (
-    <Page className={cn("flex flex-col gap-8 transition-opacity", results.isPlaceholderData && "opacity-60")}>
+    <Page className={cn("flex flex-col gap-8 transition-opacity", stale)}>
       {artists.length ? (
         <section>
-          <SectionHeading title="Artists" />
-          <ul className="flex flex-wrap gap-x-6 gap-y-2">
-            {artists.map((artist) => (
-              <li key={artist.id}>
-                <Link href={`/artists/${artist.id}`} className="flex items-center gap-2 text-sm font-medium hover:underline">
-                  <Cover type="artist" id={artist.id} size={80} className="size-8" />
-                  {artist.name}
-                </Link>
-              </li>
-            ))}
-          </ul>
+          {heading("Artists", artists.length, totals.artists, "artists")}
+          <ArtistList artists={artists} />
         </section>
       ) : null}
       {albums.length ? (
         <section>
-          <SectionHeading title="Albums" />
+          {heading("Albums", albums.length, totals.albums, "albums")}
           {/* The tracks below are the numbered list here, when there are any. */}
           <AlbumGrid albums={albums} numbered={!tracks.length} />
         </section>
       ) : null}
       {playlists.length ? (
         <section>
-          <SectionHeading title="Playlists" />
+          {heading("Playlists", playlists.length, playlists.length)}
           <ul className="flex flex-wrap gap-x-6 gap-y-2">
             {playlists.map((playlist) => (
               <li key={playlist.id}>
@@ -106,10 +118,57 @@ export function SearchView() {
       ) : null}
       {tracks.length ? (
         <section>
-          <SectionHeading title="Tracks" />
-          <TrackTable tracks={tracks} showAlbum showCover />
+          {heading("Tracks", tracks.length, totals.tracks, "tracks")}
+          <TrackTable tracks={tracks} showAlbum showCover findable={false} />
         </section>
       ) : null}
     </Page>
+  );
+}
+
+const kindTitles: Record<SearchKind, string> = { artists: "Artists", albums: "Albums", tracks: "Tracks" };
+
+/** Every artist, album or track a search found, up to `searchAllCap`, with the way back to all the results. */
+function AllOfKind({ kind, query, found }: { kind: SearchKind; query: string; found: Found }) {
+  const total = found.totals[kind];
+  const shown = found[kind].length;
+  return (
+    <section>
+      <SectionHeading title={kindTitles[kind]} detail={shown < total ? `First ${shown.toLocaleString()} of ${total.toLocaleString()}` : total.toLocaleString()}>
+        <Link href={searchHref(query)} className="t-label text-muted-foreground hover:text-foreground text-[11.5px] hover:underline">
+          All results
+        </Link>
+      </SectionHeading>
+      {kind === "artists" ? (
+        <ArtistList artists={found.artists} />
+      ) : kind === "albums" ? (
+        <AlbumGrid albums={found.albums} />
+      ) : (
+        <TrackTable tracks={found.tracks} showAlbum showCover findable={total <= searchAllCap} />
+      )}
+    </section>
+  );
+}
+
+function ShowAll({ href, total }: { href: string; total: number }) {
+  return (
+    <Link href={href} className="t-label text-muted-foreground hover:text-foreground text-[11.5px] hover:underline">
+      Show all {total.toLocaleString()}
+    </Link>
+  );
+}
+
+function ArtistList({ artists }: { artists: Found["artists"] }) {
+  return (
+    <ul className="flex flex-wrap gap-x-6 gap-y-2">
+      {artists.map((artist) => (
+        <li key={artist.id}>
+          <Link href={`/artists/${artist.id}`} className="flex items-center gap-2 text-sm font-medium hover:underline">
+            <Cover type="artist" id={artist.id} size={80} className="size-8" />
+            {artist.name}
+          </Link>
+        </li>
+      ))}
+    </ul>
   );
 }

@@ -3,6 +3,7 @@ import { and, asc, count, desc, eq, isNotNull, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import { playRanges } from "~/lib/most-played";
+import { searchAllCap, searchKinds, type SearchKind } from "~/lib/search";
 import { inScope, type Scope } from "~/server/access";
 import { db } from "~/server/db";
 import { album, annotation, annotationTypes, artist, track } from "~/server/db/app-schema";
@@ -15,6 +16,7 @@ import {
   listMostPlayed,
   listTracks,
   search,
+  searchTotals,
   playCounts,
   tracksWith,
   type TrackRow,
@@ -134,10 +136,28 @@ export const libraryRouter = router({
     return { ...found, albums, tracks: tracks.map((row) => toWebTrack(ctx.scope, row)) };
   }),
 
-  search: protectedProcedure.input(z.object({ query: z.string().trim().min(1).max(200) })).query(async ({ ctx, input }) => {
-    const found = await search(ctx.scope, input.query, { tracks: { limit: 50 } });
-    return { ...found, tracks: found.tracks.map((row) => toWebTrack(ctx.scope, row)) };
-  }),
+  /**
+   * Artists, albums and tracks matching a query, closest first, with how many
+   * of each there are in all. `limit` is how many of each kind come back
+   * (tracks get 50 without one); `all` names one kind to list in full, up to
+   * `searchAllCap`.
+   */
+  search: protectedProcedure
+    .input(
+      z.object({
+        query: z.string().trim().min(1).max(200),
+        limit: z.number().int().min(1).max(50).optional(),
+        all: z.enum(searchKinds).optional(),
+      }),
+    )
+    .query(async ({ ctx, input }) => {
+      const page = (kind: SearchKind, fallback = 20) => ({ limit: input.all === kind ? searchAllCap : (input.limit ?? fallback) });
+      const [found, totals] = await Promise.all([
+        search(ctx.scope, input.query, { artists: page("artists"), albums: page("albums"), tracks: page("tracks", 50) }),
+        searchTotals(ctx.scope, input.query),
+      ]);
+      return { ...found, tracks: found.tracks.map((row) => toWebTrack(ctx.scope, row)), totals };
+    }),
 
   /** What the home page opens with: the albums this person last played, the newest in the library, and the ones they play most. */
   home: protectedProcedure.query(async ({ ctx }) => {

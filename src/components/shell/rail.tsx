@@ -19,12 +19,15 @@ import {
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
 import { Input } from "~/components/ui/input";
+import { Popover, PopoverAnchor } from "~/components/ui/popover";
 import { authClient } from "~/lib/auth-client";
+import { parseSearchKind, searchHref } from "~/lib/search";
 import { site } from "~/lib/site";
 import { buildTree, itemsUnder, type Tree } from "~/lib/tree";
 import { cn } from "~/lib/utils";
 import { useTRPC, type RouterOutputs } from "~/trpc/react";
 import { Mark } from "./mark";
+import { useQuickSearch } from "./quick-search";
 import { adminNav, libraryNav, navGroupFor, navItemFor, youNav, type NavItem } from "./navigation";
 import { useThemeChoice, type ThemeChoice } from "./theme";
 
@@ -306,9 +309,11 @@ function RailPlaylists({ className }: { className?: string }) {
 
 
 /**
- * Searches as you type: results live at /search?q=. Pressing "/" anywhere
- * jumps to the box, Escape clears it, and it empties itself once you
- * navigate away from the results.
+ * Searches as you type. Anywhere but the results page the closest results
+ * come up under the box (`useQuickSearch`), and Enter opens the page for
+ * them; on the results page (/search?q=) the page itself follows the typing.
+ * Pressing "/" anywhere jumps to the box, Escape closes the results and then
+ * clears it, and it empties itself once you navigate away from the results.
  */
 function SearchBox() {
   const router = useRouter();
@@ -378,7 +383,8 @@ function SearchBox() {
       const next = text.trim();
       if (!onSearch && !next) return;
       setSent((recent) => [...recent.slice(-4), next]);
-      const url = `/search?q=${encodeURIComponent(next)}`;
+      // On a page of all of one kind, a new search stays on that kind.
+      const url = searchHref(next, onSearch ? parseSearchKind(params.get("all")) : undefined);
       // Typing more shouldn't add a history entry per letter.
       if (onSearch) router.replace(url);
       else router.push(url);
@@ -386,41 +392,56 @@ function SearchBox() {
   };
   const change = (text: string, wait: number) => {
     setValue(text);
-    go(text, wait);
+    // Off the results page the results come up under the box instead.
+    if (onSearch) go(text, wait);
   };
+  const quick = useQuickSearch({
+    query: value,
+    enabled: !onSearch,
+    onSeeAll: () => go(value, 0),
+    // Going to a result leaves the keys to the page.
+    onLeave: () => inputRef.current?.blur(),
+  });
 
   return (
-    <form
-      role="search"
-      className="group relative min-w-0 flex-1 max-md:short:col-start-3 max-md:short:row-start-1 md:flex-none"
-      onSubmit={(event) => {
-        event.preventDefault();
-        go(value, 0);
-      }}
-    >
-      <Search className="text-muted-foreground group-focus-within:text-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 transition-colors" />
-      <Input
-        ref={inputRef}
-        type="search"
-        aria-label="Search"
-        aria-keyshortcuts="/"
-        placeholder="Search"
-        className="h-[30px] pr-8 pl-8 shadow-[inset_0_1px_3px_rgb(0_0_0/0.22)]"
-        value={value}
-        onChange={(event) => change(event.target.value, 250)}
-        onKeyDown={(event) => {
-          if (event.key !== "Escape") return;
-          if (value) change("", 0);
-          else event.currentTarget.blur();
-        }}
-      />
-      {/* The shortcut, shown until the box is in use. Hidden where there is no keyboard. */}
-      {value ? null : (
-        <kbd className="text-muted-foreground pointer-events-none absolute top-1/2 right-2 grid size-5 -translate-y-1/2 place-items-center rounded-sm border font-sans text-[11px] group-focus-within:hidden max-sm:hidden pointer-coarse:hidden">
-          /
-        </kbd>
-      )}
-    </form>
+    <Popover open={quick.open} onOpenChange={quick.setOpen}>
+      <PopoverAnchor asChild>
+        <form
+          role="search"
+          className="group relative min-w-0 flex-1 max-md:short:col-start-3 max-md:short:row-start-1 md:flex-none"
+          onSubmit={(event) => {
+            event.preventDefault();
+            go(value, 0);
+          }}
+        >
+          <Search className="text-muted-foreground group-focus-within:text-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 transition-colors" />
+          <Input
+            ref={inputRef}
+            type="search"
+            aria-label="Search"
+            aria-keyshortcuts="/"
+            placeholder="Search"
+            className="h-[30px] pr-8 pl-8 shadow-[inset_0_1px_3px_rgb(0_0_0/0.22)]"
+            value={value}
+            {...quick.inputProps}
+            onChange={(event) => change(event.target.value, 250)}
+            onFocus={() => quick.setOpen(true)}
+            onKeyDown={(event) => {
+              if (quick.onKeyDown(event) || event.key !== "Escape") return;
+              if (value) change("", 0);
+              else event.currentTarget.blur();
+            }}
+          />
+          {/* The shortcut, shown until the box is in use. Hidden where there is no keyboard. */}
+          {value ? null : (
+            <kbd className="text-muted-foreground pointer-events-none absolute top-1/2 right-2 grid size-5 -translate-y-1/2 place-items-center rounded-sm border font-sans text-[11px] group-focus-within:hidden max-sm:hidden pointer-coarse:hidden">
+              /
+            </kbd>
+          )}
+        </form>
+      </PopoverAnchor>
+      {quick.panel}
+    </Popover>
   );
 }
 
