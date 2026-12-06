@@ -34,7 +34,8 @@ export default function PlaylistPage() {
   useFocusEffect(
     useCallback(() => {
       const queryKey = trpc.playlists.byId.queryKey({ id });
-      if (queryClient.getQueryData(queryKey)?.rules) void queryClient.invalidateQueries({ queryKey });
+      // Without cancelling a fetch already under way, so opening it with an old copy asks once, not twice.
+      if (queryClient.getQueryData(queryKey)?.rules) void queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false });
     }, [queryClient, trpc, id]),
   );
   const shelf = useDownloads((state) => (server ? state.shelves[server.id] : undefined));

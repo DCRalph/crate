@@ -6,7 +6,7 @@ import { inScope, scopeFor, type Scope } from "~/server/access";
 import { db } from "~/server/db";
 import { playlist, playlistTrack, track } from "~/server/db/app-schema";
 import { user } from "~/server/db/schema";
-import { loadAudiences } from "~/server/library/queries";
+import { loadAudiences, snapshot } from "~/server/library/queries";
 import { setPlaylistTracks, type Tx } from "./folder-rules";
 import { canListen } from "./resolve-audience";
 import { smartOrder, smartWhere } from "./smart-sql";
@@ -81,14 +81,18 @@ export async function refreshSmartPlaylist(id: number, { reshuffle = false } = {
  * shows only what `scope` can see.
  */
 export async function refreshBeforeReading(scope: Scope, id: number) {
-  const [row] = await db
-    .select({ ownerId: playlist.ownerId, folderId: playlist.folderId, ruleId: playlist.ruleId, audience: playlist.audience, smart: sql<boolean>`${playlist.rules} is not null` })
-    .from(playlist)
-    .where(eq(playlist.id, id));
-  if (!row?.smart) return;
-  // A folder rule never makes a smart playlist, so its own setting is all there is besides its folders'.
-  const audience = (await loadAudiences()).playlist({ folderId: row.folderId, ruleId: row.ruleId, audience: row.audience });
-  if (canListen(audience, row.ownerId, { id: scope.user.id, isAdmin: scope.isAdmin })) await refreshSmartPlaylist(id);
+  // The row and the folders it follows are read in one snapshot, so a move and a re-share landing between them can't let someone in.
+  const allowed = await snapshot(async (tx) => {
+    const [row] = await tx
+      .select({ ownerId: playlist.ownerId, folderId: playlist.folderId, ruleId: playlist.ruleId, audience: playlist.audience, smart: sql<boolean>`${playlist.rules} is not null` })
+      .from(playlist)
+      .where(eq(playlist.id, id));
+    if (!row?.smart) return false;
+    // A folder rule never makes a smart playlist, so its own setting is all there is besides its folders'.
+    const audience = (await loadAudiences(tx)).playlist({ folderId: row.folderId, ruleId: row.ruleId, audience: row.audience });
+    return canListen(audience, row.ownerId, { id: scope.user.id, isAdmin: scope.isAdmin });
+  });
+  if (allowed) await refreshSmartPlaylist(id);
 }
 
 /** Fills every smart playlist again, shuffled ones dealt afresh. Runs after scans, which change what rules match. */
