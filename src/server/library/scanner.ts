@@ -338,13 +338,14 @@ const tagNumber = (value: number | undefined) => (value !== undefined && Number.
 
 /**
  * The key tag in the file's own tag format, for the ones music-metadata
- * doesn't carry into `common.key`: Vorbis and APE's INITIALKEY, MP4's
- * iTunes "initialkey".
+ * doesn't carry into `common.key`: INITIALKEY in Vorbis and APE, and as
+ * ID3's TXXX:INITIALKEY or MP4's "----:com.apple.iTunes:initialkey" and
+ * "mdta:initialkey".
  */
 function nativeKey(native: IAudioMetadata["native"]) {
   const tag = Object.values(native)
     .flat()
-    .find((found) => /^(?:TKEY|INITIALKEY|----:com\.apple\.iTunes:initialkey)$/i.test(found.id));
+    .find((found) => /^(?:TKEY|(?:.*:)?INITIALKEY)$/i.test(found.id));
   return typeof tag?.value === "string" ? tag.value : undefined;
 }
 

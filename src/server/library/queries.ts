@@ -660,7 +660,8 @@ export async function listMixes(scope: Scope, trackId: number, limit = 200) {
   // How far a tempo is from the seed's, in BPM, at whichever of its own, double or half is nearest.
   const tempoGap = sql`least(abs(${trackBpm} - ${bpm}), abs(${trackBpm} * 2 - ${bpm}), abs(${trackBpm} / 2 - ${bpm}))`;
   const tracks = await listTracks(scope, {
-    where: and(ne(track.id, seed.id), inArray(track.tagKey, compatibleKeys(key)), lte(tempoGap, bpm * tempoReach)),
+    // A hair over the reach, so a tempo right on its edge isn't lost to `real` rounding.
+    where: and(ne(track.id, seed.id), inArray(track.tagKey, compatibleKeys(key)), lte(tempoGap, bpm * tempoReach + 0.005)),
     orderBy: [asc(tempoGap), desc(sql`${track.tagKey} = ${key}`), asc(track.id)],
     limit,
   });
