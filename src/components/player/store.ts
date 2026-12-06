@@ -50,6 +50,8 @@ type PlayerState = {
   turn: number;
   /** Where the queue was played from ("album:12", "playlist:5", "liked"), so that page's Play key can show it is the one playing. */
   from: string | null;
+  /** When this queue was chosen (ms), so a queue saved on another device later than that can be offered. Null if unknown. */
+  queuedAt: number | null;
   /** What the sleep timer was set to, and when it runs out if that is a time. Not kept across a reload. */
   sleep: { choice: SleepChoice; at: number | null } | null;
   /** Seconds of crossfade between tracks. */
@@ -68,6 +70,8 @@ type PlayerState = {
   unplayable: ReadonlySet<number>;
   /** Replaces the queue and starts playing at `startAt`. Left out, that is the first track, or any track when shuffle is on. `from` names the page it came from. */
   play: (tracks: WebTrack[], startAt?: number, from?: string) => void;
+  /** Takes on a queue exactly as another device left it, in its order, at `index`. Shuffle stays as it was, with this order as its lineup. */
+  carryOn: (tracks: WebTrack[], index: number) => void;
   /** Adds to the end of the queue. Starts playing if nothing was queued. */
   enqueue: (tracks: WebTrack[]) => void;
   /** Adds straight after the current track. Starts playing if nothing was queued. */
@@ -116,6 +120,7 @@ export const usePlayer = create<PlayerState>()(
       repeat: "off",
       turn: 0,
       from: null,
+      queuedAt: null,
       sleep: null,
       crossfade: 0,
       playing: false,
@@ -126,10 +131,12 @@ export const usePlayer = create<PlayerState>()(
       normalise: "off",
       unplayable: new Set(),
       play: (tracks, startAt, from = undefined) => {
-        const common = { playing: tracks.length > 0, turn: get().turn + 1, from: from ?? null };
+        const common = { playing: tracks.length > 0, turn: get().turn + 1, from: from ?? null, queuedAt: Date.now() };
         if (get().lineup === null) set({ queue: tracks, index: startAt ?? 0, ...common });
         else set({ lineup: tracks, queue: shuffledFrom(tracks, startAt ?? Math.floor(Math.random() * tracks.length)), index: 0, ...common });
       },
+      carryOn: (tracks, index) =>
+        set({ queue: tracks, index, lineup: get().lineup && tracks, playing: true, turn: get().turn + 1, from: null, queuedAt: Date.now() }),
       enqueue: (tracks) => {
         const { queue, lineup, play } = get();
         if (!queue.length) play(tracks);
@@ -204,12 +211,13 @@ export const usePlayer = create<PlayerState>()(
     }),
     {
       name: "crate-player",
-      partialize: ({ queue, index, lineup, repeat, from, crossfade, volume, volumeBeforeMute, quality, format, normalise }) => ({
+      partialize: ({ queue, index, lineup, repeat, from, queuedAt, crossfade, volume, volumeBeforeMute, quality, format, normalise }) => ({
         queue,
         index,
         lineup,
         repeat,
         from,
+        queuedAt,
         crossfade,
         volume,
         volumeBeforeMute,
@@ -261,5 +269,5 @@ export function usePlayingFrom(from: string) {
 
 /** Forgets the queue, in this tab and in what the browser keeps, for when the person signs out. Their preferences stay. */
 export function forgetQueue() {
-  usePlayer.setState({ queue: [], index: 0, lineup: usePlayer.getState().lineup && [], playing: false, from: null, sleep: null });
+  usePlayer.setState({ queue: [], index: 0, lineup: usePlayer.getState().lineup && [], playing: false, from: null, queuedAt: null, sleep: null });
 }

@@ -12,6 +12,7 @@ import { usePlayerEngine } from "./engine";
 import { useDeckKeys } from "./keys";
 import { NowPlaying } from "./now-playing";
 import { NowPlayingKey, NowPlayingView, useNowPlayingView } from "./now-playing-view";
+import { toggleQueue, useQueueDock, useWide } from "./queue-dock";
 import { Scrubber } from "./scrubber";
 import { useSelection } from "./selection";
 import { ShortcutsDialog } from "./shortcuts";
@@ -21,7 +22,8 @@ import { Volume } from "./volume";
 
 /**
  * The console across the bottom of the cabinet: what is playing, the transport's chrome keys, the track as a waveform lit in its
- * own window of glass to seek on, and the way into the queue and the
+ * own window of glass to seek on, and the way into the queue (docked beside
+ * the page on a wide screen, a sheet otherwise) and the
  * playback settings. The sound itself is `usePlayerEngine`, whose two audio
  * elements are rendered here; the keys are `useDeckKeys`.
  *
@@ -32,7 +34,12 @@ export function PlayerBar() {
   const { deck, track, playing, time, duration, loading, seek, seekBy, back } = usePlayerEngine();
   const [sheetOpen, setSheetOpen] = useState(false);
   const queueButton = useRef<HTMLButtonElement>(null);
-  useDeckKeys({ seekBy, back, toggleQueue: () => setSheetOpen((open) => !open) });
+  const docked = useQueueDock((state) => state.open);
+  const wide = useWide();
+  /** Wide screens dock the queue beside the page; narrower ones open it in the sheet. */
+  const queueOpen = wide ? docked : sheetOpen;
+  const flipQueue = () => toggleQueue(() => setSheetOpen((open) => !open));
+  useDeckKeys({ seekBy, back, toggleQueue: flipQueue });
   const transport = { playing, disabled: !track, onPrevious: back };
 
   return (
@@ -104,9 +111,9 @@ export function PlayerBar() {
           size="icon-sm"
           aria-label="Queue"
           aria-keyshortcuts="Q"
-          aria-expanded={sheetOpen}
-          className={cn("text-muted-foreground", sheetOpen && "bg-accent text-foreground")}
-          onClick={() => setSheetOpen(!sheetOpen)}
+          aria-expanded={queueOpen}
+          className={cn("text-muted-foreground", queueOpen && "bg-accent text-foreground")}
+          onClick={flipQueue}
         >
           <ListMusic />
         </Button>
