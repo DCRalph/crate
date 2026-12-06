@@ -308,31 +308,67 @@ export async function search(
   query: string,
   pages: { artists?: Page; albums?: Page; tracks?: Page } = {},
 ) {
-  const words = query.trim().split(/\s+/).filter(Boolean);
-  const matching = (haystack: SQL) => (words.length ? hasWords(folded(haystack), words) : undefined);
+  const { words, where } = searchFor(query);
   const closestFirst = (field: SQL, ...then: SQL[]) => (words.length ? [asc(relevance(field, words)), ...then] : then);
 
   const [artists, albums, tracks] = await Promise.all([
     listArtists(scope, {
-      where: matching(sql`${artist.name}`),
+      where: where.artists,
       orderBy: closestFirst(sql`${artist.name}`, asc(sql`lower(${artist.name})`)),
       limit: 20,
       ...pages.artists,
     }),
     listAlbums(scope, {
-      where: matching(sql`${album.name} || ' ' || ${album.artistCredit}`),
+      where: where.albums,
       orderBy: closestFirst(sql`${album.name}`, asc(sql`lower(${album.name})`), asc(album.id)),
       limit: 20,
       ...pages.albums,
     }),
     listTracks(scope, {
-      where: matching(sql`${track.title} || ' ' || ${track.artistCredit} || ' ' || ${album.name}`),
+      where: where.tracks,
       orderBy: closestFirst(sql`${track.title}`, asc(sql`lower(${track.title})`), asc(track.id)),
       limit: 20,
       ...pages.tracks,
     }),
   ]);
   return { artists, albums, tracks };
+}
+
+/** How many artists, albums and tracks `search` would find for a query, with no page cut off. */
+export async function searchTotals(scope: Scope, query: string) {
+  const { where } = searchFor(query);
+  const [[artists], [albums], [tracks]] = await Promise.all([
+    db
+      .select({ n: countDistinct(artist.id) })
+      .from(artist)
+      .innerJoin(appearance, eq(appearance.artistId, artist.id))
+      .innerJoin(album, and(eq(album.id, appearance.albumId), inScope(album.libraryId, scope)))
+      .where(where.artists),
+    db
+      .select({ n: count() })
+      .from(album)
+      .where(and(inScope(album.libraryId, scope), where.albums)),
+    db
+      .select({ n: count() })
+      .from(track)
+      .innerJoin(album, eq(album.id, track.albumId))
+      .where(and(inScope(track.libraryId, scope), where.tracks)),
+  ]);
+  return { artists: artists?.n ?? 0, albums: albums?.n ?? 0, tracks: tracks?.n ?? 0 };
+}
+
+/** A query's words, and what each kind has to hold to match them. No words matches everything. */
+function searchFor(query: string) {
+  const words = query.trim().split(/\s+/).filter(Boolean);
+  const matching = (haystack: SQL) => (words.length ? hasWords(folded(haystack), words) : undefined);
+  return {
+    words,
+    where: {
+      artists: matching(sql`${artist.name}`),
+      albums: matching(sql`${album.name} || ' ' || ${album.artistCredit}`),
+      tracks: matching(sql`${track.title} || ' ' || ${track.artistCredit} || ' ' || ${album.name}`),
+    },
+  };
 }
 
 export async function listGenres(scope: Scope) {
