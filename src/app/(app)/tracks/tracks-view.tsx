@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ListEnd, ListPlus, ListStart, Pause, Play } from "lucide-react";
@@ -16,18 +16,21 @@ import { usePendingTracks } from "~/components/library/pending-tracks";
 import { contextKit, TrackActions } from "~/components/library/track-actions";
 import { TrackInfoDialog } from "~/components/library/track-info";
 import { TrackMenu } from "~/components/library/track-table";
+import { VersionsMark } from "~/components/library/versions";
 import { LocalTime } from "~/components/local-time";
 import { startTrackAt } from "~/components/player/playhead";
 import { rowNumber, useNumbered } from "~/components/player/selection";
 import { useCurrentTrack, usePlayer } from "~/components/player/store";
 import { Page } from "~/components/shell/page";
 import { LoadError } from "~/components/shell/states";
+import { Button } from "~/components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "~/components/ui/context-menu";
 import { count, formatDuration } from "~/lib/format";
 import { cn } from "~/lib/utils";
 import type { WebTrack } from "~/server/api/routers/library";
 import { audioTypes } from "~/server/library/audio";
 import { useTRPC, type RouterOutputs } from "~/trpc/react";
+import { Duplicates } from "./duplicates";
 
 type Track = RouterOutputs["library"]["tracks"]["rows"][number];
 /** A track with its place on the page, which is the number printed on its row. */
@@ -35,14 +38,20 @@ type Row = Track & { index: number };
 
 const formats = Object.keys(audioTypes).map((suffix) => ({ label: suffix.toUpperCase(), value: suffix }));
 
-/** Cover and title. On a table too narrow for the Artist column, the artist goes under the title so it is never lost. */
-function TitleCell({ row }: { row: Row }) {
+/**
+ * Cover and title, and how many versions of the song there are when there are others. On a table too narrow for
+ * the Artist column, the artist goes under the title so it is never lost.
+ */
+function TitleCell({ row, song }: { row: Row; song?: { versions: number; copies: boolean } }) {
   const width = useTableWidth();
   return (
     <span className="flex min-w-0 items-center gap-3">
       <Cover type="album" id={row.albumId} size={64} className="size-8" />
       <span className="min-w-0">
-        <span className="block truncate font-medium">{row.title}</span>
+        <span className="flex items-baseline gap-2">
+          <span className="truncate font-medium">{row.title}</span>
+          {song?.versions ? <VersionsMark trackId={row.id} versions={song.versions} copies={song.copies} /> : null}
+        </span>
         {width !== null && width < 560 ? <span className="text-muted-foreground block truncate text-xs">{row.artistName}</span> : null}
       </span>
     </span>
@@ -78,10 +87,14 @@ function PlayCell({ row, onPlay }: { row: Row; onPlay: (index: number) => void }
  * page; a row's number, a double click, or typing the number and Enter plays
  * the page from there. Rows can be ticked and queued or made into a playlist
  * together, and a right-click on a row brings up its menu, for every ticked
- * row when it is one of them.
+ * row when it is one of them. Duplicates shows the sets of copies instead.
  */
 export function TracksView() {
   const trpc = useTRPC();
+  const pathname = usePathname();
+  // Duplicates swaps the table for the sets of copies, kept in the address so Back finds it.
+  const duplicates = useSearchParams().get("view") === "duplicates";
+  const sets = useQuery(trpc.versions.duplicates.queryOptions(undefined, { enabled: duplicates }));
   const [info, setInfo] = useState<{ track: WebTrack; open: boolean } | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
   /** The tracks a right-click was for. Kept after the menu closes, so it doesn't empty as it fades. */
@@ -101,7 +114,7 @@ export function TracksView() {
         hideable: false,
         // On a phone the title takes all the room the other columns leave.
         className: "max-w-0 py-1.5 sm:w-2/5",
-        cell: (row) => <TitleCell row={row} />,
+        cell: (row) => <TitleCell row={row} song={extras[row.id]} />,
       },
       {
         id: "artistName",
@@ -200,7 +213,8 @@ export function TracksView() {
     setSeen(data);
     setRows((data ?? []).map((track, index) => ({ ...track, index })));
   }
-  useNumbered(rows.length, play);
+  // Row numbers only play while the table is what is shown.
+  useNumbered(duplicates ? 0 : rows.length, play);
 
   const said = (chosen: Row[]) => (chosen.length === 1 ? chosen[0]!.title : count(chosen.length, "track"));
   const bulkActions: BulkAction<Row>[] = [
@@ -234,9 +248,26 @@ export function TracksView() {
     },
   ];
 
+  const views = { All: pathname, Duplicates: `${pathname}?view=duplicates` };
   return (
-    <Page detail={tracks.data ? count(tracks.data.total, "track") : null}>
-      {tracks.isError ? (
+    <Page
+      detail={duplicates ? (sets.data ? count(sets.data.length, "set") : null) : tracks.data ? count(tracks.data.total, "track") : null}
+      actions={
+        <div role="group" aria-label="View" className="flex gap-1">
+          {Object.entries(views).map(([label, href]) => {
+            const current = (label === "Duplicates") === duplicates;
+            return (
+              <Button key={label} variant={current ? "default" : "outline"} size="sm" aria-pressed={current} onClick={() => router.replace(href)}>
+                {label}
+              </Button>
+            );
+          })}
+        </div>
+      }
+    >
+      {duplicates ? (
+        <Duplicates />
+      ) : tracks.isError ? (
         <LoadError error={tracks.error} />
       ) : (
         <ContextMenu>

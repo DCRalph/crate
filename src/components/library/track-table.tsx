@@ -23,6 +23,7 @@ import { RowWave } from "./row-wave";
 import { useTrackRows } from "./track-rows";
 import { contextKit, dropdownKit, TrackActions } from "./track-actions";
 import { TrackInfoDialog } from "./track-info";
+import { VersionsMark } from "./versions";
 
 // Which columns a list has room for, by its own width (a container query), the title always first. The waveform
 // comes next, from a tablet's width up, so it can be tapped. The artist column after it; below that the artist
@@ -63,7 +64,8 @@ const between = (from: number, to: number) => Array.from({ length: Math.abs(to -
  *    it stands for (the tracks on the search page).
  *
  * Beside each track is its small waveform (on a wide screen) and how often
- * you have played it, fetched for the whole list in one go.
+ * you have played it, fetched for the whole list in one go, and beside its
+ * title how many versions of its song there are, when there are others.
  */
 export function TrackTable<T extends WebTrack>({
   tracks,
@@ -236,7 +238,12 @@ export function TrackTable<T extends WebTrack>({
                         <div className="flex items-center gap-2.5">
                           {showCover ? <Cover type="album" id={track.albumId} size={64} className="size-8" /> : null}
                           <div className="min-w-0">
-                            <p className="truncate">{track.title}</p>
+                            <div className="flex items-baseline gap-2">
+                              <p className="truncate">{track.title}</p>
+                              {extras[track.id]?.versions ? (
+                                <VersionsMark trackId={track.id} versions={extras[track.id]!.versions} copies={extras[track.id]!.copies} />
+                              ) : null}
+                            </div>
                             <p className="text-muted-foreground truncate text-xs font-normal @3xl:hidden">{track.artistName}</p>
                           </div>
                         </div>

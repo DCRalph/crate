@@ -4,6 +4,7 @@ import { infoRouter } from "./routers/info";
 import { libraryRouter } from "./routers/library";
 import { playlistsRouter } from "./routers/playlists";
 import { queueRouter } from "./routers/queue";
+import { versionsRouter } from "./routers/versions";
 import { router } from "./trpc";
 
 /** The web app's API. Third-party clients use the Subsonic API in src/server/subsonic instead. */
@@ -12,6 +13,7 @@ export const appRouter = router({
   playlists: playlistsRouter,
   queue: queueRouter,
   info: infoRouter,
+  versions: versionsRouter,
   account: accountRouter,
   admin: adminRouter,
 });

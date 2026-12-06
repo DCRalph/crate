@@ -23,6 +23,7 @@ import {
 import { user } from "~/server/db/schema";
 import { seenBy } from "~/lib/audience";
 import { audienceResolver, canListen, type AudienceResolver } from "~/server/playlists/resolve-audience";
+import { songsOf, type SongRow } from "./versions";
 
 // Every read of the library, for both the web API and the Subsonic API. Each
 // takes a scope and only ever returns what that scope's libraries contain.
@@ -205,6 +206,25 @@ export async function playCounts(scope: Scope, trackIds: number[]) {
     .where(and(eq(playEvent.userId, scope.user.id), inArray(playEvent.trackId, trackIds), inScope(track.libraryId, scope)))
     .groupBy(playEvent.trackId);
   return new Map(rows.map((row) => [row.trackId, row.plays]));
+}
+
+/** What telling versions apart needs of each track in scope (see `versions.ts`). `where` narrows them. */
+export async function songRows(scope: Scope, where?: SQL): Promise<SongRow[]> {
+  return db
+    .select({ id: track.id, artistId: track.artistId, title: track.title, duration: track.duration })
+    .from(track)
+    .where(and(inScope(track.libraryId, scope), where));
+}
+
+/**
+ * For each of `trackIds` in scope that has other versions, every version of
+ * its song, itself included. Only tracks by the same first artists are read.
+ */
+export async function versionsFor(scope: Scope, trackIds: number[]) {
+  if (!trackIds.length) return new Map<number, SongRow[]>();
+  const rows = await songRows(scope, inArray(track.artistId, db.select({ id: track.artistId }).from(track).where(inArray(track.id, trackIds))));
+  const wanted = new Set(trackIds);
+  return new Map(songsOf(rows).flatMap((song) => song.filter((row) => wanted.has(row.id)).map((row) => [row.id, song] as const)));
 }
 
 /** Each artist with each album they are on: as its album artist, or credited on one of its tracks. */
