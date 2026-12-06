@@ -6,8 +6,9 @@ import { inScope, scopeFor, type Scope } from "~/server/access";
 import { db } from "~/server/db";
 import { playlist, playlistTrack, track } from "~/server/db/app-schema";
 import { user } from "~/server/db/schema";
-import { listPlaylists } from "~/server/library/queries";
+import { loadAudiences } from "~/server/library/queries";
 import { setPlaylistTracks, type Tx } from "./folder-rules";
+import { canListen } from "./resolve-audience";
 import { smartOrder, smartWhere } from "./smart-sql";
 
 // Smart playlists are filled from their rules into `playlistTrack`, like any
@@ -73,11 +74,21 @@ export async function refreshSmartPlaylist(id: number, { reshuffle = false } = {
 
 /**
  * Brings a smart playlist up to date before `scope` reads it, when `scope`
- * can see it. Someone who can't see it can't make it work or write.
+ * is among who can listen (its own setting or its folders'). Someone else
+ * can't make it run or write. It goes by who can listen alone, not by what
+ * tracks `scope` can reach in it now, so one that has emptied for a listener
+ * fills again for them once tracks meet its rules. The read after it still
+ * shows only what `scope` can see.
  */
 export async function refreshBeforeReading(scope: Scope, id: number) {
-  const [row] = await listPlaylists(scope, eq(playlist.id, id));
-  if (row?.rules) await refreshSmartPlaylist(id);
+  const [row] = await db
+    .select({ ownerId: playlist.ownerId, folderId: playlist.folderId, ruleId: playlist.ruleId, audience: playlist.audience, smart: sql<boolean>`${playlist.rules} is not null` })
+    .from(playlist)
+    .where(eq(playlist.id, id));
+  if (!row?.smart) return;
+  // A folder rule never makes a smart playlist, so its own setting is all there is besides its folders'.
+  const audience = (await loadAudiences()).playlist({ folderId: row.folderId, ruleId: row.ruleId, audience: row.audience });
+  if (canListen(audience, row.ownerId, { id: scope.user.id, isAdmin: scope.isAdmin })) await refreshSmartPlaylist(id);
 }
 
 /** Fills every smart playlist again, shuffled ones dealt afresh. Runs after scans, which change what rules match. */
