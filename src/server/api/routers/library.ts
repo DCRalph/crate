@@ -26,8 +26,10 @@ import {
   searchTotals,
   playCounts,
   tracksWith,
+  versionsFor,
   type TrackRow,
 } from "~/server/library/queries";
+import { copiesOf } from "~/server/library/versions";
 import { waveformOf, waveformThumbs } from "~/server/library/waveform";
 import { buildListQuery, listResult, type ListColumnMap } from "~/server/list/build-list-query";
 import { createListInputSchema } from "~/server/list/list-input";
@@ -239,12 +241,23 @@ export const libraryRouter = router({
 
   /**
    * What a page of track rows draws beside each track: its small waveform (64 numbers from 0 to 255, or null for
-   * one with none yet or out of reach) and how often this person has played it. Only what scans stored is read;
-   * nothing is decoded on demand.
+   * one with none yet or out of reach), how often this person has played it, and how many versions of its song
+   * there are (0 when it is the only one; `copies` when they are all the same recording). Only what scans stored
+   * is read; nothing is decoded on demand.
    */
   trackRows: protectedProcedure.input(z.object({ trackIds: z.array(z.number().int()).max(500) })).query(async ({ ctx, input }) => {
-    const [thumbs, plays] = await Promise.all([waveformThumbs(ctx.scope, input.trackIds), playCounts(ctx.scope, input.trackIds)]);
-    return Object.fromEntries(input.trackIds.map((id) => [id, { peaks: thumbs[id] ?? null, plays: plays.get(id) ?? 0 }]));
+    const [thumbs, plays, versions] = await Promise.all([
+      waveformThumbs(ctx.scope, input.trackIds),
+      playCounts(ctx.scope, input.trackIds),
+      versionsFor(ctx.scope, input.trackIds),
+    ]);
+    return Object.fromEntries(
+      input.trackIds.map((id) => {
+        const song = versions.get(id) ?? [];
+        const copies = song.length > 1 && copiesOf(song)[0]?.length === song.length;
+        return [id, { peaks: thumbs[id] ?? null, plays: plays.get(id) ?? 0, versions: song.length, copies }];
+      }),
+    );
   }),
 
   /** The user's liked tracks, most recently liked first. */
