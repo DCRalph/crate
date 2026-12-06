@@ -126,7 +126,8 @@ export const toPlaylist = (row: PlaylistRow) => ({
   created: iso(row.createdAt),
   changed: iso(row.updatedAt),
   coverArt: `pl-${row.id}`,
-  readonly: row.readOnly,
+  // Neither one that follows the disk nor a smart one takes tracks by hand.
+  readonly: row.readOnly || row.rules !== null,
 });
 
 /**

@@ -1,5 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useCallback } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { ArrowDownToLine, Check, Pencil } from "lucide-react-native";
 import { ActivityIndicator, Alert, Animated } from "react-native";
 
@@ -26,7 +27,17 @@ export default function PlaylistPage() {
   const trpc = useTRPC();
   const router = useRouter();
   const server = useActiveServer();
+  const queryClient = useQueryClient();
   const playlist = useQuery(trpc.playlists.byId.queryOptions({ id }));
+  // A smart one is filled again on the server each time it is read, so coming back to it (from Now playing,
+  // which leaves this screen mounted, or from anywhere else) asks again. Opening it fetches on its own.
+  useFocusEffect(
+    useCallback(() => {
+      const queryKey = trpc.playlists.byId.queryKey({ id });
+      // Without cancelling a fetch already under way, so opening it with an old copy asks once, not twice.
+      if (queryClient.getQueryData(queryKey)?.rules) void queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false });
+    }, [queryClient, trpc, id]),
+  );
   const shelf = useDownloads((state) => (server ? state.shelves[server.id] : undefined));
   const downloaded = shelf?.playlists[id];
   const held = useDownloads((state) => state.held);

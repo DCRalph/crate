@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Folder, ListMusic, Search } from "lucide-react";
 
+import { RadioCards } from "~/components/shell/form";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { count } from "~/lib/format";
@@ -28,47 +29,33 @@ export const playlistFileNote: Record<Mode, string | null> = {
   folder: null,
 };
 
-/** Picks one of the modes: a short radio list, each option saying what it makes. */
+/** Picks one of the modes, each option saying what it makes. */
 export function ModePicker({ value, onChange, disabled }: { value: Mode; onChange: (mode: Mode) => void; disabled?: boolean }) {
-  return (
-    <div role="radiogroup" aria-label="What it makes" className="grid gap-2 sm:grid-cols-2">
-      {(Object.keys(ruleModes) as Mode[]).map((mode) => (
-        <button
-          key={mode}
-          type="button"
-          role="radio"
-          aria-checked={value === mode}
-          disabled={disabled}
-          onClick={() => onChange(mode)}
-          className={cn(
-            "focus-visible:ring-ring/50 rounded-md border p-3 text-left outline-none transition-colors focus-visible:ring-[3px] disabled:opacity-50",
-            value === mode ? "border-foreground bg-accent/50" : "hover:bg-accent/30",
-          )}
-        >
-          <span className="flex items-center gap-2 text-sm font-medium">
-            <span className={cn("grid size-3.5 place-items-center rounded-full border", value === mode && "border-foreground")}>
-              {value === mode ? <span className="bg-foreground size-1.5 rounded-full" /> : null}
-            </span>
-            {ruleModes[mode].label}
-          </span>
-          <span className="text-muted-foreground mt-1 block text-xs">{ruleModes[mode].detail}</span>
-        </button>
-      ))}
-    </div>
-  );
+  const options = (Object.keys(ruleModes) as Mode[]).map((mode) => ({ value: mode, ...ruleModes[mode] }));
+  return <RadioCards label="What it makes" options={options} value={value} onChange={onChange} disabled={disabled} />;
 }
 
 /**
  * Picks a folder inside a library from the ones already scanned, shown as the
  * tree they form, each with the tracks sitting directly in it. "" is the
- * library's own folder.
+ * library's own folder, offered unless `withRoot` is false.
  */
-export function LibraryFolderPicker({ libraryId, value, onChange }: { libraryId: number; value: string; onChange: (path: string) => void }) {
+export function LibraryFolderPicker({
+  libraryId,
+  value,
+  onChange,
+  withRoot = true,
+}: {
+  libraryId: number;
+  value: string;
+  onChange: (path: string) => void;
+  withRoot?: boolean;
+}) {
   const trpc = useTRPC();
-  const folders = useQuery(trpc.admin.libraries.folders.queryOptions({ id: libraryId }));
+  const folders = useQuery(trpc.library.folders.queryOptions({ id: libraryId }));
   const [filter, setFilter] = useState("");
   const text = filter.trim().toLowerCase();
-  const shown = (folders.data ?? []).filter((folder) => !text || folder.path.toLowerCase().includes(text));
+  const shown = (folders.data ?? []).filter((folder) => (withRoot || folder.path) && (!text || folder.path.toLowerCase().includes(text)));
 
   if (folders.isPending) return <Skeleton className="h-40" />;
   if (!folders.data?.length) {

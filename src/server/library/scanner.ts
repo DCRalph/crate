@@ -7,6 +7,7 @@ import { recordActivity } from "~/server/activity";
 import { db } from "~/server/db";
 import { album, artist, library, track, trackArtist, type AnalysisResult, type ScanResult } from "~/server/db/app-schema";
 import { syncFolderRules } from "~/server/playlists/folder-rules";
+import { refreshSmartPlaylists } from "~/server/playlists/smart";
 import { openLibrarySource, type LibrarySource, type ScannedFile } from "~/server/storage";
 import { keyInName, parseKey } from "~/lib/musical-key";
 import { artistKey, fromFileName, readCredit, splitJoint, type Credit } from "./artists";
@@ -458,6 +459,8 @@ export function startAnalysis(options: { libraryIds?: number[]; actor: { id: str
         await saveAnalysis(lib.id, detail);
         await recordActivity({ action: "library.analysed", actor: options.actor, target: lib.name, detail });
       }
+      // Measured tempos change what tempo rules match.
+      await refreshSmartPlaylists();
     } catch (error) {
       console.error("[analyse] failed:", error);
     } finally {
@@ -469,7 +472,8 @@ export function startAnalysis(options: { libraryIds?: number[]; actor: { id: str
 
 /**
  * Scans the given libraries (all of them by default) one after another, then
- * rebuilds their folder playlists. Returns false if a scan is already running.
+ * rebuilds their folder playlists, and at the end fills every smart playlist
+ * again. Returns false if a scan is already running.
  * Not awaited by callers: progress is read with `scanProgress`.
  */
 export function startScan(
@@ -510,6 +514,8 @@ export function startScan(
           detail: analysis ? { ...result, analysis } : result,
         });
       }
+      // Once every library is done, since a smart playlist can draw on several.
+      await refreshSmartPlaylists();
     } catch (error) {
       console.error("[scan] failed:", error);
     } finally {

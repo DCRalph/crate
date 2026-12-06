@@ -61,7 +61,8 @@ export function AddToPlaylistItems({ kit, tracks, label }: { kit: MenuKit; track
       onError: (error) => toast.error(error.message),
     }),
   );
-  const editable = playlists.data?.filter((playlist) => playlist.isMine && !playlist.readOnly) ?? [];
+  // Not ones that follow the disk, nor smart ones, whose tracks come from their rules.
+  const editable = playlists.data?.filter((playlist) => playlist.isMine && !playlist.readOnly && !playlist.rules) ?? [];
   /** Runs once the tracks are in hand, and says so if they can't be fetched or there are none. */
   const withTracks = async (then: (found: WebTrack[]) => void) => {
     const found = await tracks().catch(() => null);

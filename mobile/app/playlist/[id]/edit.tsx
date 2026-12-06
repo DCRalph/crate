@@ -46,7 +46,8 @@ function Form({ playlist }: { playlist: Playlist }) {
   const setOrder = useMutation(trpc.playlists.setTracks.mutationOptions());
   const remove = useMutation(trpc.playlists.delete.mutationOptions());
   const busy = update.isPending || setOrder.isPending || remove.isPending;
-  const sameTracks = tracks.length === playlist.tracks.length && tracks.every((track, index) => track === playlist.tracks[index]);
+  // A smart playlist's tracks come from its rules, so they are never sent back.
+  const sameTracks = !!playlist.rules || (tracks.length === playlist.tracks.length && tracks.every((track, index) => track === playlist.tracks[index]));
   const done = () => queryClient.invalidateQueries(trpc.playlists.pathFilter());
 
   const move = (from: number, to: number) => {
@@ -82,31 +83,36 @@ function Form({ playlist }: { playlist: Playlist }) {
         />
       </Card>
 
-      <View>
-        <SectionHeading title={`Tracks (${tracks.length})`} />
-        {tracks.length ? (
-          <Card>
-            {tracks.map((track, index) => (
-              <View key={`${track.id}-${track.position}`} style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 12, paddingRight: 6, paddingVertical: 5, borderTopWidth: index ? 1 : 0, borderTopColor: palette.stripLine }}>
-                <Text style={{ fontFamily: font.num, fontSize: 15, color: ink2, width: 24 }}>{rowNumber(index)}</Text>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 14.5, color: ink }}>
-                    {track.title}
-                  </Text>
-                  <Text numberOfLines={1} style={{ fontFamily: font.body, fontSize: 12.5, color: ink2 }}>
-                    {track.artistName}
-                  </Text>
+      {/* A smart playlist's tracks come from its rules, which are built on the website. */}
+      {playlist.rules ? (
+        <Note>A smart playlist: its tracks come from its rules. Change them on the website.</Note>
+      ) : (
+        <View>
+          <SectionHeading title={`Tracks (${tracks.length})`} />
+          {tracks.length ? (
+            <Card>
+              {tracks.map((track, index) => (
+                <View key={`${track.id}-${track.position}`} style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 12, paddingRight: 6, paddingVertical: 5, borderTopWidth: index ? 1 : 0, borderTopColor: palette.stripLine }}>
+                  <Text style={{ fontFamily: font.num, fontSize: 15, color: ink2, width: 24 }}>{rowNumber(index)}</Text>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 14.5, color: ink }}>
+                      {track.title}
+                    </Text>
+                    <Text numberOfLines={1} style={{ fontFamily: font.body, fontSize: 12.5, color: ink2 }}>
+                      {track.artistName}
+                    </Text>
+                  </View>
+                  <Key small tone="ghost" color={ink} icon={ArrowUp} name={`Move ${track.title} up`} disabled={index === 0} onPress={() => move(index, index - 1)} />
+                  <Key small tone="ghost" color={ink} icon={ArrowDown} name={`Move ${track.title} down`} disabled={index === tracks.length - 1} onPress={() => move(index, index + 1)} />
+                  <Key small tone="ghost" color={bad} icon={Minus} name={`Remove ${track.title}`} onPress={() => setTracks(tracks.filter((_, position) => position !== index))} />
                 </View>
-                <Key small tone="ghost" color={ink} icon={ArrowUp} name={`Move ${track.title} up`} disabled={index === 0} onPress={() => move(index, index - 1)} />
-                <Key small tone="ghost" color={ink} icon={ArrowDown} name={`Move ${track.title} down`} disabled={index === tracks.length - 1} onPress={() => move(index, index + 1)} />
-                <Key small tone="ghost" color={bad} icon={Minus} name={`Remove ${track.title}`} onPress={() => setTracks(tracks.filter((_, position) => position !== index))} />
-              </View>
-            ))}
-          </Card>
-        ) : (
-          <Note>No tracks. Add some from any track: press and hold it.</Note>
-        )}
-      </View>
+              ))}
+            </Card>
+          ) : (
+            <Note>No tracks. Add some from any track: press and hold it.</Note>
+          )}
+        </View>
+      )}
 
       {error ? <Text style={{ fontFamily: font.medium, fontSize: 14, color: bad }}>{error}</Text> : null}
       <View style={{ flexDirection: "row", gap: space.sm }}>

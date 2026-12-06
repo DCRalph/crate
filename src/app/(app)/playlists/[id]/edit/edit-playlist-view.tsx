@@ -12,6 +12,7 @@ import { Cover } from "~/components/library/cover";
 import { AudienceSetting } from "~/components/playlists/audience-picker";
 import { CoverPicker } from "~/components/playlists/cover-picker";
 import { FolderSelect } from "~/components/playlists/folder-select";
+import { SmartRulesFields, SmartRulesStatus, useSmartRulesCheck } from "~/components/playlists/smart-rules-fields";
 import { PageCrumb } from "~/components/shell/crumb";
 import { Field, FormActions, FormSection } from "~/components/shell/form";
 import { Page } from "~/components/shell/page";
@@ -20,13 +21,17 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Textarea } from "~/components/ui/textarea";
 import { count, formatDuration } from "~/lib/format";
+import type { SmartRules } from "~/lib/smart-rules";
 import { cn } from "~/lib/utils";
 import { useTRPC, type RouterOutputs } from "~/trpc/react";
 import { CardSkeleton } from "~/components/shell/skeletons";
 
 type Playlist = RouterOutputs["playlists"]["byId"];
 
-/** Everything about one playlist that can change: its name, where it sits, who can listen, and the order of its tracks. */
+/**
+ * Everything about one playlist that can change: its name, where it sits,
+ * who can listen, and the order of its tracks, or a smart one's rules.
+ */
 export function EditPlaylistView({ id }: { id: number }) {
   const trpc = useTRPC();
   const router = useRouter();
@@ -134,14 +139,19 @@ export function EditPlaylistView({ id }: { id: number }) {
         </div>
       </FormSection>
 
-      {/* Starts over when tracks come or go, not when they only change places: a move must keep its row, and the keyboard's place on it. */}
-      <Tracks
-        key={data.tracks
-          .map((track) => track.id)
-          .sort((a, b) => a - b)
-          .join(",")}
-        playlist={data}
-      />
+      {data.rules ? (
+        // Keyed by what is saved, so the rules start from it again after each save.
+        <Rules key={JSON.stringify(data.rules)} id={id} saved={data.rules} />
+      ) : (
+        // Starts over when tracks come or go, not when they only change places: a move must keep its row, and the keyboard's place on it.
+        <Tracks
+          key={data.tracks
+            .map((track) => track.id)
+            .sort((a, b) => a - b)
+            .join(",")}
+          playlist={data}
+        />
+      )}
 
       <FormSection title="Copy or delete" description="A copy starts with the same tracks. Deleting removes the playlist; the tracks stay in the library.">
         <FormActions>
@@ -205,6 +215,57 @@ function Details({ playlist }: { playlist: Playlist }) {
           <Button variant="outline" asChild>
             <Link href={`/playlists/${playlist.id}`}>Back to the playlist</Link>
           </Button>
+        </FormActions>
+      </FormSection>
+    </form>
+  );
+}
+
+/** A smart playlist's rules, saved together with Save, which fills the playlist again from them. */
+function Rules({ id, saved }: { id: number; saved: SmartRules }) {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  const [rules, setRules] = useState(saved);
+  // Bumped by Undo, so the fields start over from the saved rules, typed numbers and all.
+  const [resets, setResets] = useState(0);
+  const check = useSmartRulesCheck(rules, { playlistId: id });
+  const save = useMutation(
+    trpc.playlists.setRules.mutationOptions({
+      onSuccess: async () => {
+        await queryClient.invalidateQueries(trpc.playlists.pathFilter());
+        toast("Saved");
+      },
+      onError: (error) => toast.error(error.message),
+    }),
+  );
+  const changed = JSON.stringify(rules) !== JSON.stringify(saved);
+
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        save.mutate({ id, rules });
+      }}
+    >
+      <FormSection title="Rules" description="A track is in when it meets every rule that is on. Saving fills the playlist again." className="grid gap-4">
+        <SmartRulesFields key={resets} id="smart" playlistId={id} value={rules} onChange={setRules} />
+        <SmartRulesStatus check={check} />
+        <FormActions>
+          <Button type="submit" disabled={!changed || !!check.error || save.isPending}>
+            Save rules
+          </Button>
+          {changed ? (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setRules(saved);
+                setResets(resets + 1);
+              }}
+            >
+              Undo changes
+            </Button>
+          ) : null}
         </FormActions>
       </FormSection>
     </form>

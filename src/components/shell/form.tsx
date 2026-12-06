@@ -75,3 +75,45 @@ export function SettingRow({ label, detail, children }: { label: string; detail?
 export function FormActions({ children, className }: { children: ReactNode; className?: string }) {
   return <div className={cn("flex flex-wrap items-center gap-2", className)}>{children}</div>;
 }
+
+/** Picks one of a few options: a short radio list, each option saying what it does. `options` is in the order shown. */
+export function RadioCards<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+  disabled,
+}: {
+  label: string;
+  options: readonly { value: T; label: string; detail: string }[];
+  value: T;
+  onChange: (value: T) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className="grid gap-2 sm:grid-cols-2">
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          role="radio"
+          aria-checked={value === option.value}
+          disabled={disabled}
+          onClick={() => onChange(option.value)}
+          className={cn(
+            "focus-visible:ring-ring/50 rounded-md border p-3 text-left outline-none transition-colors focus-visible:ring-[3px] disabled:opacity-50",
+            value === option.value ? "border-foreground bg-accent/50" : "hover:bg-accent/30",
+          )}
+        >
+          <span className="flex items-center gap-2 text-sm font-medium">
+            <span className={cn("grid size-3.5 place-items-center rounded-full border", value === option.value && "border-foreground")}>
+              {value === option.value ? <span className="bg-foreground size-1.5 rounded-full" /> : null}
+            </span>
+            {option.label}
+          </span>
+          <span className="text-muted-foreground mt-1 block text-xs">{option.detail}</span>
+        </button>
+      ))}
+    </div>
+  );
+}

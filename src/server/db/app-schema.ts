@@ -17,6 +17,7 @@ import {
 import type { Audience } from "~/lib/audience";
 import { librarySourceTypes, type StoredSourceConfig } from "~/lib/library-source";
 import type { Camelot } from "~/lib/musical-key";
+import type { SmartRules } from "~/lib/smart-rules";
 import { user } from "./schema";
 
 const id = () => integer("id").primaryKey().generatedAlwaysAsIdentity();
@@ -322,6 +323,8 @@ export const playlist = pgTable(
     sourcePath: text("source_path"),
     /** Playlists made by a folder rule follow the disk, so nobody edits them. */
     readOnly: boolean("read_only").default(false).notNull(),
+    /** Set on a smart playlist: the rules its tracks are filled from (src/server/playlists/smart.ts). Its tracks aren't edited by hand. */
+    rules: jsonb("rules").$type<SmartRules>(),
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
   },

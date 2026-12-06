@@ -29,7 +29,8 @@ import { decideStream } from "~/server/media/transcode";
 import { convertedResponse } from "~/server/media/transcode-cache";
 import { AudienceError, setAudience } from "~/server/playlists/audience";
 import { namedByFolder, withoutFolderName } from "~/server/playlists/folders";
-import { createPlaylist, deletePlaylist, PlaylistError, updatePlaylist } from "~/server/playlists/mutations";
+import { assertTracksEditable, createPlaylist, deletePlaylist, PlaylistError, updatePlaylist } from "~/server/playlists/mutations";
+import { refreshBeforeReading } from "~/server/playlists/smart";
 import { openLibrarySource } from "~/server/storage";
 import { SubsonicError, type Payload } from "./respond";
 import {
@@ -130,10 +131,13 @@ async function publicChange(ctx: Context, playlistId: number) {
  * Changes a playlist's content and, when the flag asks, who can listen, in
  * the order that never shares more than intended: narrowing before the
  * content changes, widening after. Either way, a step that fails leaves the
- * playlist no more shared than it was.
+ * playlist no more shared than it was. `editsTracks` says the write changes
+ * its tracks, which a smart playlist refuses before anything is changed.
  */
-async function writeWithPublic(ctx: Context, playlistId: number, write: () => Promise<unknown>) {
+async function writeWithPublic(ctx: Context, playlistId: number, write: () => Promise<unknown>, { editsTracks = false } = {}) {
   await oneAtATime(playlistId, async () => {
+    // A smart playlist refuses track changes, and refuses them before the flag can change who listens.
+    if (editsTracks) await assertTracksEditable(ctx.scope, playlistId);
     const change = await publicChange(ctx, playlistId);
     if (change && !change.widens) await change.apply();
     await write();
@@ -435,9 +439,13 @@ export const handlers: Record<string, Handler> = {
     const [playlists, top] = await Promise.all([listPlaylists(scope).then(namedByFolder), listMostPlayed(scope, mostPlayed.range)]);
     return { playlists: { playlist: [toMostPlayedPlaylist(scope, top), ...playlists.map(toPlaylist)] } };
   },
+  // A smart playlist the caller can see is filled from its rules first, so rules about plays are up to date.
   getPlaylist: async (ctx) => {
     const id = ctx.params.required("id");
-    return id === mostPlayed.id ? mostPlayedPayload(ctx) : playlistPayload(ctx, idOf(id, "playlist"));
+    if (id === mostPlayed.id) return mostPlayedPayload(ctx);
+    const playlistId = idOf(id, "playlist");
+    await refreshBeforeReading(ctx.scope, playlistId);
+    return playlistPayload(ctx, playlistId);
   },
 
   createPlaylist: async (ctx) => {
@@ -453,7 +461,7 @@ export const handlers: Record<string, Handler> = {
         return created;
       }
       const playlistId = writablePlaylistId(existing);
-      await writeWithPublic(ctx, playlistId, () => updatePlaylist(scope, playlistId, { name: params.get("name"), trackIds }));
+      await writeWithPublic(ctx, playlistId, () => updatePlaylist(scope, playlistId, { name: params.get("name"), trackIds }), { editsTracks: true });
       return playlistId;
     });
     return playlistPayload(ctx, id);
@@ -469,7 +477,9 @@ export const handlers: Record<string, Handler> = {
     await playlistWrite(async () => {
       // A client that renames usually sends back the name it was given, folders included.
       const newName = name === undefined ? undefined : await withoutFolderName(playlistId, name);
-      await writeWithPublic(ctx, playlistId, () => updatePlaylist(scope, playlistId, { name: newName, comment: params.get("comment"), addTrackIds, removeIndexes }));
+      await writeWithPublic(ctx, playlistId, () => updatePlaylist(scope, playlistId, { name: newName, comment: params.get("comment"), addTrackIds, removeIndexes }), {
+        editsTracks: addTrackIds.length > 0 || removeIndexes.length > 0,
+      });
     });
     return {};
   },

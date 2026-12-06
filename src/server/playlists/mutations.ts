@@ -2,6 +2,7 @@ import "server-only";
 import { asc, eq } from "drizzle-orm";
 
 import { sameAudience, type Audience } from "~/lib/audience";
+import type { SmartRules } from "~/lib/smart-rules";
 import type { Scope } from "~/server/access";
 import type { ActivityOrigin } from "~/server/activity";
 import { db } from "~/server/db";
@@ -11,15 +12,26 @@ import { logMove, logNewAudience, placeName, settleAudience } from "./audience";
 import { setPlaylistTracks } from "./folder-rules";
 import { forgetUpload } from "./covers";
 import { assertPlace } from "./folders";
+import { fillSmartPlaylist, ownerScope } from "./smart";
 
 // Playlist writes, shared by the web API and the Subsonic API.
 
-/** Thrown when a playlist isn't there (or isn't visible), or can't be edited by this user. */
+const messages = {
+  not_found: "Playlist not found.",
+  read_only: "This playlist can't be edited.",
+  changed: "The playlist changed. Try again.",
+  smart: "A smart playlist's tracks come from its rules. Change the rules instead.",
+  not_smart: "Only a smart playlist has rules.",
+};
+
+/**
+ * Thrown when a playlist isn't there (or isn't visible), can't be edited by
+ * this user, or is asked for a change its kind doesn't take: tracks by hand
+ * on a smart playlist, rules on any other.
+ */
 export class PlaylistError extends Error {
-  constructor(public reason: "not_found" | "read_only" | "changed") {
-    super(
-      reason === "not_found" ? "Playlist not found." : reason === "read_only" ? "This playlist can't be edited." : "The playlist changed. Try again.",
-    );
+  constructor(public reason: keyof typeof messages) {
+    super(messages[reason]);
   }
 }
 
@@ -33,17 +45,22 @@ async function editable(scope: Scope, id: number) {
 
 /**
  * Makes a playlist for this user, optionally in one of their folders and
- * already holding tracks. Without an `audience` of its own it follows its
- * folder. One it is given is saved with the row, so nobody else ever sees it
- * without it, and logged.
+ * already holding tracks, or, given `rules`, a smart playlist filled from
+ * them (any `trackIds` are then ignored). Without an `audience` of its own it
+ * follows its folder. One it is given is saved with the row, so nobody else
+ * ever sees it without it, and logged.
  */
 export async function createPlaylist(
   scope: Scope,
-  input: { name: string; trackIds?: number[]; comment?: string; folderId?: number | null; audience?: Audience | null },
+  input: { name: string; trackIds?: number[]; comment?: string; folderId?: number | null; audience?: Audience | null; rules?: SmartRules | null },
   from: ActivityOrigin = {},
 ) {
   await assertPlace(scope.user.id, input.folderId ?? null);
-  const [trackIds, own] = await Promise.all([visibleTrackIds(scope, input.trackIds ?? []), settleAudience(input.audience ?? null, scope.user.id)]);
+  const rules = input.rules ?? null;
+  const [trackIds, own] = await Promise.all([
+    visibleTrackIds(scope, rules ? [] : (input.trackIds ?? [])),
+    settleAudience(input.audience ?? null, scope.user.id),
+  ]);
   const id = await db.transaction(async (tx) => {
     const [created] = await tx
       .insert(playlist)
@@ -53,9 +70,12 @@ export async function createPlaylist(
         comment: input.comment || null,
         folderId: input.folderId ?? null,
         audience: own.audience,
+        rules,
       })
       .returning({ id: playlist.id });
-    await setPlaylistTracks(tx, created!.id, trackIds);
+    // A smart one is filled in the same transaction, so a playlist is never made without its tracks.
+    if (rules) await fillSmartPlaylist(tx, created!.id, rules, scope, true);
+    else await setPlaylistTracks(tx, created!.id, trackIds);
     return created!.id;
   });
   await logNewAudience(scope, { type: "playlist", id }, input.name, own, from);
@@ -87,6 +107,7 @@ export async function updatePlaylist(
   from: ActivityOrigin = {},
 ) {
   const row = await editable(scope, id);
+  if (row.rules && (change.trackIds || change.addTrackIds?.length || change.removeIndexes?.length)) throw new PlaylistError("smart");
   const to = change.folderId;
   if (to !== undefined) await assertPlace(row.ownerId, to);
   // Following its folder, a playlist moved to another can gain or lose listeners.
@@ -129,8 +150,41 @@ export async function updatePlaylist(
 }
 
 /**
+ * Replaces a smart playlist's rules and fills it from them again, shuffled
+ * afresh, in one transaction, so the rules and the tracks never disagree.
+ */
+export async function setSmartRules(scope: Scope, id: number, rules: SmartRules) {
+  const row = await editable(scope, id);
+  if (!row.rules) throw new PlaylistError("not_smart");
+  const owner = await ownerScope(row.ownerId);
+  await db.transaction(async (tx) => {
+    await tx.update(playlist).set({ rules, updatedAt: new Date() }).where(eq(playlist.id, id));
+    await fillSmartPlaylist(tx, id, rules, owner, true);
+  });
+}
+
+/**
+ * The scope rules are built in: the caller's for a new playlist, and for a
+ * saved one (which the caller must be able to edit) its owner's, since that
+ * is the scope saving fills it in. So an admin building someone else's rules
+ * sees what they will match.
+ */
+export async function smartRulesScope(scope: Scope, id?: number) {
+  if (id === undefined) return scope;
+  const row = await editable(scope, id);
+  return row.ownerId === scope.user.id ? scope : ownerScope(row.ownerId);
+}
+
+/** Refuses a change to a smart playlist's tracks before anything else about it is changed. */
+export async function assertTracksEditable(scope: Scope, id: number) {
+  const row = await editable(scope, id);
+  if (row.rules) throw new PlaylistError("smart");
+}
+
+/**
  * Copies a playlist the scope can see into one of its own, with the tracks it
- * can reach. This is how a playlist that follows the disk becomes one to edit.
+ * can reach. This is how a playlist that follows the disk becomes one to edit,
+ * and how a smart playlist's tracks are kept as they are now.
  */
 export async function duplicatePlaylist(scope: Scope, id: number) {
   const found = await getPlaylist(scope, id);
