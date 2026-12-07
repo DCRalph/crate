@@ -227,6 +227,30 @@ export async function drawWaveforms(
   return { total: missing.length, done, failed };
 }
 
+/** The file behind a track, as `draw` reads it, with its library. */
+async function fileOf(trackId: number) {
+  const [file] = await db
+    .select({ id: track.id, libraryId: track.libraryId, path: track.path, relPath: track.relPath, size: track.size, mtimeMs: track.mtimeMs })
+    .from(track)
+    .where(eq(track.id, trackId));
+  return file;
+}
+
+/**
+ * Analyses one track again now, whatever it already holds: its waveform,
+ * what its audio really holds, and with the model its tempo. For an admin
+ * who doubts what a track shows. Returns what stopped it, or null once it is
+ * kept. A failed read keeps the analysis it had.
+ */
+export async function analyseTrack(trackId: number) {
+  const file = await fileOf(trackId);
+  if (!file) return "Track not found.";
+  const [source, ffmpeg] = await Promise.all([getLibrarySource(file.libraryId), findFfmpeg()]);
+  if (!source) return "Its library can't be reached.";
+  if (!ffmpeg) return "The server has no ffmpeg to analyse with.";
+  return (await draw(ffmpeg.command, source, file)) ? null : "Its file couldn't be read.";
+}
+
 /**
  * A track's waveform as numbers from 0 to 255, or null when its file couldn't
  * be read. One that hasn't been drawn yet (a scan still running) is drawn now;
@@ -235,10 +259,7 @@ export async function drawWaveforms(
 export async function waveformOf(trackId: number) {
   const [saved] = await db.select({ peaks: trackWaveform.peaks }).from(trackWaveform).where(eq(trackWaveform.trackId, trackId));
   if (saved) return saved.peaks ? [...Buffer.from(saved.peaks, "base64")] : null;
-  const [file] = await db
-    .select({ id: track.id, libraryId: track.libraryId, path: track.path, relPath: track.relPath, size: track.size, mtimeMs: track.mtimeMs })
-    .from(track)
-    .where(eq(track.id, trackId));
+  const file = await fileOf(trackId);
   if (!file) return null;
   const source = await getLibrarySource(file.libraryId);
   const ffmpeg = await findFfmpeg();
