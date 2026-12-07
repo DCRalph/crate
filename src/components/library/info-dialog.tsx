@@ -11,18 +11,26 @@ import { openerOf } from "~/lib/focus";
  * optional line under it, and its facts as children. The children are only
  * mounted while it is open, so a query inside them waits until someone asks.
  * Closing it gives the keyboard back to the control that opened it.
+ *
+ * Given `art`, the title is lettered on a coral strip beside it, a spec
+ * sheet's head, with `plate` (a number plate) at its end, and the dialog is
+ * wider.
  */
 export function InfoDialog({
   open,
   onOpenChange,
   title,
   description,
+  art,
+  plate,
   children,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
   description?: string;
+  art?: ReactNode;
+  plate?: ReactNode;
   children: ReactNode;
 }) {
   // What had the keyboard as the dialog opened, noted during that render: by the time an effect runs, focus has
@@ -39,19 +47,35 @@ export function InfoDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       {/* With no line under the title, the dialog is told it has no description rather than left pointing at one. */}
       <DialogContent
-        className="sm:max-w-md"
+        className={art ? "gap-0 p-0 sm:max-w-xl" : "sm:max-w-md"}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           if (opener?.isConnected) opener.focus();
         }}
         {...(description ? {} : { "aria-describedby": undefined })}
       >
-        {/* Room for the close button beside a long title. */}
-        <DialogHeader className="px-6 sm:pl-0">
-          <DialogTitle>{title}</DialogTitle>
-          {description ? <DialogDescription>{description}</DialogDescription> : null}
-        </DialogHeader>
-        {children}
+        {art ? (
+          <>
+            <DialogHeader className="bg-brand text-ink grid grid-cols-[4rem_minmax(0,1fr)_auto] items-center gap-3.5 py-4 pr-12 pl-[18px] text-left sm:text-left">
+              {art}
+              <div className="min-w-0">
+                <DialogTitle className="font-title text-[28px] leading-none font-bold">{title}</DialogTitle>
+                {description ? <DialogDescription className="text-ink mt-1 truncate text-[13.5px]">{description}</DialogDescription> : null}
+              </div>
+              {plate}
+            </DialogHeader>
+            <div className="px-[18px] pt-3 pb-[18px]">{children}</div>
+          </>
+        ) : (
+          <>
+            {/* Room for the close button beside a long title. */}
+            <DialogHeader className="px-6 sm:pl-0">
+              <DialogTitle>{title}</DialogTitle>
+              {description ? <DialogDescription>{description}</DialogDescription> : null}
+            </DialogHeader>
+            {children}
+          </>
+        )}
       </DialogContent>
     </Dialog>
   );

@@ -1,14 +1,21 @@
 "use client";
 
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { LoadError } from "~/components/shell/states";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { count, formatDate, formatDuration, timeAgo } from "~/lib/format";
 import { formatBpm, keyName } from "~/lib/musical-key";
-import { useTRPC } from "~/trpc/react";
-import { Fact, Facts, FactsSkeleton, formatSize, InfoDialog } from "./info-dialog";
+import { cn } from "~/lib/utils";
+import { useTRPC, type RouterOutputs } from "~/trpc/react";
+import { Cover } from "./cover";
+import { FactsSkeleton, formatSize, InfoDialog } from "./info-dialog";
 import { VersionRows, versionsWord } from "./versions";
+
+type TrackInfo = RouterOutputs["info"]["track"];
+type Quality = NonNullable<TrackInfo["quality"]>;
 
 const number = new Intl.NumberFormat("en");
 
@@ -22,11 +29,15 @@ const released = (date: string) => (/^\d{4}-\d{2}-\d{2}$/.test(date) ? formatDat
 const gain = (db: number | null, peak: number | null) =>
   db === null ? null : `${db > 0 ? "+" : ""}${db.toFixed(2)} dB${peak === null ? "" : `, peak ${peak.toFixed(3)}`}`;
 
+const khz = (hz: number) => `${Number((hz / 1000).toFixed(1))} kHz`;
+
 /**
- * Get info for a track: everything the library knows about it, and this
- * person's own plays and like, and the other versions of its song with the
- * folders they sit in. The title and artist come from the row that opened
- * it, so they are there at once; the rest is fetched when it opens.
+ * Get info for a track, as a spec sheet: its cover and name on a coral strip
+ * with its key on a plate, then keys for Sound (what the audio really holds,
+ * against what the file says), Release, File and Listening (this person's
+ * plays and like, and the other versions of its song). The title and artist
+ * come from the row that opened it, so they are there at once; the rest is
+ * fetched each time it opens.
  */
 export function TrackInfoDialog({
   track,
@@ -37,111 +48,290 @@ export function TrackInfoDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const trpc = useTRPC();
+  // Plays and likes change while the page is open, so each opening asks again.
+  const info = useQuery({ ...trpc.info.track.queryOptions({ id: track.id }, { staleTime: 0 }), enabled: open });
+  const data = info.data;
   return (
-    <InfoDialog open={open} onOpenChange={onOpenChange} title={track.title} description={track.artistName}>
-      <TrackFacts id={track.id} onLeave={() => onOpenChange(false)} />
+    <InfoDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={track.title}
+      description={data ? `${track.artistName} · ${data.albumName}` : track.artistName}
+      art={<Cover type="track" id={track.id} size={128} className="size-16 shadow-[0_2px_6px_rgb(0_0_0/0.3)]" />}
+      plate={
+        data?.key ? (
+          <span title={`Key ${data.key}, ${keyName(data.key)}`} className="t-num bg-glass text-glass-ink rounded-[4px] px-2.5 pt-1 pb-1.5 text-[34px] font-extrabold">
+            {data.key}
+          </span>
+        ) : null
+      }
+    >
+      {info.isError ? <LoadError error={info.error} /> : data ? <Sheet data={data} onLeave={() => onOpenChange(false)} /> : <FactsSkeleton rows={8} />}
     </InfoDialog>
   );
 }
 
-function TrackFacts({ id, onLeave }: { id: number; onLeave: () => void }) {
-  const trpc = useTRPC();
-  // Plays and likes change while the page is open, so each opening asks again.
-  const info = useQuery(trpc.info.track.queryOptions({ id }, { staleTime: 0 }));
-  const queryClient = useQueryClient();
-  const reject = useMutation(
-    trpc.info.rejectMatch.mutationOptions({ onSuccess: () => queryClient.invalidateQueries(trpc.info.track.queryFilter({ id })) }),
+const pages = ["sound", "release", "file", "listening"] as const;
+type Page = (typeof pages)[number];
+
+/** The keys and what each opens. Sound is first, and carries a coral mark when the audio isn't what the file says. */
+function Sheet({ data, onLeave }: { data: TrackInfo; onLeave: () => void }) {
+  const [page, setPage] = useState<Page>("sound");
+  const warn = data.quality?.suspect ?? false;
+  return (
+    <Tabs value={page} onValueChange={(value) => setPage(pages.find((known) => known === value) ?? "sound")} className="gap-3">
+      <TabsList className="items-center gap-1.5 border-b-0">
+        {pages.map((key) => (
+          <TabsTrigger
+            key={key}
+            value={key}
+            className="key text-ink data-[state=active]:bg-glass data-[state=active]:text-glass-ink flex-none rounded-[4px] px-3 pt-2 pb-[9px] text-[11px] data-[state=active]:pb-[9px]"
+          >
+            {key}
+            {key === "sound" && warn ? <span aria-label="Not as it says" className="bg-brand size-2 rounded-full" /> : null}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+      <TabsContent value="sound">
+        <SoundPage data={data} />
+      </TabsContent>
+      <TabsContent value="release">
+        <ReleasePage data={data} onLeave={onLeave} />
+      </TabsContent>
+      <TabsContent value="file">
+        <Cells>
+          <Cell label="Format">
+            <span className="uppercase">{data.suffix}</span>
+          </Cell>
+          <Cell label="Bit rate">{data.bitRate ? `${number.format(data.bitRate)} kbps` : null}</Cell>
+          <Cell label="Size">{formatSize(data.size)}</Cell>
+          <Cell label="Library">{data.libraryName}</Cell>
+          <Cell label="Added">{formatDate(data.addedAt)}</Cell>
+          <Cell label="Length">{formatDuration(data.duration)}</Cell>
+          <Cell label="Track gain" wide>
+            {gain(data.trackGain, data.trackPeak)}
+          </Cell>
+          <Cell label="Album gain" wide>
+            {gain(data.albumGain, data.albumPeak)}
+          </Cell>
+          <Cell label="Path" wide>
+            <span className="break-all">{data.relPath}</span>
+          </Cell>
+          <Cell label="On server" wide>
+            {data.path ? <span className="break-all">{data.path}</span> : null}
+          </Cell>
+        </Cells>
+      </TabsContent>
+      <TabsContent value="listening">
+        <ListeningPage data={data} />
+      </TabsContent>
+    </Tabs>
   );
-  const versions = useQuery(trpc.versions.ofTrack.queryOptions({ trackId: id })).data ?? [];
-  // Each folder once, in the order the versions came: whose folders hold this song.
-  const folders = [...new Set(versions.map((version) => version.folder || "Top folder"))];
+}
 
-  if (info.isError) return <LoadError error={info.error} />;
-  const data = info.data;
-  if (!data) return <FactsSkeleton rows={12} />;
-  const online = data.online;
-
+/** How high the sound reaches and how many bits carry it, the verdict on both, and the numbers a DJ reads first. */
+function SoundPage({ data }: { data: TrackInfo }) {
+  const quality = data.quality;
   return (
     <>
-      <Facts>
-        <Fact label="Album">
-          {/* Closed on the way out, for when the album is the page already open. */}
-          <Link href={`/albums/${data.albumId}`} onClick={onLeave} className="underline underline-offset-2 hover:no-underline">
-            {data.albumName}
-          </Link>
-        </Fact>
-        <Fact label="Track">{data.trackNumber}</Fact>
-        <Fact label="Disc">{data.discNumber}</Fact>
-        <Fact label="Year">{data.year}</Fact>
-        <Fact label="Genre">{data.genre ?? online?.genre}</Fact>
-        <Fact label="Length">{formatDuration(data.duration)}</Fact>
-        <Fact label="BPM">{data.bpm ? formatBpm(data.bpm) : null}</Fact>
-        <Fact label="Key">{data.key ? `${data.key}, ${keyName(data.key)}` : null}</Fact>
-        {online ? (
-          <>
-            <Fact label="Release">{online.release}</Fact>
-            <Fact label="Label">{online.label}</Fact>
-            <Fact label="Released">{online.releaseDate ? released(online.releaseDate) : null}</Fact>
-            <Fact label="Found on">
-              {online.url ? (
-                <a href={online.url} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:no-underline">
-                  {sourceNames[online.source]}
-                </a>
-              ) : (
-                sourceNames[online.source]
-              )}
-              {data.canReject ? (
-                <button
-                  type="button"
-                  disabled={reject.isPending}
-                  onClick={() => reject.mutate({ id })}
-                  className="text-muted-foreground hover:text-foreground ml-3 underline underline-offset-2 disabled:opacity-50"
-                >
-                  Not this track
-                </button>
-              ) : null}
-            </Fact>
-          </>
-        ) : null}
-        <Fact label="Format">
+      {quality ? (
+        <>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <ReachMeter quality={quality} />
+            <DepthMeter quality={quality} bitRate={data.bitRate} />
+          </div>
+          <Verdict quality={quality} />
+        </>
+      ) : (
+        <p className="text-muted-foreground rounded-[5px] border px-3.5 py-3 text-[13.5px]">
+          Not analysed yet. The next scan, or Analyse tracks, listens to what it really holds.
+        </p>
+      )}
+      <Cells className="mt-3.5">
+        <Cell label="BPM">{data.bpm ? formatBpm(data.bpm) : null}</Cell>
+        <Cell label="Key">{data.key ? `${data.key}, ${keyName(data.key)}` : null}</Cell>
+        <Cell label="Length">{formatDuration(data.duration)}</Cell>
+        <Cell label="Format">
           <span className="uppercase">{data.suffix}</span>
-        </Fact>
-        <Fact label="Bit rate">{data.bitRate ? `${number.format(data.bitRate)} kbps` : null}</Fact>
-        {/* What the audio really holds, once analysis has heard it. Amber when it is less than the file makes out. */}
-        <Fact label="Quality">
-          {data.quality ? (
-            <>
-              <span className={data.quality.suspect ? "text-brand" : undefined}>
-                {data.quality.suspect ? "Not as it says: " : null}
-                {data.quality.real}
-              </span>
-              <span className="text-muted-foreground block text-xs">{data.quality.why}</span>
-            </>
-          ) : null}
-        </Fact>
-        <Fact label="Size">{formatSize(data.size)}</Fact>
-        <Fact label="Library">{data.libraryName}</Fact>
-        <Fact label="Path">
-          <span className="break-all">{data.relPath}</span>
-        </Fact>
-        {data.path ? (
-          <Fact label="On server">
-            <span className="break-all">{data.path}</span>
-          </Fact>
+        </Cell>
+        <Cell label="Bit rate">{data.bitRate ? `${number.format(data.bitRate)} kbps` : null}</Cell>
+        <Cell label="Gain">{data.trackGain === null ? null : `${data.trackGain > 0 ? "+" : ""}${data.trackGain.toFixed(2)} dB`}</Cell>
+      </Cells>
+    </>
+  );
+}
+
+/** How far up the sound goes, of what the file's rate can hold. Coral when it was cut short. */
+function ReachMeter({ quality }: { quality: Quality }) {
+  const top = quality.sampleRate / 2;
+  const reach = quality.cutoff ?? top;
+  return (
+    <Meter
+      label="Reaches"
+      value={khz(reach)}
+      note={quality.cutoff === null ? `the top of a ${khz(quality.sampleRate)} file` : `of ${khz(top)} a ${khz(quality.sampleRate)} file can hold`}
+      share={reach / top}
+      cut={quality.suspect && quality.cutoff !== null}
+    />
+  );
+}
+
+/** For a lossless file, the bits that carry sound; for a lossy one, its bitrate against what it sounds like. */
+function DepthMeter({ quality, bitRate }: { quality: Quality; bitRate: number | null }) {
+  if (quality.bits !== null) {
+    const of = quality.fileBits ?? 24;
+    return (
+      <Meter
+        label="Bits used"
+        value={String(quality.bits)}
+        note={quality.fileBits ? `of ${quality.fileBits} in the file` : "in each sample"}
+        share={quality.bits / of}
+        cut={quality.stamp === "Upscaled" && quality.bits < of}
+      />
+    );
+  }
+  return (
+    <Meter
+      label="Bit rate"
+      value={bitRate ? `${bitRate} kbps` : "Unknown"}
+      note={quality.suspect ? `sounds like ${quality.real.toLowerCase()}` : "and sounds it"}
+      share={Math.min(bitRate ?? 0, 320) / 320}
+      cut={quality.suspect}
+    />
+  );
+}
+
+function Meter({ label, value, note, share, cut }: { label: string; value: string; note: string; share: number; cut: boolean }) {
+  return (
+    <div className="bg-field rounded-[5px] border px-3 py-2.5">
+      <span className="t-label text-muted-foreground block text-[10px]">{label}</span>
+      <span className="t-num mt-1.5 mb-0.5 block text-[30px]">{value}</span>
+      <span className="text-muted-foreground block text-xs">{note}</span>
+      <div className="bg-secondary mt-2 h-2 overflow-hidden rounded-full shadow-[inset_0_0_0_1px_var(--border)]">
+        <div className={cn("h-full rounded-full", cut ? "bg-brand" : "bg-ink")} style={{ width: `${Math.min(1, share) * 100}%` }} />
+      </div>
+    </div>
+  );
+}
+
+/** The verdict, stamped: on glass when the file isn't what it says, on the page when it is. */
+function Verdict({ quality }: { quality: Quality }) {
+  return (
+    <div className={cn("mt-3 grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 rounded-[5px] px-3.5 py-3", quality.suspect ? "bg-glass text-glass-ink" : "border")}>
+      <span
+        className={cn(
+          "t-num mt-0.5 -rotate-3 rounded-[3px] border-2 px-2 py-1 text-[13px] font-extrabold tracking-[0.08em] uppercase",
+          quality.suspect ? "text-brand" : quality.stamp === "Genuine" ? "text-ok" : "text-muted-foreground",
+        )}
+      >
+        {quality.stamp}
+      </span>
+      <p className="text-[13.5px] leading-snug">
+        <span className="font-title mb-0.5 block text-lg">{quality.real}</span>
+        {quality.why}
+      </p>
+    </div>
+  );
+}
+
+/** Where it comes from: its album as tagged, and what an online catalogue says of it. */
+function ReleasePage({ data, onLeave }: { data: TrackInfo; onLeave: () => void }) {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  const reject = useMutation(
+    trpc.info.rejectMatch.mutationOptions({ onSuccess: () => queryClient.invalidateQueries(trpc.info.track.queryFilter({ id: data.id })) }),
+  );
+  const online = data.online;
+  return (
+    <Cells>
+      <Cell label="Album" wide>
+        {/* Closed on the way out, for when the album is the page already open. */}
+        <Link href={`/albums/${data.albumId}`} onClick={onLeave} className="underline underline-offset-2 hover:no-underline">
+          {data.albumName}
+        </Link>
+      </Cell>
+      <Cell label="Track">{data.trackNumber}</Cell>
+      <Cell label="Disc">{data.discNumber}</Cell>
+      <Cell label="Year">{data.year}</Cell>
+      <Cell label="Genre">{data.genre ?? online?.genre}</Cell>
+      {online ? (
+        <>
+          <Cell label="Release" wide>
+            {online.release}
+          </Cell>
+          <Cell label="Label">{online.label}</Cell>
+          <Cell label="Released">{online.releaseDate ? released(online.releaseDate) : null}</Cell>
+          <Cell label="Found on" wide>
+            {online.url ? (
+              <a href={online.url} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:no-underline">
+                {sourceNames[online.source]}
+              </a>
+            ) : (
+              sourceNames[online.source]
+            )}
+            {data.canReject ? (
+              <button
+                type="button"
+                disabled={reject.isPending}
+                onClick={() => reject.mutate({ id: data.id })}
+                className="text-muted-foreground hover:text-foreground ml-3 underline underline-offset-2 disabled:opacity-50"
+              >
+                Not this track
+              </button>
+            ) : null}
+          </Cell>
+        </>
+      ) : (
+        <Cell label="Online" wide>
+          <span className="text-muted-foreground">Not found online</span>
+        </Cell>
+      )}
+    </Cells>
+  );
+}
+
+/** This person's plays and like, and the other versions of its song with the folders they sit in. */
+function ListeningPage({ data }: { data: TrackInfo }) {
+  const trpc = useTRPC();
+  const versions = useQuery(trpc.versions.ofTrack.queryOptions({ trackId: data.id })).data ?? [];
+  // Each folder once, in the order the versions came: whose folders hold this song.
+  const folders = [...new Set(versions.map((version) => version.folder || "Top folder"))];
+  return (
+    <>
+      <Cells>
+        <Cell label="Played" wide>
+          {data.playCount ? `${count(data.playCount, "play")}, last ${timeAgo(data.lastPlayedAt)}` : "Never"}
+        </Cell>
+        <Cell label="Liked">{data.likedAt ? `Since ${formatDate(data.likedAt)}` : "No"}</Cell>
+        {folders.length > 1 ? (
+          <Cell label="In folders" wide>
+            {folders.join(", ")}
+          </Cell>
         ) : null}
-        <Fact label="Added">{formatDate(data.addedAt)}</Fact>
-        <Fact label="Track gain">{gain(data.trackGain, data.trackPeak)}</Fact>
-        <Fact label="Album gain">{gain(data.albumGain, data.albumPeak)}</Fact>
-        <Fact label="Played">{data.playCount ? `${count(data.playCount, "play")}, last ${timeAgo(data.lastPlayedAt)}` : "Never"}</Fact>
-        <Fact label="Liked">{data.likedAt ? `Yes, since ${formatDate(data.likedAt)}` : "No"}</Fact>
-        {folders.length > 1 ? <Fact label="In folders">{folders.join(", ")}</Fact> : null}
-      </Facts>
+      </Cells>
       {versions.length ? (
-        <section aria-label="Versions">
+        <section aria-label="Versions" className="mt-3.5">
           <h3 className="t-label text-muted-foreground mb-1 text-[11px]">{versionsWord(versions.length, false)}</h3>
-          <VersionRows tracks={versions} current={id} from={`versions:${id}`} />
+          <VersionRows tracks={versions} current={data.id} from={`versions:${data.id}`} />
         </section>
       ) : null}
     </>
+  );
+}
+
+/** Facts three to a row, ruled, each a name over its value. */
+function Cells({ className, children }: { className?: string; children: ReactNode }) {
+  return <dl className={cn("grid grid-cols-2 border-t sm:grid-cols-3", className)}>{children}</dl>;
+}
+
+/** One fact. `wide` takes the whole row, for paths and names. Draws nothing when there is no value. */
+function Cell({ label, wide, children }: { label: string; wide?: boolean; children: ReactNode }) {
+  if (children === null || children === undefined || children === "") return null;
+  return (
+    <div className={cn("min-w-0 border-b py-2 pr-3", wide && "col-span-full")}>
+      <dt className="t-label text-muted-foreground text-[10px]">{label}</dt>
+      <dd className="mt-1 text-[13.5px] break-words tabular-nums">{children}</dd>
+    </div>
   );
 }
