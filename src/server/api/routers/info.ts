@@ -4,11 +4,12 @@ import { z } from "zod";
 
 import { describeAudience } from "~/lib/audience";
 import { db } from "~/server/db";
-import { folderRule, library, playEvent, playlistFolder, track } from "~/server/db/app-schema";
+import { folderRule, library, playEvent, playlistFolder, track, trackMatch } from "~/server/db/app-schema";
 import { user } from "~/server/db/schema";
+import { rejectMatch } from "~/server/library/lookup";
 import { canShare, getPlaylist, listTracks } from "~/server/library/queries";
 import { folderPaths } from "~/server/playlists/folders";
-import { protectedProcedure, router } from "../trpc";
+import { adminProcedure, protectedProcedure, router } from "../trpc";
 
 const id = z.number().int();
 
@@ -23,7 +24,7 @@ export const infoRouter = router({
     const [found] = await listTracks(ctx.scope, { where: eq(track.id, input.id), limit: 1 });
     if (!found) throw new TRPCError({ code: "NOT_FOUND", message: "Track not found." });
 
-    const [[file], [plays]] = await Promise.all([
+    const [[file], [plays], [online]] = await Promise.all([
       db
         .select({ libraryName: library.name, path: track.path })
         .from(track)
@@ -33,6 +34,10 @@ export const infoRouter = router({
         .select({ count: count(), lastAt: max(playEvent.at) })
         .from(playEvent)
         .where(and(eq(playEvent.userId, ctx.scope.user.id), eq(playEvent.trackId, found.id))),
+      db
+        .select({ source: trackMatch.source, url: trackMatch.url, release: trackMatch.release, label: trackMatch.label, releaseDate: trackMatch.releaseDate, genre: trackMatch.genre })
+        .from(trackMatch)
+        .where(eq(trackMatch.trackId, found.id)),
     ]);
 
     return {
@@ -65,7 +70,16 @@ export const infoRouter = router({
       playCount: plays?.count ?? 0,
       lastPlayedAt: plays?.lastAt ?? null,
       likedAt: found.starredAt,
+      /** What an online catalogue says of it, when lookups found it (src/server/library/lookup.ts). */
+      online: online?.source ? { ...online, source: online.source } : null,
+      /** Whether this person may say the online match is wrong. */
+      canReject: ctx.scope.isAdmin,
     };
+  }),
+
+  /** Forgets a track's online match, for when it is the wrong track. It isn't looked up again until its tags change. */
+  rejectMatch: adminProcedure.input(z.object({ id })).mutation(async ({ input }) => {
+    await rejectMatch(input.id);
   }),
 
   /**

@@ -12,6 +12,7 @@ import { openLibrarySource, type LibrarySource, type ScannedFile } from "~/serve
 import { keyInName, parseKey } from "~/lib/musical-key";
 import { albumKey, artistKey, fromFileName, readCredit, splitJoint, type Credit } from "./artists";
 import { audioTypes, suffixOf } from "./audio";
+import { lookUpTracks } from "./lookup";
 import { tidyNames } from "./tidy-names";
 import { drawWaveforms } from "./waveform";
 
@@ -22,7 +23,7 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export type ScanProgress = {
   libraryId: number;
   libraryName: string;
-  phase: "listing" | "reading" | "cleaning" | "waveforms";
+  phase: "listing" | "reading" | "cleaning" | "waveforms" | "lookup";
   done: number;
   total: number;
   startedAt: number;
@@ -448,6 +449,20 @@ async function analyse(lib: Library, full: boolean): Promise<AnalysisResult> {
   return { ...outcome, durationMs: Date.now() - startedAt, ...(stopping() ? { stopped: true } : {}) };
 }
 
+/** Looks a library's tracks up online (`lookUpTracks`), shown as the scan's last phase. Null when lookups are off. It never throws. */
+async function lookUp(lib: Library) {
+  const startedAt = Date.now();
+  return lookUpTracks(lib.id, {
+    stopped: stopping,
+    onProgress: (done, total) => {
+      state.crateScan = { libraryId: lib.id, libraryName: lib.name, phase: "lookup", done, total, startedAt, stopping: false };
+    },
+  }).catch((error: unknown) => {
+    console.error(`[lookup] looking up "${lib.name}" failed:`, error);
+    return { total: 0, done: 0, found: 0, failed: 0, durationMs: Date.now() - startedAt, error: error instanceof Error ? error.message : "The lookups failed." };
+  });
+}
+
 /** Keeps how the last analysis went with the library's last scan, where the admin pages show it. */
 async function saveAnalysis(libraryId: number, analysis: AnalysisResult) {
   await db
@@ -527,11 +542,12 @@ export function startScan(
         // A scan that stopped on an error still got as far as the library, so only one that couldn't reach it is skipped.
         const analysis = reached && !stopping() ? await analyse(lib, options.full ?? false) : undefined;
         if (analysis) await saveAnalysis(lib.id, analysis);
+        const lookup = reached && !stopping() ? await lookUp(lib) : null;
         await recordActivity({
           action: "library.scanned",
           actor: options.actor ?? { id: null, name: "Schedule" },
           target: lib.name,
-          detail: analysis ? { ...result, analysis } : result,
+          detail: { ...result, ...(analysis ? { analysis } : {}), ...(lookup ? { lookup } : {}) },
         });
       }
       // Once every library is done, since a smart playlist can draw on several.

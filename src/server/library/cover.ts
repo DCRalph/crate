@@ -2,16 +2,17 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { and, asc, desc, eq, min } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, min } from "drizzle-orm";
 import sharp from "sharp";
 
 import { env } from "~/env";
 import { inScope, type Scope } from "~/server/access";
 import { db } from "~/server/db";
-import { album, library, playlist, playlistTrack, track } from "~/server/db/app-schema";
+import { album, library, playlist, playlistTrack, track, trackMatch } from "~/server/db/app-schema";
 import { openLibrarySource, type LibrarySource } from "~/server/storage";
 import { FIELDS, layoutFields, paint, paletteFor, seedOf, swatch, type Rgb } from "./gradient";
 import { drawLabel, labelFor } from "./label-cover";
+import { sameRelease } from "./lookup-match";
 import { albumsWith, listPlaylists } from "./queries";
 
 const cacheDir = path.resolve(env.DATA_DIR, "covers");
@@ -167,10 +168,45 @@ async function labelArt(albumId: number, edge: number): Promise<string | null> {
   return store(cached, await sharp(Buffer.from(svg)).jpeg({ quality: 90, chromaSubsampling: "4:4:4" }).toBuffer());
 }
 
-/** An album's cover: its art, or the record label drawn for it when it has none. */
+/**
+ * The cover an online catalogue has for an album (src/server/library/lookup.ts):
+ * that of the release its tracks were found on, when the release has the
+ * album's name, the one most of them were found on if there are several.
+ * Downloaded when first asked for, then cached like any other. Null when
+ * there is none or it can't be fetched, which is tried again next time.
+ */
+async function onlineArt(albumId: number, edge: number): Promise<string | null> {
+  const found = await db
+    .select({ albumName: album.name, release: trackMatch.release, coverUrl: trackMatch.coverUrl })
+    .from(trackMatch)
+    .innerJoin(track, eq(track.id, trackMatch.trackId))
+    .innerJoin(album, eq(album.id, track.albumId))
+    .where(and(eq(track.albumId, albumId), isNotNull(trackMatch.coverUrl)));
+  const covers = found.flatMap((row) => (row.release && row.coverUrl && sameRelease(row.albumName, row.release) ? [row.coverUrl] : []));
+  const url = [...Map.groupBy(covers, (cover) => cover).entries()].toSorted((a, b) => b[1].length - a[1].length)[0]?.[0];
+  if (!url) return null;
+
+  const cached = cachePath(["online", url, edge].join("\0"), "jpg");
+  if (await exists(cached)) return cached;
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    if (!response.ok) throw new Error(`answered ${response.status}`);
+    const image = await sharp(Buffer.from(await response.arrayBuffer()))
+      .resize(edge, edge, { fit: "inside", withoutEnlargement: true })
+      .jpeg({ quality: 85 })
+      .toBuffer();
+    await mkdir(cacheDir, { recursive: true });
+    return await store(cached, image);
+  } catch (error) {
+    console.warn(`[cover] could not fetch ${url}:`, error);
+    return null;
+  }
+}
+
+/** An album's cover: its art, else the cover found for it online, else the record label drawn for it. */
 async function albumCover(albumId: number, edge: number): Promise<string | null> {
   const source = await artSource(albumId);
-  return (source ? await albumArt(source, edge) : null) ?? labelArt(albumId, edge);
+  return (source ? await albumArt(source, edge) : null) ?? (await onlineArt(albumId, edge)) ?? labelArt(albumId, edge);
 }
 
 /** The colour an album's art reads as, or null when it has no art or the art has no colour. */
@@ -254,8 +290,9 @@ async function playlistCover(id: number, edge: number, scope: Scope, preview?: n
 /**
  * A JPEG of the cover for an album, track, artist or playlist, at most `size`
  * pixels on its long edge. Returns the path of a cached file, or null when
- * the scope can't see it. Albums, tracks and artists show album art, or a
- * record label drawn for an album with none (see `label-cover.ts`); a
+ * the scope can't see it. Albums, tracks and artists show album art, the
+ * cover found for the album online, or a record label drawn for an album
+ * with neither (see `label-cover.ts`); a
  * playlist's cover is generated (see `playlistCover`). The cache is keyed on
  * what each picture is made from (for art, the source file and its modified
  * time), so replacing a cover needs no invalidation.

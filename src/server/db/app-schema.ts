@@ -220,6 +220,35 @@ export const trackWaveform = pgTable("track_waveform", {
   bpm: real("bpm"),
 });
 
+export const lookupSources = ["apple", "deezer"] as const;
+export type LookupSource = (typeof lookupSources)[number];
+
+/**
+ * What an online catalogue says about a track, found by its artist, title and
+ * length (src/server/library/lookup.ts). Kept beside the file's tags, never
+ * over them. One row a track once it has been looked up, with nothing found
+ * as well, so it isn't asked again until what it was searched by changes.
+ */
+export const trackMatch = pgTable("track_match", {
+  trackId: integer("track_id")
+    .primaryKey()
+    .references(() => track.id, { onDelete: "cascade" }),
+  /** The credit, title, length, album and services it was searched with. A track is looked up again when this would differ. */
+  searchedFor: text("searched_for").notNull(),
+  lookedUpAt: timestamp("looked_up_at").defaultNow().notNull(),
+  /** Where it was found. Null when nothing matched, or an admin said the match was wrong. */
+  source: text("source", { enum: lookupSources }),
+  /** Its page on that service. */
+  url: text("url"),
+  /** The release it was found on, and that release's cover. An album without art of its own shows it when the names agree. */
+  release: text("release"),
+  coverUrl: text("cover_url"),
+  label: text("label"),
+  /** "2023-06-09", or as much of it as the service knows. */
+  releaseDate: text("release_date"),
+  genre: text("genre"),
+});
+
 export const annotationTypes = ["track", "album", "artist"] as const;
 export type AnnotationType = (typeof annotationTypes)[number];
 

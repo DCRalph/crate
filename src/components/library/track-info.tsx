@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { LoadError } from "~/components/shell/states";
 import { count, formatDate, formatDuration, timeAgo } from "~/lib/format";
@@ -11,6 +11,12 @@ import { Fact, Facts, FactsSkeleton, formatSize, InfoDialog } from "./info-dialo
 import { VersionRows, versionsWord } from "./versions";
 
 const number = new Intl.NumberFormat("en");
+
+/** Where a track was found online, as the service names itself. */
+const sourceNames = { apple: "Apple Music", deezer: "Deezer" } as const;
+
+/** A release date as a catalogue gives it: "2023-06-09" as a date, a bare year as it is. */
+const released = (date: string) => (/^\d{4}-\d{2}-\d{2}$/.test(date) ? formatDate(new Date(`${date}T00:00:00`)) : date);
 
 /** ReplayGain as tagged: "-6.20 dB, peak 0.988". */
 const gain = (db: number | null, peak: number | null) =>
@@ -42,6 +48,10 @@ function TrackFacts({ id, onLeave }: { id: number; onLeave: () => void }) {
   const trpc = useTRPC();
   // Plays and likes change while the page is open, so each opening asks again.
   const info = useQuery(trpc.info.track.queryOptions({ id }, { staleTime: 0 }));
+  const queryClient = useQueryClient();
+  const reject = useMutation(
+    trpc.info.rejectMatch.mutationOptions({ onSuccess: () => queryClient.invalidateQueries(trpc.info.track.queryFilter({ id })) }),
+  );
   const versions = useQuery(trpc.versions.ofTrack.queryOptions({ trackId: id })).data ?? [];
   // Each folder once, in the order the versions came: whose folders hold this song.
   const folders = [...new Set(versions.map((version) => version.folder || "Top folder"))];
@@ -49,6 +59,7 @@ function TrackFacts({ id, onLeave }: { id: number; onLeave: () => void }) {
   if (info.isError) return <LoadError error={info.error} />;
   const data = info.data;
   if (!data) return <FactsSkeleton rows={12} />;
+  const online = data.online;
 
   return (
     <>
@@ -62,10 +73,36 @@ function TrackFacts({ id, onLeave }: { id: number; onLeave: () => void }) {
         <Fact label="Track">{data.trackNumber}</Fact>
         <Fact label="Disc">{data.discNumber}</Fact>
         <Fact label="Year">{data.year}</Fact>
-        <Fact label="Genre">{data.genre}</Fact>
+        <Fact label="Genre">{data.genre ?? online?.genre}</Fact>
         <Fact label="Length">{formatDuration(data.duration)}</Fact>
         <Fact label="BPM">{data.bpm ? formatBpm(data.bpm) : null}</Fact>
         <Fact label="Key">{data.key ? `${data.key}, ${keyName(data.key)}` : null}</Fact>
+        {online ? (
+          <>
+            <Fact label="Release">{online.release}</Fact>
+            <Fact label="Label">{online.label}</Fact>
+            <Fact label="Released">{online.releaseDate ? released(online.releaseDate) : null}</Fact>
+            <Fact label="Found on">
+              {online.url ? (
+                <a href={online.url} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:no-underline">
+                  {sourceNames[online.source]}
+                </a>
+              ) : (
+                sourceNames[online.source]
+              )}
+              {data.canReject ? (
+                <button
+                  type="button"
+                  disabled={reject.isPending}
+                  onClick={() => reject.mutate({ id })}
+                  className="text-muted-foreground hover:text-foreground ml-3 underline underline-offset-2 disabled:opacity-50"
+                >
+                  Not this track
+                </button>
+              ) : null}
+            </Fact>
+          </>
+        ) : null}
         <Fact label="Format">
           <span className="uppercase">{data.suffix}</span>
         </Fact>
