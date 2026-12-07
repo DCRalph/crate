@@ -198,24 +198,48 @@ function lossyRateAt(cutoff: number) {
 const khz = (hz: number) => `${Number((hz / 1000).toFixed(1))} kHz`;
 
 /**
+ * A verdict on a track's audio. `stamp` names it in a word: Lossy (a
+ * lossless file made from a lossy one), Upscaled (resampled or padded to
+ * look hi-res), Re-encoded (a lossy file at a higher bitrate than it was
+ * made at), Genuine (lossless and what it says) or As it says (lossy, and
+ * what it says). `bits` is how many of a lossless file's bits carry sound,
+ * and `fileBits` how many a WAV or AIFF holds; null where they don't apply.
+ */
+export type Verdict = {
+  suspect: boolean;
+  stamp: "Lossy" | "Upscaled" | "Re-encoded" | "Genuine" | "As it says";
+  real: string;
+  why: string;
+  bits: number | null;
+  fileBits: number | null;
+};
+
+/**
  * What a track's audio is, said plainly, and whether it is less than the file
  * makes out (`suspect`): a lossless file made from a lossy one, a hi-res file
  * resampled from CD rate or padded from 16 bits, or a lossy file re-encoded
  * at a higher bitrate than it was first made at. `real` is the quality it
  * really has, in a few words.
  */
-export function qualityVerdict(file: { suffix: string; bitRate: number | null }, heard: Heard): { suspect: boolean; real: string; why: string } {
+export function qualityVerdict(file: { suffix: string; bitRate: number | null }, heard: Heard): Verdict {
   const { sampleRate, cutoff, bits } = heard;
   const top = sampleRate / 2;
   if (isLossless(file)) {
     const fromLossy = cutoff !== null && cutoff < 20_800 ? lossyRateAt(cutoff) : null;
-    if (cutoff !== null && fromLossy !== null) {
-      return { suspect: true, real: `Lossy, about ${fromLossy} kbps`, why: `Nothing above ${khz(cutoff)}, where a ${fromLossy} kbps MP3 is cut off. Made from a lossy file.` };
-    }
     // Claimed for uncompressed PCM by its bitrate; FLAC and Apple Lossless don't say. 32 is floats, which
     // a studio exports 24-bit audio as, so it claims no more than 24.
     const claimedBits = file.bitRate && /^(wav|aiff?|aifc)$/i.test(file.suffix) ? Math.round((file.bitRate * 1000) / (sampleRate * heard.channels)) : null;
     const realBits = bits > 0 && bits <= 32 ? Math.min(bits, 24) : null;
+    const counted = { bits: realBits, fileBits: claimedBits === null ? null : Math.min(claimedBits, 24) };
+    if (cutoff !== null && fromLossy !== null) {
+      return {
+        suspect: true,
+        stamp: "Lossy",
+        real: `Lossy, about ${fromLossy} kbps`,
+        why: `Nothing above ${khz(cutoff)}, where a ${fromLossy} kbps MP3 is cut off. Made from a lossy file.`,
+        ...counted,
+      };
+    }
     const resampled = sampleRate > 48_000 && cutoff !== null && cutoff <= 24_500;
     const padded = realBits !== null && ((claimedBits !== null && realBits < Math.min(claimedBits, 24)) || (sampleRate > 48_000 && realBits <= 16));
     const rate = resampled ? (cutoff! <= 22_050 ? 44_100 : 48_000) : sampleRate;
@@ -225,9 +249,9 @@ export function qualityVerdict(file: { suffix: string; bitRate: number | null },
         resampled ? `nothing above ${khz(cutoff!)} in a ${khz(sampleRate)} file, so it was made at ${khz(rate)}` : null,
         padded ? `only ${realBits} of its bits carry sound` : null,
       ].filter(Boolean);
-      return { suspect: true, real, why: `${capitalise(reasons.join(", and "))}.` };
+      return { suspect: true, stamp: "Upscaled", real, why: `${capitalise(reasons.join(", and "))}.`, ...counted };
     }
-    return { suspect: false, real, why: cutoff === null ? `Sound reaches the top, ${khz(top)}.` : `Sound reaches ${khz(cutoff)}.` };
+    return { suspect: false, stamp: "Genuine", real, why: cutoff === null ? `Sound reaches the top, ${khz(top)}.` : `Sound reaches ${khz(cutoff)}.`, ...counted };
   }
 
   const claimed = file.bitRate;
@@ -235,14 +259,20 @@ export function qualityVerdict(file: { suffix: string; bitRate: number | null },
   if (claimed && heardRate && heardRate < claimed * 0.7) {
     return {
       suspect: true,
+      stamp: "Re-encoded",
       real: `About ${heardRate} kbps`,
       why: `Nothing above ${khz(cutoff!)}, where a ${heardRate} kbps MP3 is cut off: re-encoded at ${claimed} kbps from a lower one.`,
+      bits: null,
+      fileBits: null,
     };
   }
   return {
     suspect: false,
+    stamp: "As it says",
     real: claimed ? `As it says, ${claimed} kbps` : "Lossy",
     why: cutoff === null ? `Sound reaches the top, ${khz(top)}.` : `Sound reaches ${khz(cutoff)}, as at this bitrate.`,
+    bits: null,
+    fileBits: null,
   };
 }
 
