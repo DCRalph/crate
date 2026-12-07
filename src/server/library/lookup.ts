@@ -5,8 +5,8 @@ import { z } from "zod";
 
 import { env } from "~/env";
 import { db } from "~/server/db";
-import { artist, track, trackArtist, trackMatch, type LookupSource } from "~/server/db/app-schema";
-import { isMatch, type Ours } from "./lookup-match";
+import { album, artist, track, trackArtist, trackMatch, type LookupSource } from "~/server/db/app-schema";
+import { isMatch, sameRelease, type Ours } from "./lookup-match";
 
 /**
  * Looking tracks up in online catalogues by artist, title and length, for
@@ -29,8 +29,21 @@ type Found = {
   more: () => Promise<{ label: string | null; genre?: string | null; releaseDate?: string | null }>;
 };
 
+/** What a track is searched by: the match rules' `Ours`, and the album it sits in. */
+type Wanted = Ours & { album: string };
+
 /** One catalogue: the track there that is ours, or null. Throws when the service can't be asked. */
-type Service = { source: LookupSource; find: (ours: Ours) => Promise<Found | null> };
+type Service = { source: LookupSource; find: (ours: Wanted) => Promise<Found | null> };
+
+/**
+ * The matching track among a search's results. A song is often on a single,
+ * an EP and a compilation; the release named like the track's album wins, so
+ * the album can show its cover.
+ */
+function pick<T>(results: T[], ours: Wanted, read: (result: T) => { artist: string; title: string; duration: number; release: string | undefined }) {
+  const matching = results.filter((result) => isMatch(ours, read(result)));
+  return matching.find((result) => sameRelease(ours.album, read(result).release ?? "")) ?? matching[0];
+}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -113,7 +126,7 @@ function appleMusic(teamId: string, keyId: string, privateKey: Buffer): Service 
     async find(ours) {
       const term = new URLSearchParams({ term: `${ours.artists[0]} ${ours.title}`, types: "songs", limit: "25" });
       const songs = (await get(`${base}/search?${term}`, appleSearch)).results.songs?.data ?? [];
-      const song = songs.find(({ attributes: a }) => isMatch(ours, { artist: a.artistName, title: a.name, duration: (a.durationInMillis ?? 0) / 1000 }));
+      const song = pick(songs, ours, ({ attributes: a }) => ({ artist: a.artistName, title: a.name, duration: (a.durationInMillis ?? 0) / 1000, release: a.albumName }));
       if (!song) return null;
       const a = song.attributes;
       return {
@@ -171,7 +184,7 @@ function deezer(): Service {
     async find(ours) {
       const [name, title] = [ours.artists[0]!, ours.title].map((text) => text.replaceAll('"', ""));
       const matches = (found: Awaited<ReturnType<typeof search>>) =>
-        found.find((song) => isMatch(ours, { artist: song.artist.name, title: song.title, duration: song.duration }));
+        pick(found, ours, (song) => ({ artist: song.artist.name, title: song.title, duration: song.duration, release: song.album.title }));
       // The exact search misses some spellings; the loose one finds more, and more that aren't it, which `isMatch` turns away.
       const song = matches(await search(`artist:"${name}" track:"${title}"`)) ?? matches(await search(`${name} ${title}`));
       if (!song) return null;
@@ -207,7 +220,7 @@ const failuresToStop = 5;
 /**
  * Looks up a library's tracks that haven't been, or whose credit, title or
  * length has changed since, or that were looked up before a service was
- * added. Tracks with no artist are left alone. Null when lookups are off.
+ * added, or that moved album. Tracks with no artist are left alone. Null when lookups are off.
  */
 export async function lookUpTracks(
   libraryId: number,
@@ -228,12 +241,13 @@ export async function lookUpTracks(
     .groupBy(trackArtist.trackId)
     .as("credited");
   const rows = await db
-    .select({ id: track.id, title: track.title, credit: track.artistCredit, duration: track.duration, artists: credited.names, searchedFor: trackMatch.searchedFor })
+    .select({ id: track.id, title: track.title, credit: track.artistCredit, duration: track.duration, album: album.name, artists: credited.names, searchedFor: trackMatch.searchedFor })
     .from(track)
+    .innerJoin(album, eq(album.id, track.albumId))
     .innerJoin(credited, eq(credited.trackId, track.id))
     .leftJoin(trackMatch, eq(trackMatch.trackId, track.id))
     .where(eq(track.libraryId, libraryId));
-  const searchedFor = (row: (typeof rows)[number]) => JSON.stringify([row.credit, row.title, row.duration, sources]);
+  const searchedFor = (row: (typeof rows)[number]) => JSON.stringify([row.credit, row.title, row.duration, row.album, sources]);
   const due = rows.filter((row) => row.artists[0] !== "Unknown Artist" && row.searchedFor !== searchedFor(row));
 
   const result: LookupResult = { total: due.length, done: 0, found: 0, failed: 0, durationMs: 0 };
@@ -244,7 +258,7 @@ export async function lookUpTracks(
       break;
     }
     try {
-      const ours = { artists: row.artists, title: row.title, duration: row.duration };
+      const ours = { artists: row.artists, title: row.title, duration: row.duration, album: row.album };
       let found: Found | null = null;
       for (const service of asking) if ((found = await service.find(ours))) break;
       const more = found ? await found.more() : null;

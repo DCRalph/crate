@@ -233,7 +233,7 @@ export const trackMatch = pgTable("track_match", {
   trackId: integer("track_id")
     .primaryKey()
     .references(() => track.id, { onDelete: "cascade" }),
-  /** The credit, title, length and services it was searched with. A track is looked up again when this would differ. */
+  /** The credit, title, length, album and services it was searched with. A track is looked up again when this would differ. */
   searchedFor: text("searched_for").notNull(),
   lookedUpAt: timestamp("looked_up_at").defaultNow().notNull(),
   /** Where it was found. Null when nothing matched, or an admin said the match was wrong. */
