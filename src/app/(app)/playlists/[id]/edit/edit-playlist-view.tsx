@@ -345,7 +345,7 @@ function Tracks({ playlist }: { playlist: Playlist }) {
             >
               <GripVertical aria-hidden className="text-muted-foreground size-4 shrink-0 cursor-grab" />
               <span className="text-muted-foreground w-7 shrink-0 text-right tabular-nums">{index + 1}</span>
-              <Cover type="album" id={track.albumId} size={64} className="size-8" />
+              <Cover type="track" id={track.id} size={64} className="size-8" />
               <div className="min-w-0 flex-1">
                 <p className="truncate">{track.title}</p>
                 <p className="text-muted-foreground truncate text-xs">{track.artistName}</p>

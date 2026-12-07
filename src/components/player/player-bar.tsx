@@ -68,7 +68,7 @@ export function PlayerBar() {
               onClick={() => useNowPlayingView.getState().toggle()}
               className="focus-visible:ring-ring/60 shrink-0 rounded-[3px] outline-none focus-visible:ring-[3px] max-sm:hidden"
             >
-              <Cover type="album" id={track.albumId} size={112} glow className="size-12" />
+              <Cover type="track" id={track.id} size={112} glow className="size-12" />
             </button>
             {/* The track as a title strip: name on ivory, artist on the band. */}
             <div className="print min-w-0 flex-1 overflow-hidden rounded-[3px] max-md:hidden">

@@ -84,7 +84,7 @@ export function NowPlaying({
           <div className="border-b">
             <div className="relative short:hidden">
               {/* Edge to edge, and never so tall on a short screen that the queue is pushed off it. */}
-              <Cover key={track.albumId} type="album" id={track.albumId} size={800} className="animate-rise max-h-[46dvh] w-full rounded-none" />
+              <Cover key={track.id} type="track" id={track.id} size={800} className="animate-rise max-h-[46dvh] w-full rounded-none" />
               <div className="print absolute top-2 left-2 rounded-md shadow-[0_1px_3px_rgb(0_0_0/0.3)] md:hidden">{settings}</div>
               <button
                 type="button"
@@ -98,7 +98,7 @@ export function NowPlaying({
             {/* The name and artist as a tile's strip, under the cover and as wide. On a short screen the cover is a
                 thumbnail beside it, with the settings and the way out after it. */}
             <div className="flex items-stretch">
-              <Cover key={`thumb-${track.albumId}`} type="album" id={track.albumId} size={160} className="hidden size-15 rounded-none short:grid" />
+              <Cover key={`thumb-${track.id}`} type="track" id={track.id} size={160} className="hidden size-15 rounded-none short:grid" />
               <div key={track.id} className="animate-arrive min-w-0 flex-1">
                 <div className="flex items-center pr-2">
                   <Link href={`/albums/${track.albumId}`} onClick={leave} className="t-label min-w-0 flex-1 truncate px-4 text-[13px] leading-9 hover:underline">
