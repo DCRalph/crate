@@ -2,9 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 
 import type { WebTrack } from "~/server/api/routers/library";
 import { audioTypes } from "~/server/library/audio";
-import { decideWebStream, type StreamDecision, type TranscodeFormat } from "~/server/media/transcode";
+import { decideWebStream, type StreamDecision } from "~/server/media/transcode";
 import { useTRPC } from "~/trpc/react";
-import { qualities, useCurrentTrack, usePlayer, type Normalise } from "./store";
+import { qualities, useCurrentTrack, usePlayer, webFormats, type Normalise, type WebFormat } from "./store";
 
 const asked = new Map<string, boolean>();
 
@@ -31,7 +31,8 @@ function browserPlays(suffix: string) {
  * this account, the quality in force under it, and what the current track is
  * sent as. A track is converted when it is over the quality, when the browser
  * says it can't play that kind of file, or when it already failed to play as
- * it is. The player bar and every settings control read this one hook, so
+ * it is. Under a quality it becomes the chosen format at that quality; at
+ * Original, where nothing should be lost, it becomes FLAC. The player bar and every settings control read this one hook, so
  * what the bar plays and what the settings say can't drift apart. `decide`
  * answers the same question for any other track, which is how the next one
  * is got ready before it is current.
@@ -40,13 +41,16 @@ export function usePlayback() {
   const trpc = useTRPC();
   const cap = useQuery(trpc.account.playback.queryOptions()).data?.maxBitRate ?? null;
   const preferred = usePlayer((state) => state.quality);
-  const format = usePlayer((state) => state.format);
+  const kept = usePlayer((state) => state.format);
+  // What this browser kept may be from before MP3 was dropped.
+  const format = webFormats.find((known) => known === kept) ?? "aac";
   const unplayable = usePlayer((state) => state.unplayable);
   const track = useCurrentTrack();
   // A preference above the cap is the cap in practice, so that is what the settings show as chosen.
   const quality = cap !== null && (preferred === null || preferred > cap) ? cap : preferred;
+  const convertTo = quality === null && browserPlays("flac") ? "flac" : format;
   const decide = (of: WebTrack) =>
-    decideWebStream(of, { maxBitRate: quality, format, convert: unplayable.has(of.id) || !browserPlays(of.suffix) }, cap);
+    decideWebStream(of, { maxBitRate: quality, format: convertTo, convert: unplayable.has(of.id) || !browserPlays(of.suffix) }, cap);
   const sent = track ? decide(track) : null;
   return { cap, quality, format, track, sent, decide };
 }
@@ -63,11 +67,10 @@ export const normaliseOptions: { value: Normalise; label: string }[] = [
   { value: "album", label: "Per album" },
 ];
 
-/** The formats a track can be converted to, with what each is good for and the type to ask the browser about. */
-export const formatOptions: { value: TranscodeFormat; label: string; hint?: string; type: string }[] = [
-  { value: "mp3", label: "MP3", hint: "Plays everywhere", type: "audio/mpeg" },
+/** The formats a track can be converted to under a quality, with what each is good for and the type to ask the browser about. */
+export const formatOptions: { value: WebFormat; label: string; hint?: string; type: string }[] = [
+  { value: "aac", label: "AAC", hint: "Plays everywhere", type: "audio/aac" },
   { value: "opus", label: "Opus", hint: "Smaller at the same quality", type: 'audio/ogg; codecs="opus"' },
-  { value: "aac", label: "AAC", type: "audio/aac" },
 ];
 
 /** The one line that says what an account's cap is. */
@@ -75,15 +78,17 @@ export const capNote = (cap: number) => `Your account is limited to ${cap} kbps.
 
 type Source = Pick<WebTrack, "suffix" | "bitRate">;
 
-/** What a track is being sent as, in a word or two: "FLAC" for the file, "MP3 192" for a conversion. */
+/** What a track is being sent as, in a word or two: "AIFF" for the file, "AAC 192" or "FLAC" for a conversion. */
 export function sentLabel(track: Source, sent: StreamDecision) {
-  return sent.transcode ? `${sent.format.toUpperCase()} ${sent.bitRate}` : track.suffix.toUpperCase();
+  if (!sent.transcode) return track.suffix.toUpperCase();
+  return sent.bitRate === null ? sent.format.toUpperCase() : `${sent.format.toUpperCase()} ${sent.bitRate}`;
 }
 
 const kbps = new Intl.NumberFormat("en");
 
-/** The same in a sentence: "FLAC 1,411 kbps, sent as it is" or "FLAC 1,411 kbps, converted to MP3 192 kbps". */
+/** The same in a sentence: "FLAC 1,011 kbps, sent as it is", "AIFF 1,411 kbps, converted to AAC 192 kbps" or "…, converted to FLAC, losing nothing". */
 export function sentSummary(track: Source, sent: StreamDecision) {
   const source = track.bitRate ? `${track.suffix.toUpperCase()} ${kbps.format(track.bitRate)} kbps` : track.suffix.toUpperCase();
-  return sent.transcode ? `${source}, converted to ${sentLabel(track, sent)} kbps` : `${source}, sent as it is`;
+  if (!sent.transcode) return `${source}, sent as it is`;
+  return `${source}, converted to ${sentLabel(track, sent)}${sent.bitRate === null ? ", losing nothing" : " kbps"}`;
 }

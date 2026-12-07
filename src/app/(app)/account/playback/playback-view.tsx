@@ -3,14 +3,13 @@
 import { useSyncExternalStore } from "react";
 
 import { capNote, formatOptions, normaliseOptions, qualityOptions, sentSummary, usePlayback } from "~/components/player/playback";
-import { crossfades, usePlayer } from "~/components/player/store";
+import { crossfades, usePlayer, type WebFormat } from "~/components/player/store";
 import { FormSection, SettingRow } from "~/components/shell/form";
 import { Page } from "~/components/shell/page";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "~/components/ui/select";
-import type { TranscodeFormat } from "~/server/media/transcode";
 
-const everyFormat: ReadonlySet<TranscodeFormat> = new Set(formatOptions.map((option) => option.value));
-let playable: ReadonlySet<TranscodeFormat> | undefined;
+const everyFormat: ReadonlySet<WebFormat> = new Set(formatOptions.map((option) => option.value));
+let playable: ReadonlySet<WebFormat> | undefined;
 
 /** The convert-to formats this browser says it can play. Asked once, since the answer doesn't change. */
 const playableFormats = () =>
@@ -54,7 +53,10 @@ export function PlaybackView() {
         >
           <Choice label="Quality" options={qualityOptions(cap)} value={quality} onChange={setQuality} />
         </SettingRow>
-        <SettingRow label="Convert to" detail="What a track becomes when it is above your quality, or in a format this browser can't play.">
+        <SettingRow
+          label="Convert to"
+          detail="What a track becomes when it is above your quality, or in a format this browser can't play. At Original, a file this browser can't play becomes FLAC instead, which loses nothing."
+        >
           <Choice label="Convert to" options={formats} value={format} onChange={setFormat} />
         </SettingRow>
         <SettingRow
