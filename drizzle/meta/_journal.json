@@ -85,6 +85,13 @@
       "when": 1796596050033,
       "tag": "0011_smart_playlists",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796611393265,
+      "tag": "0012_track_match",
+      "breakpoints": true
     }
   ]
 }

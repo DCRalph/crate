@@ -110,6 +110,8 @@ const scanResult = z.object({
   failed: z.number(),
   durationMs: z.number(),
   error: z.string().optional(),
+  /** Online lookups after the scan (src/server/library/lookup.ts), when they're on. */
+  lookup: z.object({ done: z.number(), found: z.number(), error: z.string().optional() }).optional(),
 });
 
 /** What made a request, as the Requests log names it. */
@@ -120,7 +122,11 @@ function describeDetail(action: string, detail: Record<string, unknown> | null) 
   if (!detail) return "";
   if (action === "library.scanned") {
     const scan = scanResult.safeParse(detail);
-    if (scan.success) return scan.data.error ?? scanSummary(scan.data);
+    if (scan.success) {
+      const { lookup } = scan.data;
+      const looked = lookup?.done ? `, looked up ${lookup.done}, found ${lookup.found}` : "";
+      return scan.data.error ?? `${scanSummary(scan.data)}${looked}${lookup?.error ? `. Lookups stopped: ${lookup.error}` : ""}`;
+    }
   }
   return Object.entries(detail)
     .filter(([, value]) => value !== null && value !== undefined && typeof value !== "object")

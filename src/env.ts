@@ -23,6 +23,21 @@ export const env = z
     FFMPEG_PATH: z.string().min(1).optional(),
     // A folder holding the beat grid model (grid.onnx and grid.json). Without it tempos come only from tags.
     GRID_MODEL_DIR: z.string().min(1).optional(),
+    // "true" looks tracks up online after each scan (src/server/library/lookup.ts), sending their artist and title to
+    // Deezer, and to Apple Music when it has a key. Off by default.
+    LOOKUP_ONLINE: z.stringbool().default(false),
+    // A MusicKit key from developer.apple.com: the team id, the key's id, and the .p8 file's contents, on one line or
+    // several. Without all three, lookups use Deezer alone.
+    APPLE_MUSIC_TEAM_ID: z.string().min(1).optional(),
+    APPLE_MUSIC_KEY_ID: z.string().min(1).optional(),
+    APPLE_MUSIC_PRIVATE_KEY: z
+      .string()
+      .min(1)
+      // Only the key itself, as DER bytes: the BEGIN and END lines, line breaks and "\n"s a paste may hold are dropped.
+      .transform((key) => Buffer.from(key.replace(/-----[A-Z ]+-----/g, "").replace(/\\n|\s/g, ""), "base64"))
+      .optional(),
+    // Which Apple Music store's catalogue to search, as a two-letter country code.
+    APPLE_MUSIC_STOREFRONT: z.string().length(2).default("us"),
     // Rescan every library on this interval. Unset means scans are started by hand.
     SCAN_INTERVAL_MINUTES: z.coerce.number().int().positive().optional(),
   })

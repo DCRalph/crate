@@ -16,7 +16,7 @@ type Analysis = NonNullable<NonNullable<Library["lastScan"]>["analysis"]>;
 
 const number = new Intl.NumberFormat("en");
 
-const phaseLabels = { listing: "Finding files", reading: "Scanning", cleaning: "Tidying up", waveforms: "Analysing tracks" } as const;
+const phaseLabels = { listing: "Finding files", reading: "Scanning", cleaning: "Tidying up", waveforms: "Analysing tracks", lookup: "Looking up tracks" } as const;
 
 /** What a running scan is doing, in a word or two: "Scanning", "Analysing tracks", "Stopping". */
 export const runningLabel = (running: RunningScan) => (running.stopping ? "Stopping" : phaseLabels[running.phase]);
