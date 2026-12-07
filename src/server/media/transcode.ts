@@ -4,6 +4,8 @@ const aacRates = "aformat=sample_rates=48000|44100|32000|24000|22050|16000|12000
  * Formats the server can transcode to, with what ffmpeg needs for each.
  * `maxBitRate` is the most each is encoded at, in kbps: MP3's own ceiling,
  * and what libopus takes for one channel (it refuses a mono file above that).
+ * FLAC has none: it is lossless, so it has no bitrate to ask for, and is only
+ * made while nothing limits the bitrate (`lossyUnder`).
  * MP3 and Opus bring a high sample rate down by themselves; AAC would keep
  * 96 kHz, which not every browser's decoder takes, so it is held to 48.
  *
@@ -18,21 +20,25 @@ export const transcodeFormats = {
   opus: { contentType: "audio/ogg", maxBitRate: 256, toFile: false, args: ["-c:a", "libopus", "-f", "ogg"] },
   aac: { contentType: "audio/aac", maxBitRate: 320, toFile: false, args: ["-c:a", "aac", "-af", aacRates, "-f", "adts"] },
   m4a: { contentType: "audio/mp4", maxBitRate: 320, toFile: true, args: ["-c:a", "aac", "-af", aacRates, "-movflags", "+faststart", "-f", "ipod"] },
+  flac: { contentType: "audio/flac", maxBitRate: null, toFile: false, args: ["-c:a", "flac", "-f", "flac"] },
 } as const;
 
 export type TranscodeFormat = keyof typeof transcodeFormats;
 
+/** A conversion: to `format`, at `bitRate` kbps, or with no bitrate (null) when the format is lossless. */
+export type Conversion = { format: TranscodeFormat; bitRate: number | null };
+
 const isTranscodeFormat = (format: string): format is TranscodeFormat => Object.hasOwn(transcodeFormats, format);
 
 /**
- * The ffmpeg arguments that convert a file to `format` at `bitRate` kbps and
+ * The ffmpeg arguments that convert a file to `format` at `bitRate` kbps (or losslessly) and
  * write it to `output` (standard output unless told otherwise), starting
  * `offsetSeconds` in. Only the first audio stream is taken, so cover art in
  * the file is left behind.
  */
 export function transcodeArgs(
   input: string,
-  options: { format: TranscodeFormat; bitRate: number; offsetSeconds?: number; preInputArgs?: string[]; output?: string },
+  options: Conversion & { offsetSeconds?: number; preInputArgs?: string[]; output?: string },
 ) {
   return [
     "-v", "error", "-nostdin",
@@ -40,23 +46,30 @@ export function transcodeArgs(
     ...(options.offsetSeconds ? ["-ss", String(options.offsetSeconds)] : []),
     "-i", input,
     "-map", "0:a:0", "-vn",
-    "-b:a", `${options.bitRate}k`,
+    ...(options.bitRate === null ? [] : ["-b:a", `${options.bitRate}k`]),
     ...transcodeFormats[options.format].args,
     options.output ?? "pipe:1",
   ];
 }
 
-/** What a track is sent as: the file on disk, or a conversion to `format` at `bitRate` kbps. */
-export type StreamDecision = { transcode: false } | { transcode: true; format: TranscodeFormat; bitRate: number };
+/** What a track is sent as: the file on disk, or a conversion. */
+export type StreamDecision = { transcode: false } | ({ transcode: true } & Conversion);
 
 type Source = { suffix: string; bitRate: number | null };
 
 /**
  * The bitrate to convert at, in kbps: `target`, but never above the source (a
- * 128k file limited to 320k stays at 128k) or the most the format is encoded at.
+ * 128k file limited to 320k stays at 128k) or the most the format is encoded
+ * at. None for a lossless format.
  */
-const bitRateFor = (format: TranscodeFormat, target: number, source: Pick<Source, "bitRate">) =>
-  Math.min(target, source.bitRate ?? target, transcodeFormats[format].maxBitRate);
+function bitRateFor(format: TranscodeFormat, target: number, source: Pick<Source, "bitRate">) {
+  const most = transcodeFormats[format].maxBitRate;
+  return most === null ? null : Math.min(target, source.bitRate ?? target, most);
+}
+
+/** `format`, or `instead` when there is a limit and `format` is lossless, which no limit can hold. */
+const lossyUnder = (limit: number | null, format: TranscodeFormat, instead: TranscodeFormat) =>
+  limit !== null && transcodeFormats[format].maxBitRate === null ? instead : format;
 
 /** The lowest of the limits that are set, in kbps, or null when none is. */
 function lowestLimit(...limits: (number | null | undefined)[]) {
@@ -84,7 +97,8 @@ export function decideStream(
   const otherFormat = wanted && isTranscodeFormat(wanted) && wanted !== source.suffix;
   if (!overCap && !otherFormat) return { transcode: false };
 
-  const format = wanted && isTranscodeFormat(wanted) ? wanted : "mp3";
+  // MP3 is what a Subsonic client that names no format can be relied on to play.
+  const format = lossyUnder(cap, wanted && isTranscodeFormat(wanted) ? wanted : "mp3", "mp3");
   return { transcode: true, format, bitRate: bitRateFor(format, cap ?? 192, source) };
 }
 
@@ -97,12 +111,14 @@ export function decideStream(
 export type WebStreamPrefs = { maxBitRate?: number | null; format?: TranscodeFormat; convert?: boolean };
 
 /**
- * `decideStream` for the web player, which unlike a Subsonic client only wants
- * another format when it has to have one. A file is sent as it is unless the
- * player says the browser can't play it (`prefs.convert`), or it is above the
- * lower of `prefs.maxBitRate` and the user's cap. Then it is transcoded to
- * `prefs.format` at that limit, or at 320 when the only reason is that the
- * browser can't play it.
+ * `decideStream` for the web player and the iOS app, which unlike a Subsonic
+ * client only want another format when they have to have one. A file is sent
+ * as it is unless the player says it can't play it (`prefs.convert`), or it
+ * is above the lower of `prefs.maxBitRate` and the user's cap. Then it is
+ * transcoded to `prefs.format` (AAC unless told) at that limit, or at the
+ * format's best when the only reason is that the player can't play it. A
+ * lossless `prefs.format` (FLAC) is kept only while there is no limit; under
+ * one it becomes AAC at the limit.
  *
  * Only the browser knows what it plays, so the player decides and the server
  * follows: the player runs this with what the browser told it, puts the
@@ -115,7 +131,7 @@ export function decideWebStream(source: Pick<Source, "bitRate">, prefs: WebStrea
   const withinLimit = limit === null || (source.bitRate !== null && source.bitRate <= limit);
   if (!prefs.convert && withinLimit) return { transcode: false };
 
-  const format = prefs.format ?? "mp3";
+  const format = lossyUnder(limit, prefs.format ?? "aac", "aac");
   return { transcode: true, format, bitRate: bitRateFor(format, limit ?? 320, source) };
 }
 
@@ -132,7 +148,7 @@ export function decideWebStream(source: Pick<Source, "bitRate">, prefs: WebStrea
 export function webStreamUrl(trackId: number, sent: StreamDecision, at = 0, play: "new" | "on" = "new") {
   const params = new URLSearchParams();
   if (sent.transcode) {
-    params.set("q", String(sent.bitRate));
+    if (sent.bitRate !== null) params.set("q", String(sent.bitRate));
     params.set("f", sent.format);
   }
   const seconds = String(Math.max(0, Math.round(at * 10) / 10));

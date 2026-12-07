@@ -8,7 +8,7 @@ import { env } from "~/env";
 import type { LibrarySource } from "~/server/storage";
 import { ffmpegCommand, FfmpegMissingError } from "./ffmpeg";
 import { fileResponse, transcodeResponse } from "./stream";
-import { transcodeArgs, transcodeFormats, type TranscodeFormat } from "./transcode";
+import { transcodeArgs, transcodeFormats, type Conversion } from "./transcode";
 
 // Conversions made into files rather than streamed (`m4a`, see
 // `transcodeFormats`) are kept under DATA_DIR/transcodes, so a track asked
@@ -21,12 +21,11 @@ const cacheDir = () => path.resolve(env.DATA_DIR, "transcodes");
 const STALE_PART_MS = 60 * 60_000;
 
 type TrackFile = { id: number; relPath: string; size: number; mtimeMs: number };
-type Wanted = { format: TranscodeFormat; bitRate: number };
 type Kept = { name: string; size: number; mtimeMs: number };
 
 /** The kept file's name. It names the file's size and time too, so a changed file is converted again. */
-export const keptName = (file: TrackFile, wanted: Wanted) =>
-  `${file.id}-${file.size}-${Math.round(file.mtimeMs)}-${wanted.bitRate}.${wanted.format}`;
+export const keptName = (file: TrackFile, wanted: Conversion) =>
+  `${file.id}-${file.size}-${Math.round(file.mtimeMs)}-${wanted.bitRate ?? "lossless"}.${wanted.format}`;
 
 /**
  * The kept files to remove, least recently used first, until what is left
@@ -57,7 +56,7 @@ let pruneAgain = false;
  * doesn't stop it: someone is likely to ask again (the next play, the next
  * phone), and it takes seconds.
  */
-export function keptTranscode(file: TrackFile, source: LibrarySource, wanted: Wanted): Promise<string> {
+export function keptTranscode(file: TrackFile, source: LibrarySource, wanted: Conversion): Promise<string> {
   const name = keptName(file, wanted);
   const underway = making.get(name);
   if (underway) return underway;
@@ -141,7 +140,7 @@ export function conversionFailed(error: Error) {
  * by range; any other is streamed from ffmpeg as it is made, from
  * `offsetSeconds` in.
  */
-export async function convertedResponse(request: Request, file: TrackFile, source: LibrarySource, wanted: Wanted, offsetSeconds?: number) {
+export async function convertedResponse(request: Request, file: TrackFile, source: LibrarySource, wanted: Conversion, offsetSeconds?: number) {
   const format = transcodeFormats[wanted.format];
   if (format.toFile) {
     const kept = await keptTranscode(file, source, wanted).catch((error: unknown) => {

@@ -6,7 +6,7 @@ import { Readable } from "node:stream";
 
 import { FfmpegMissingError, findFfmpeg } from "./ffmpeg";
 import { parseRange } from "./range";
-import { transcodeArgs, transcodeFormats, type TranscodeFormat } from "./transcode";
+import { transcodeArgs, transcodeFormats, type Conversion } from "./transcode";
 
 // Node's web stream type and the DOM's differ only in their reader overloads.
 const webStream = (stream: Readable) => Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>;
@@ -57,7 +57,7 @@ const FIRST_AUDIO_MS = 30_000;
  */
 export async function startConversion(
   input: string,
-  options: { format: TranscodeFormat; bitRate: number; offsetSeconds?: number; preInputArgs?: string[] },
+  options: Conversion & { offsetSeconds?: number; preInputArgs?: string[] },
   signal: AbortSignal,
 ): Promise<{ ok: true; audio: Readable } | { ok: false; status: number; reason: string }> {
   const command = await findFfmpeg();
@@ -93,13 +93,13 @@ export async function startConversion(
 }
 
 /**
- * Streams a track through ffmpeg at `bitRate` kbps. The length isn't known in
+ * Streams a track through ffmpeg as `options` says. The length isn't known in
  * advance, so there is no seeking by range; clients pass `offsetSeconds` instead.
  */
 export async function transcodeResponse(
   request: Request,
   input: string,
-  options: { format: TranscodeFormat; bitRate: number; offsetSeconds?: number; preInputArgs?: string[] },
+  options: Conversion & { offsetSeconds?: number; preInputArgs?: string[] },
 ): Promise<Response> {
   const conversion = await startConversion(input, options, request.signal);
   if (!conversion.ok) return new Response(conversion.reason, { status: conversion.status });

@@ -52,8 +52,8 @@ test("web: a file the browser plays, within the limit, is sent as it is", () => 
   expect(decideWebStream(aiff, {}, null)).toEqual({ transcode: false });
 });
 
-test("web: over the limit is converted to the chosen format, mp3 unless told otherwise", () => {
-  expect(decideWebStream(flac, { maxBitRate: 192 }, null)).toEqual({ transcode: true, format: "mp3", bitRate: 192 });
+test("web: over the limit is converted to the chosen format, AAC unless told otherwise", () => {
+  expect(decideWebStream(flac, { maxBitRate: 192 }, null)).toEqual({ transcode: true, format: "aac", bitRate: 192 });
   expect(decideWebStream(flac, { maxBitRate: 128, format: "opus" }, null)).toEqual({ transcode: true, format: "opus", bitRate: 128 });
 });
 
@@ -65,10 +65,10 @@ test("web: the user's cap wins over a higher or missing preference", () => {
 });
 
 test("web: a file the browser can't play is converted whatever its bitrate, at 320 with no limit and never up", () => {
-  expect(decideWebStream(aiff, { convert: true }, null)).toEqual({ transcode: true, format: "mp3", bitRate: 320 });
+  expect(decideWebStream(aiff, { convert: true }, null)).toEqual({ transcode: true, format: "aac", bitRate: 320 });
   expect(decideWebStream(aiff, { convert: true, maxBitRate: 192, format: "aac" }, null)).toEqual({ transcode: true, format: "aac", bitRate: 192 });
   // Within the limit and under the cap, and still converted.
-  expect(decideWebStream(mp3, { convert: true, maxBitRate: 320 }, 320)).toEqual({ transcode: true, format: "mp3", bitRate: 192 });
+  expect(decideWebStream(mp3, { convert: true, maxBitRate: 320 }, 320)).toEqual({ transcode: true, format: "aac", bitRate: 192 });
   const wma = { suffix: "wma", bitRate: 128 };
   expect(decideWebStream(wma, { convert: true }, null)).toMatchObject({ bitRate: 128 });
   expect(decideWebStream(wma, { convert: true, maxBitRate: 320 }, null)).toMatchObject({ bitRate: 128 });
@@ -79,6 +79,16 @@ test("web: an unknown source bitrate is only converted when there is a limit or 
   expect(decideWebStream(wav, {}, null)).toEqual({ transcode: false });
   expect(decideWebStream(wav, { maxBitRate: 192 }, null)).toMatchObject({ bitRate: 192 });
   expect(decideWebStream(wav, { convert: true }, null)).toMatchObject({ bitRate: 320 });
+});
+
+test("web: FLAC is lossless, so it is made only while nothing limits the bitrate", () => {
+  expect(decideWebStream(aiff, { convert: true, format: "flac" }, null)).toEqual({ transcode: true, format: "flac", bitRate: null });
+  // A quality or a cap can't be held by a lossless file: AAC at the limit instead.
+  expect(decideWebStream(aiff, { convert: true, format: "flac", maxBitRate: 192 }, null)).toEqual({ transcode: true, format: "aac", bitRate: 192 });
+  expect(decideWebStream(aiff, { convert: true, format: "flac" }, 128)).toEqual({ transcode: true, format: "aac", bitRate: 128 });
+  // A Subsonic client asking for FLAC under a cap gets MP3 at the cap.
+  expect(decideStream(aiff, { format: "flac" }, null)).toEqual({ transcode: true, format: "flac", bitRate: null });
+  expect(decideStream(aiff, { format: "flac" }, 128)).toEqual({ transcode: true, format: "mp3", bitRate: 128 });
 });
 
 const paramsOf = (url: string) => new URL(url, "http://crate.test").searchParams;
@@ -103,7 +113,7 @@ test("web: the address carries what the player decided, and the server reads it 
   expect(parseWebStreamParams(paramsOf("/api/stream/7?at=83.5"))).toMatchObject({ offsetSeconds: 83.5, carriesOn: true });
 
   const sources = [flac, mp3, aiff, { suffix: "wav", bitRate: null }, { suffix: "m4a", bitRate: 96 }];
-  const choices: WebStreamPrefs[] = [{}, { maxBitRate: 320 }, { maxBitRate: 128, format: "opus" }, { format: "aac" }];
+  const choices: WebStreamPrefs[] = [{}, { maxBitRate: 320 }, { maxBitRate: 128, format: "opus" }, { format: "aac" }, { format: "flac" }];
   for (const source of sources) {
     for (const choice of choices) {
       for (const convert of [false, true]) {
@@ -119,11 +129,14 @@ test("web: the address carries what the player decided, and the server reads it 
 test("web: the server makes a conversion the player asks for, even of a file within every limit", () => {
   expect(served("/api/stream/7?q=192&f=mp3", mp3, null)).toEqual({ transcode: true, format: "mp3", bitRate: 192 });
   expect(served("/api/stream/7?f=aac", aiff, null)).toEqual({ transcode: true, format: "aac", bitRate: 320 });
+  expect(served("/api/stream/7?f=flac", aiff, null)).toEqual({ transcode: true, format: "flac", bitRate: null });
 });
 
 test("web: the user's cap wins over whatever the address asks for", () => {
   // Asked for as it is, by a player that doesn't know the cap yet.
-  expect(served("/api/stream/7", flac, 128)).toEqual({ transcode: true, format: "mp3", bitRate: 128 });
+  expect(served("/api/stream/7", flac, 128)).toEqual({ transcode: true, format: "aac", bitRate: 128 });
+  // Lossless asked for by a player that doesn't know the cap yet.
+  expect(served("/api/stream/7?f=flac", aiff, 128)).toEqual({ transcode: true, format: "aac", bitRate: 128 });
   expect(served("/api/stream/7?q=320&f=opus", flac, 128)).toEqual({ transcode: true, format: "opus", bitRate: 128 });
   expect(served("/api/stream/7", mp3, 320)).toEqual({ transcode: false });
 });
@@ -141,4 +154,6 @@ test("ffmpeg takes the first audio stream, from the offset when there is one", (
   expect(args.slice(args.indexOf("-ss"), args.indexOf("-i") + 2)).toEqual(["-ss", "83.5", "-i", "/music/a.aiff"]);
   expect(args.join(" ")).toContain("-map 0:a:0 -vn -b:a 192k -c:a libopus -f ogg pipe:1");
   expect(transcodeArgs("/music/a.aiff", { format: "mp3", bitRate: 320 })).not.toContain("-ss");
+  // Lossless has no bitrate to ask for.
+  expect(transcodeArgs("/music/a.aiff", { format: "flac", bitRate: null })).not.toContain("-b:a");
 });

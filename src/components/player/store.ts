@@ -8,6 +8,10 @@ import type { Normalise } from "~/lib/replay-gain";
 /** The bitrates offered as a quality, in kbps, best first. "Original" (no limit) sits above them. */
 export const qualities = [320, 256, 192, 128, 96];
 
+/** The formats the web player converts to under a quality. A browser that kept MP3 from before is moved to AAC (`usePlayback`). */
+export const webFormats = ["aac", "opus"] as const satisfies TranscodeFormat[];
+export type WebFormat = (typeof webFormats)[number];
+
 /** How volume is evened out: not at all, each track to the same level, or each album keeping its own quiet and loud tracks. */
 export type { Normalise };
 
@@ -64,7 +68,7 @@ type PlayerState = {
   /** The most to stream at, in kbps. Null is the original file. */
   quality: number | null;
   /** What a track is converted to when it has to be. */
-  format: TranscodeFormat;
+  format: WebFormat;
   normalise: Normalise;
   /** Tracks that failed to play as they are in this browser, by id. They are converted for the rest of the session. */
   unplayable: ReadonlySet<number>;
@@ -97,7 +101,7 @@ type PlayerState = {
   /** Mutes, or goes back to the volume it was muted from. */
   toggleMute: () => void;
   setQuality: (quality: number | null) => void;
-  setFormat: (format: TranscodeFormat) => void;
+  setFormat: (format: WebFormat) => void;
   setNormalise: (normalise: Normalise) => void;
   markUnplayable: (trackId: number) => void;
   /** Keeps queued copies of a track in step when it is liked or unliked. */
@@ -127,7 +131,7 @@ export const usePlayer = create<PlayerState>()(
       volume: 1,
       volumeBeforeMute: 1,
       quality: null,
-      format: "mp3",
+      format: "aac",
       normalise: "off",
       unplayable: new Set(),
       play: (tracks, startAt, from = undefined) => {
