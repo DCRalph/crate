@@ -4,8 +4,9 @@ import { z } from "zod";
 
 import { describeAudience } from "~/lib/audience";
 import { db } from "~/server/db";
-import { folderRule, library, playEvent, playlistFolder, track, trackMatch } from "~/server/db/app-schema";
+import { folderRule, library, playEvent, playlistFolder, track, trackMatch, trackWaveform } from "~/server/db/app-schema";
 import { user } from "~/server/db/schema";
+import { qualityVerdict } from "~/server/library/analysis/quality";
 import { rejectMatch } from "~/server/library/lookup";
 import { canShare, getPlaylist, listTracks } from "~/server/library/queries";
 import { folderPaths } from "~/server/playlists/folders";
@@ -26,9 +27,10 @@ export const infoRouter = router({
 
     const [[file], [plays], [online]] = await Promise.all([
       db
-        .select({ libraryName: library.name, path: track.path })
+        .select({ libraryName: library.name, path: track.path, quality: trackWaveform.quality })
         .from(track)
         .innerJoin(library, eq(library.id, track.libraryId))
+        .leftJoin(trackWaveform, eq(trackWaveform.trackId, track.id))
         .where(eq(track.id, found.id)),
       db
         .select({ count: count(), lastAt: max(playEvent.at) })
@@ -53,6 +55,8 @@ export const infoRouter = router({
       duration: found.duration,
       suffix: found.suffix,
       bitRate: found.bitRate,
+      /** What the audio really holds against what the file says, once analysis has heard it. */
+      quality: file?.quality ? { ...file.quality, ...qualityVerdict(found, file.quality) } : null,
       bpm: found.bpm,
       key: found.key,
       size: found.size,

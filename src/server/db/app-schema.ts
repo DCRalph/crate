@@ -17,6 +17,7 @@ import {
 import type { Audience } from "~/lib/audience";
 import { librarySourceTypes, type StoredSourceConfig } from "~/lib/library-source";
 import type { Camelot } from "~/lib/musical-key";
+import type { Heard } from "~/server/library/analysis/quality";
 import type { SmartRules } from "~/lib/smart-rules";
 import { user } from "./schema";
 
@@ -218,6 +219,8 @@ export const trackWaveform = pgTable("track_waveform", {
   failedAt: timestamp("failed_at"),
   /** The tempo the beat grid model hears: 0 when it hears no beat, null when it hasn't listened (no model when this was measured). */
   bpm: real("bpm"),
+  /** What the audio really holds (src/server/library/analysis/quality.ts). Null when it was read before this was measured. */
+  quality: jsonb("quality").$type<Heard>(),
 });
 
 export const lookupSources = ["apple", "deezer"] as const;
