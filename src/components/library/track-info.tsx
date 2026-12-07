@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { LoadError } from "~/components/shell/states";
+import { Button } from "~/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { count, formatDate, formatDuration, timeAgo } from "~/lib/format";
 import { formatBpm, keyName } from "~/lib/musical-key";
@@ -130,7 +131,10 @@ function Sheet({ data, onLeave }: { data: TrackInfo; onLeave: () => void }) {
   );
 }
 
-/** How high the sound reaches and how many bits carry it, the verdict on both, and the numbers a DJ reads first. */
+/**
+ * How high the sound reaches and how many bits carry it, the verdict on both,
+ * and the numbers a DJ reads first. An admin can have it analysed (again) here.
+ */
 function SoundPage({ data }: { data: TrackInfo }) {
   const quality = data.quality;
   return (
@@ -144,9 +148,12 @@ function SoundPage({ data }: { data: TrackInfo }) {
           <Verdict quality={quality} />
         </>
       ) : (
-        <p className="text-muted-foreground rounded-[5px] border px-3.5 py-3 text-[13.5px]">
-          Not analysed yet. The next scan, or Analyse tracks, listens to what it really holds.
-        </p>
+        <div className="flex items-center gap-3 rounded-[5px] border px-3.5 py-3">
+          <p className="text-muted-foreground flex-1 text-[13.5px]">
+            {data.isAdmin ? "Not analysed yet." : "Not analysed yet. The next scan, or Analyse tracks, listens to what it really holds."}
+          </p>
+          {data.isAdmin ? <AnalyseButton id={data.id} label="Analyse" /> : null}
+        </div>
       )}
       <Cells className="mt-3.5">
         <Cell label="BPM">{data.bpm ? formatBpm(data.bpm) : null}</Cell>
@@ -158,7 +165,36 @@ function SoundPage({ data }: { data: TrackInfo }) {
         <Cell label="Bit rate">{data.bitRate ? `${number.format(data.bitRate)} kbps` : null}</Cell>
         <Cell label="Gain">{data.trackGain === null ? null : `${data.trackGain > 0 ? "+" : ""}${data.trackGain.toFixed(2)} dB`}</Cell>
       </Cells>
+      {quality && data.isAdmin ? (
+        <div className="mt-3 flex justify-end">
+          <AnalyseButton id={data.id} label="Analyse again" />
+        </div>
+      ) : null}
     </>
+  );
+}
+
+/**
+ * Reads the track's file again now for its waveform, real quality and tempo
+ * (`info.analyse`, admins only), then refreshes what shows them. Says what
+ * stopped it beside the key.
+ */
+function AnalyseButton({ id, label }: { id: number; label: string }) {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  const analyse = useMutation(
+    trpc.info.analyse.mutationOptions({
+      // The sheet, and the lists and waveforms that show the tempo it measured.
+      onSuccess: () => Promise.all([queryClient.invalidateQueries(trpc.info.track.queryFilter({ id })), queryClient.invalidateQueries(trpc.library.pathFilter())]),
+    }),
+  );
+  return (
+    <span className="flex items-center gap-3">
+      {analyse.isError ? <span className="text-destructive text-[12.5px]">{analyse.error.message}</span> : null}
+      <Button variant="secondary" size="sm" disabled={analyse.isPending} onClick={() => analyse.mutate({ id })}>
+        {analyse.isPending ? "Analysing" : label}
+      </Button>
+    </span>
   );
 }
 
@@ -270,7 +306,7 @@ function ReleasePage({ data, onLeave }: { data: TrackInfo; onLeave: () => void }
             ) : (
               sourceNames[online.source]
             )}
-            {data.canReject ? (
+            {data.isAdmin ? (
               <button
                 type="button"
                 disabled={reject.isPending}

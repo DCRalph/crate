@@ -9,6 +9,7 @@ import { user } from "~/server/db/schema";
 import { qualityVerdict } from "~/server/library/analysis/quality";
 import { rejectMatch } from "~/server/library/lookup";
 import { canShare, getPlaylist, listTracks } from "~/server/library/queries";
+import { analyseTrack } from "~/server/library/waveform";
 import { folderPaths } from "~/server/playlists/folders";
 import { adminProcedure, protectedProcedure, router } from "../trpc";
 
@@ -76,14 +77,20 @@ export const infoRouter = router({
       likedAt: found.starredAt,
       /** What an online catalogue says of it, when lookups found it (src/server/library/lookup.ts). */
       online: online?.source ? { ...online, source: online.source } : null,
-      /** Whether this person may say the online match is wrong. */
-      canReject: ctx.scope.isAdmin,
+      /** Whether this person is an admin, who may say the online match is wrong and analyse the track again. */
+      isAdmin: ctx.scope.isAdmin,
     };
   }),
 
   /** Forgets a track's online match, for when it is the wrong track. It isn't looked up again until its tags change. */
   rejectMatch: adminProcedure.input(z.object({ id })).mutation(async ({ input }) => {
     await rejectMatch(input.id);
+  }),
+
+  /** Analyses one track again now (`analyseTrack`): its waveform, real quality and tempo. Takes as long as reading the file does. */
+  analyse: adminProcedure.input(z.object({ id })).mutation(async ({ input }) => {
+    const problem = await analyseTrack(input.id);
+    if (problem) throw new TRPCError({ code: "PRECONDITION_FAILED", message: problem });
   }),
 
   /**
