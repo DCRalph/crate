@@ -91,7 +91,7 @@ export const QueueList = memo(function QueueList({ upNext = false }: { upNext?: 
             {upNext ? (
               <>
                 <span className="t-num text-muted-foreground w-4 shrink-0 text-center text-[14px]">{place + 1}</span>
-                <Cover type="album" id={item.albumId} size={64} className="size-7 rounded-[3px]" />
+                <Cover type="track" id={item.id} size={64} className="size-7 rounded-[3px]" />
               </>
             ) : (
               <>

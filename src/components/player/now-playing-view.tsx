@@ -262,7 +262,7 @@ function Detailed({ track, time, duration, playing, onSeek, onPrevious, bar }: V
       {/* Below a wide screen the columns stack, except where the screen has little height: there the cover stands beside the rest. */}
       <div className="grid min-h-0 flex-1 gap-x-8 gap-y-5 overflow-y-auto px-4 pt-4 pb-6 sm:px-6 max-lg:short:grid-cols-[9rem_minmax(0,1fr)] max-lg:short:gap-x-6 lg:grid-cols-[minmax(14rem,20rem)_minmax(0,1fr)] lg:px-8 xl:grid-cols-[minmax(14rem,20rem)_minmax(0,1fr)_minmax(16rem,20rem)]">
         <div className="min-w-0 self-start max-lg:max-w-72">
-          <Cover key={track.albumId} type="album" id={track.albumId} size={800} glow={playing ? "lit" : true} className="w-full" />
+          <Cover key={track.id} type="track" id={track.id} size={800} glow={playing ? "lit" : true} className="w-full" />
         </div>
         <div className="min-w-0">
           <p className="t-label text-muted-foreground text-[11px] tracking-[0.12em]">
@@ -324,7 +324,7 @@ const UpNext = memo(function UpNext({ className }: { className?: string }) {
                 className="hover:bg-accent focus-visible:bg-accent grid w-full grid-cols-[1.25rem_2.25rem_minmax(0,1fr)_auto] items-center gap-2.5 py-1.5 text-left outline-none"
               >
                 <span className="t-num text-muted-foreground text-[14px]">{i + 1}</span>
-                <Cover type="album" id={item.albumId} size={72} className="size-9" />
+                <Cover type="track" id={item.id} size={72} className="size-9" />
                 <span className="min-w-0">
                   <span className="block truncate text-[13.5px] font-medium">{item.title}</span>
                   <span className="text-muted-foreground block truncate text-xs">{item.artistName}</span>
@@ -374,7 +374,7 @@ function Minimal({ track, time, duration, playing, onSeek, onPrevious, bar }: Vi
     <>
       {/* The art itself, blurred and dimmed, is the ground. Drawn once per track; nothing on it moves. */}
       <div aria-hidden className="absolute inset-0 -z-10 overflow-hidden">
-        <Cover key={track.albumId} type="album" id={track.albumId} size={400} className="absolute -inset-[15%] size-[130%] scale-110 rounded-none opacity-55 blur-[60px]" />
+        <Cover key={track.id} type="track" id={track.id} size={400} className="absolute -inset-[15%] size-[130%] scale-110 rounded-none opacity-55 blur-[60px]" />
         <div className="absolute inset-0 bg-[radial-gradient(70%_70%_at_50%_45%,transparent,rgb(7_26_29/0.85))]" />
         <div className="absolute inset-0 [background-image:var(--grain)] [background-size:160px] opacity-30 mix-blend-soft-light" />
       </div>
@@ -383,9 +383,9 @@ function Minimal({ track, time, duration, playing, onSeek, onPrevious, bar }: Vi
       {/* Centred while it fits, and never pushed up over the bar when it doesn't: it scrolls instead. */}
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center-safe gap-1 overflow-y-auto px-6 pt-2 pb-8 short:flex-row short:gap-8 short:pb-5">
         <Cover
-          key={`cover-${track.albumId}`}
-          type="album"
-          id={track.albumId}
+          key={`cover-${track.id}`}
+          type="track"
+          id={track.id}
           size={800}
           glow={playing ? "lit" : true}
           // As big as the height leaves room for, once the name, the waveform and the keys are under it.

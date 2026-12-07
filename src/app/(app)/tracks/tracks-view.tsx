@@ -48,7 +48,7 @@ function TitleCell({ row, song }: { row: Row; song?: { versions: number; copies:
   const width = useTableWidth();
   return (
     <span className="flex min-w-0 items-center gap-3">
-      <Cover type="album" id={row.albumId} size={64} className="size-8" />
+      <Cover type="track" id={row.id} size={64} className="size-8" />
       <span className="min-w-0">
         <span className="flex items-baseline gap-2">
           <span className="truncate font-medium">{row.title}</span>

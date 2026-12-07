@@ -350,7 +350,7 @@ export function usePlayerEngine() {
           title: track.title,
           artist: track.artistName,
           album: track.albumName,
-          artwork: [{ src: `/api/cover/album/${track.albumId}?size=512`, sizes: "512x512", type: "image/jpeg" }],
+          artwork: [{ src: `/api/cover/track/${track.id}?size=512`, sizes: "512x512", type: "image/jpeg" }],
         })
       : null;
     navigator.mediaSession.setActionHandler("nexttrack", () => onSkip());

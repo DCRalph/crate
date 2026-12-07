@@ -2,7 +2,7 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { and, asc, desc, eq, isNotNull, min } from "drizzle-orm";
+import { and, asc, desc, eq, min } from "drizzle-orm";
 import sharp from "sharp";
 
 import { env } from "~/env";
@@ -70,8 +70,8 @@ type ArtSource = {
   embedded: boolean;
 };
 
-/** An album's art: the image file beside its tracks, or else whatever its first track carries. */
-async function artSource(albumId: number): Promise<ArtSource | null> {
+/** An album's image file and where it is kept, or null when it has none. */
+async function albumFiles(albumId: number) {
   const [row] = await db
     .select({
       coverPath: album.coverPath,
@@ -84,23 +84,36 @@ async function artSource(albumId: number): Promise<ArtSource | null> {
     .innerJoin(library, eq(library.id, album.libraryId))
     .where(eq(album.id, albumId));
   if (!row) return null;
-
   const source = openLibrarySource({
     id: row.libraryId,
     path: row.libraryPath,
     sourceType: row.sourceType,
     sourceConfig: row.sourceConfig,
   });
-
   const coverInfo = row.coverPath ? await source.statCover(row.coverPath).catch(() => null) : null;
-  if (row.coverPath && coverInfo) return { source, path: row.coverPath, mtimeMs: coverInfo.mtimeMs, embedded: false };
+  const cover: ArtSource | null = row.coverPath && coverInfo ? { source, path: row.coverPath, mtimeMs: coverInfo.mtimeMs, embedded: false } : null;
+  return { source, cover };
+}
+
+/** The picture inside one track's file, as an art source. */
+const embeddedIn = (source: LibrarySource, file: { path: string; relPath: string; size: number; mtimeMs: number }): ArtSource => ({
+  source,
+  ...file,
+  embedded: true,
+});
+
+/** An album's art: the image file beside its tracks, or else whatever its first track carries. */
+async function artSource(albumId: number): Promise<ArtSource | null> {
+  const files = await albumFiles(albumId);
+  if (!files) return null;
+  if (files.cover) return files.cover;
   const [first] = await db
     .select({ path: track.path, relPath: track.relPath, size: track.size, mtimeMs: track.mtimeMs })
     .from(track)
     .where(eq(track.albumId, albumId))
     .orderBy(asc(track.discNumber), asc(track.trackNumber), asc(track.id))
     .limit(1);
-  return first ? { source, ...first, embedded: true } : null;
+  return first ? embeddedIn(files.source, first) : null;
 }
 
 const cachePath = (key: string, extension: "jpg" | "none") =>
@@ -170,22 +183,38 @@ async function labelArt(albumId: number, edge: number): Promise<string | null> {
 
 /**
  * The cover an online catalogue has for an album (src/server/library/lookup.ts):
- * that of the release its tracks were found on, when the release has the
- * album's name, the one most of them were found on if there are several.
- * Downloaded when first asked for, then cached like any other. Null when
- * there is none or it can't be fetched, which is tried again next time.
+ * that of a release named like the album, the one most of its tracks were
+ * found on if there are several, or else that of the one release every track
+ * in it was found on ("Edge of Desire - Extended Mix", all of it on "Edge of
+ * Desire - Single"). A folder of singles is neither, so it keeps its own.
  */
-async function onlineArt(albumId: number, edge: number): Promise<string | null> {
+async function onlineAlbumArt(albumId: number, edge: number): Promise<string | null> {
   const found = await db
     .select({ albumName: album.name, release: trackMatch.release, coverUrl: trackMatch.coverUrl })
-    .from(trackMatch)
-    .innerJoin(track, eq(track.id, trackMatch.trackId))
+    .from(track)
     .innerJoin(album, eq(album.id, track.albumId))
-    .where(and(eq(track.albumId, albumId), isNotNull(trackMatch.coverUrl)));
-  const covers = found.flatMap((row) => (row.release && row.coverUrl && sameRelease(row.albumName, row.release) ? [row.coverUrl] : []));
-  const url = [...Map.groupBy(covers, (cover) => cover).entries()].toSorted((a, b) => b[1].length - a[1].length)[0]?.[0];
-  if (!url) return null;
+    .leftJoin(trackMatch, eq(trackMatch.trackId, track.id))
+    .where(eq(track.albumId, albumId));
+  const named = found.flatMap((row) => (row.release && row.coverUrl && sameRelease(row.albumName, row.release) ? [row.coverUrl] : []));
+  const url = [...Map.groupBy(named, (cover) => cover).entries()].toSorted((a, b) => b[1].length - a[1].length)[0]?.[0];
+  const everyTrack = new Set(found.map((row) => row.coverUrl));
+  const shared = everyTrack.size === 1 ? [...everyTrack][0] : null;
+  return fetchedArt(url ?? shared ?? null, edge);
+}
 
+/** The cover of the release a track itself was found on, whatever its album is called. */
+async function onlineTrackArt(trackId: number, edge: number): Promise<string | null> {
+  const [found] = await db.select({ coverUrl: trackMatch.coverUrl }).from(trackMatch).where(eq(trackMatch.trackId, trackId));
+  return fetchedArt(found?.coverUrl ?? null, edge);
+}
+
+/**
+ * A cover from a catalogue's address, downloaded when first asked for and
+ * then cached like any other. Null when there is none or it can't be
+ * fetched, which is tried again next time.
+ */
+async function fetchedArt(url: string | null, edge: number): Promise<string | null> {
+  if (!url) return null;
   const cached = cachePath(["online", url, edge].join("\0"), "jpg");
   if (await exists(cached)) return cached;
   try {
@@ -206,7 +235,29 @@ async function onlineArt(albumId: number, edge: number): Promise<string | null> 
 /** An album's cover: its art, else the cover found for it online, else the record label drawn for it. */
 async function albumCover(albumId: number, edge: number): Promise<string | null> {
   const source = await artSource(albumId);
-  return (source ? await albumArt(source, edge) : null) ?? (await onlineArt(albumId, edge)) ?? labelArt(albumId, edge);
+  return (source ? await albumArt(source, edge) : null) ?? (await onlineAlbumArt(albumId, edge)) ?? labelArt(albumId, edge);
+}
+
+/**
+ * A track's cover: the picture in its own file, else its album's image file,
+ * else the cover of the release it was found on online, else its album's
+ * cover. Its own come first because an album can be a folder of singles,
+ * where the first track's picture (the album's art) belongs to that track
+ * alone.
+ */
+async function trackCover(trackId: number, albumId: number, edge: number): Promise<string | null> {
+  const [file] = await db
+    .select({ path: track.path, relPath: track.relPath, size: track.size, mtimeMs: track.mtimeMs })
+    .from(track)
+    .where(eq(track.id, trackId));
+  const files = await albumFiles(albumId);
+  if (!file || !files) return null;
+  return (
+    (await albumArt(embeddedIn(files.source, file), edge)) ??
+    (files.cover ? await albumArt(files.cover, edge) : null) ??
+    (await onlineTrackArt(trackId, edge)) ??
+    albumCover(albumId, edge)
+  );
 }
 
 /** The colour an album's art reads as, or null when it has no art or the art has no colour. */
@@ -290,9 +341,10 @@ async function playlistCover(id: number, edge: number, scope: Scope, preview?: n
 /**
  * A JPEG of the cover for an album, track, artist or playlist, at most `size`
  * pixels on its long edge. Returns the path of a cached file, or null when
- * the scope can't see it. Albums, tracks and artists show album art, the
- * cover found for the album online, or a record label drawn for an album
- * with neither (see `label-cover.ts`); a
+ * the scope can't see it. Albums and artists show album art, the cover found
+ * online, or a record label drawn for an album with neither (see
+ * `label-cover.ts`); a track shows its own art or release first
+ * (`trackCover`); a
  * playlist's cover is generated (see `playlistCover`). The cache is keyed on
  * what each picture is made from (for art, the source file and its modified
  * time), so replacing a cover needs no invalidation.
@@ -302,5 +354,6 @@ export async function coverFile(target: CoverTarget, size: number | null, scope:
   if (target.type === "playlist") return playlistCover(target.id, edge, scope, target.seed);
 
   const albumId = await albumFor(target.type, target.id, scope);
-  return albumId ? albumCover(albumId, edge) : null;
+  if (!albumId) return null;
+  return target.type === "track" ? trackCover(target.id, albumId, edge) : albumCover(albumId, edge);
 }
