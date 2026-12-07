@@ -107,6 +107,18 @@ function TrackFacts({ id, onLeave }: { id: number; onLeave: () => void }) {
           <span className="uppercase">{data.suffix}</span>
         </Fact>
         <Fact label="Bit rate">{data.bitRate ? `${number.format(data.bitRate)} kbps` : null}</Fact>
+        {/* What the audio really holds, once analysis has heard it. Amber when it is less than the file makes out. */}
+        <Fact label="Quality">
+          {data.quality ? (
+            <>
+              <span className={data.quality.suspect ? "text-brand" : undefined}>
+                {data.quality.suspect ? "Not as it says: " : null}
+                {data.quality.real}
+              </span>
+              <span className="text-muted-foreground block text-xs">{data.quality.why}</span>
+            </>
+          ) : null}
+        </Fact>
         <Fact label="Size">{formatSize(data.size)}</Fact>
         <Fact label="Library">{data.libraryName}</Fact>
         <Fact label="Path">
