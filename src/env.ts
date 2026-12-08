@@ -21,7 +21,8 @@ export const env = z
     TRANSCODE_CACHE_MB: z.coerce.number().int().positive().default(4096),
     // Where ffmpeg is, when it isn't on the PATH or in /opt/homebrew/bin, /usr/local/bin or /usr/bin.
     FFMPEG_PATH: z.string().min(1).optional(),
-    // A folder holding the beat grid model (grid.onnx and grid.json). Without it tempos come only from tags.
+    // A folder holding the music model export: the beat grid model (grid.onnx and grid.json), and optionally the
+    // section model (sections.onnx and model.json) beside it. Without it tempos come only from tags.
     GRID_MODEL_DIR: z.string().min(1).optional(),
     // "true" looks tracks up online after each scan (src/server/library/lookup.ts), sending their artist and title to
     // Deezer, and to Apple Music when it has a key. Off by default.

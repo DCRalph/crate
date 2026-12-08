@@ -5,6 +5,7 @@ import { logsRouter } from "./logs";
 import { overviewRouter } from "./overview";
 import { playlistsRouter } from "./playlists";
 import { usersRouter } from "./users";
+import { visualisersRouter } from "./visualisers";
 
 /** Everything under Admin. Each part checks for an admin itself, through `adminProcedure`. */
 export const adminRouter = router({
@@ -14,4 +15,5 @@ export const adminRouter = router({
   playlists: playlistsRouter,
   logs: logsRouter,
   overview: overviewRouter,
+  visualisers: visualisersRouter,
 });

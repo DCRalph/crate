@@ -99,6 +99,13 @@
       "when": 1796639178916,
       "tag": "0013_track_quality",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796720970348,
+      "tag": "0014_track_structure",
+      "breakpoints": true
     }
   ]
 }

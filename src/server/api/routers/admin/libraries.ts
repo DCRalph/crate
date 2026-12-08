@@ -28,7 +28,7 @@ import { album, folderRule, library, libraryAccess, playlist, track, trackWavefo
 import { user } from "~/server/db/schema";
 import { removeUnusedArtists, scanProgress, startAnalysis, startScan, stopScan } from "~/server/library/scanner";
 import { findFfmpeg } from "~/server/media/ffmpeg";
-import { measuresTempo, unanalysed } from "~/server/library/waveform";
+import { modelReach, unanalysed } from "~/server/library/waveform";
 import { encryptSecret } from "~/server/storage/crypto";
 import { openLibrarySource, releaseLibrarySource, resolveS3Config, resolveSmbConfig, testSourceConnection } from "~/server/storage";
 import { buildNfsMountCommand, mountsRoot } from "~/server/storage/mount";
@@ -317,8 +317,8 @@ async function findLibrary(libraryId: number) {
   return found;
 }
 
-/** Each library with its counts. `withTempo` (from `measuresTempo`) counts tracks whose tempo isn't measured as not analysed. */
-const counts = (withTempo: boolean) => {
+/** Each library with its counts. With the music model (`reach`, from `modelReach`), tracks it hasn't listened to count as not analysed. */
+const counts = (reach: Awaited<ReturnType<typeof modelReach>>) => {
   const tracks = db
     .select({ libraryId: track.libraryId, total: count().as("tracks") })
     .from(track)
@@ -352,7 +352,7 @@ const counts = (withTempo: boolean) => {
         .select({ n: count() })
         .from(track)
         .leftJoin(trackWaveform, eq(trackWaveform.trackId, track.id))
-        .where(and(eq(track.libraryId, library.id), unanalysed(withTempo)))})::int`,
+        .where(and(eq(track.libraryId, library.id), unanalysed(reach)))})::int`,
       /** Folder rules on this library. */
       ruleCount: sql<number>`(select count(*) from ${folderRule} where ${folderRule.libraryId} = ${library.id})::int`,
     })
@@ -376,7 +376,7 @@ export const librariesRouter = router({
    * the ffmpeg the server found, without which nothing is converted or analysed.
    */
   list: adminProcedure.query(async () => ({
-    libraries: (await counts(await measuresTempo()).orderBy(library.name)).map(serializeLibrary),
+    libraries: (await counts(await modelReach()).orderBy(library.name)).map(serializeLibrary),
     scan: scanProgress(),
     ffmpeg: await findFfmpeg(),
   })),
@@ -391,7 +391,7 @@ export const librariesRouter = router({
 
   /** One library: its counts, everyone with what they can do in it, and the scan that is running, if one is. */
   byId: adminProcedure.input(z.object({ id })).query(async ({ input }) => {
-    const [found] = await counts(await measuresTempo()).where(eq(library.id, input.id));
+    const [found] = await counts(await modelReach()).where(eq(library.id, input.id));
     if (!found) throw new TRPCError({ code: "NOT_FOUND", message: "Library not found." });
     const access = await db
       .select({
