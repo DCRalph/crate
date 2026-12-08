@@ -7,7 +7,8 @@ import { db } from "~/server/db";
 import { track, trackWaveform } from "~/server/db/app-schema";
 import { ffmpegCommand, findFfmpeg } from "~/server/media/ffmpeg";
 import { getLibrarySource, type LibrarySource } from "~/server/storage";
-import { gridSampleRate, measureTempo } from "./analysis/grid-model";
+import type { Structure } from "~/lib/structure";
+import { listen, modelReach, modelSampleRate } from "./analysis/music-model";
 import { qualityMeter, type Heard } from "./analysis/quality";
 import { downsample, loudnessMeter, thumbBuckets, toPeaks, waveformSampleRate, waveformSlices } from "./peaks";
 
@@ -16,27 +17,44 @@ type FileRow = { id: number; path: string; relPath: string; size: number; mtimeM
 /** How long a stored waveform is: base64 of one byte a slice. One of another length was drawn at a different detail. */
 const storedLength = 4 * Math.ceil(waveformSlices / 3);
 
+/** What the music model can measure (`modelReach`): nothing, a beat grid, or a beat grid and its sections. */
+type Reach = Awaited<ReturnType<typeof modelReach>>;
+
+/**
+ * Whether a drawn waveform still lacks what the model can now measure: any
+ * structure, or with the section model, sections. A JSON null reads as SQL
+ * null through `->>`, so one measured before there was a section model counts.
+ */
+const unheard = (reach: Reach) =>
+  reach === "sections" ? sql`${trackWaveform.structure}->>'sections' is null` : reach === "grid" ? isNull(trackWaveform.structure) : undefined;
+
 /**
  * Whether a track (joined to its waveform, if any) still has to be analysed:
  * never drawn, drawn of an older file, failed, drawn at another detail, or
- * drawn before its quality was measured. With the beat grid model
- * (`withTempo`), one it hasn't listened to as well.
+ * drawn before its quality was measured. With the music model (`reach`),
+ * one it hasn't listened to as well.
  */
-export const unanalysed = (withTempo: boolean) =>
+export const unanalysed = (reach: Reach) =>
   or(
     isNull(trackWaveform.trackId),
     ne(trackWaveform.size, track.size),
     ne(trackWaveform.mtimeMs, track.mtimeMs),
     sql`length(${trackWaveform.peaks}) <> ${storedLength}`,
     isNull(trackWaveform.quality),
-    withTempo ? isNull(trackWaveform.bpm) : undefined,
+    unheard(reach),
   );
 
-/** Whether the beat grid model is there to listen, for `unanalysed`. */
-export const measuresTempo = async () => (await gridSampleRate()) !== null;
+export { modelReach };
 
-/** The most of a track the model listens to. Its first minutes carry the beat, and a long mix would otherwise hold a lot of audio. */
+/** The most of a track measured for what its audio really holds. Its first minutes tell. */
 const listenSeconds = 360;
+
+/**
+ * The most of a track the music model listens to. Its sections need all of
+ * it; past this a long mix would hold a lot of audio (24 kHz floats: about
+ * 70 MB for twelve minutes), so a mix's sections stop here.
+ */
+const modelSeconds = 12 * 60;
 
 /** Failed tries after which scans leave a file alone, until it changes or a full rescan. */
 const maxFailures = 3;
@@ -47,20 +65,20 @@ const readers = 4;
 /** How long a decode may go without any audio coming out before it is given up on: a read from a share that stalled. */
 const stallMs = 60_000;
 
-/** What one decode of a file gives: its waveform, what its audio really holds, and with the model, its tempo (0 for no beat, null when not measured). */
-type Reading = { peaks: Uint8Array; quality: Heard; bpm: number | null };
+/** What one decode of a file gives: its waveform, what its audio really holds, and with the model, its structure (null when not measured). */
+type Reading = { peaks: Uint8Array; quality: Heard; structure: Structure | null };
 
 /**
  * Decodes a file once and measures it: its waveform; the first minutes as
  * they are, as floats on a second pipe, for what the audio really holds
- * (`qualityMeter`); and given `tempoRate` (the model's sample rate) the same
- * minutes at that rate on a third, for the beat grid model. Fails when the
+ * (`qualityMeter`); and given `modelRate` (the model's sample rate) up to
+ * `modelSeconds` at that rate on a third, for the music model. Fails when the
  * file can't be opened, ffmpeg stops short of a clean finish, or the read stalls.
  */
-async function readFile(command: string, source: LibrarySource, relPath: string, tempoRate: number | null) {
+async function readFile(command: string, source: LibrarySource, relPath: string, modelRate: number | null) {
   const target = await source.ffmpegInput(relPath);
   const qualityOutput = ["-map", "0:a:0", "-t", String(listenSeconds), "-c:a", "pcm_f32le", "-f", "wav", "pipe:3"];
-  const tempoOutput = tempoRate ? ["-map", "0:a:0", "-ac", "1", "-ar", String(tempoRate), "-t", String(listenSeconds), "-f", "f32le", "pipe:4"] : [];
+  const modelOutput = modelRate ? ["-map", "0:a:0", "-ac", "1", "-ar", String(modelRate), "-t", String(modelSeconds), "-f", "f32le", "pipe:4"] : [];
   const audio = await new Promise<{ peaks: Uint8Array; quality: Heard; samples: Buffer[] }>((resolve, reject) => {
     const ffmpeg = spawn(
       command,
@@ -68,12 +86,12 @@ async function readFile(command: string, source: LibrarySource, relPath: string,
         "-v", "error", ...(target.preInputArgs ?? []), "-i", target.input,
         "-map", "0:a:0", "-ac", "1", "-ar", String(waveformSampleRate), "-f", "s16le", "pipe:1",
         ...qualityOutput,
-        ...tempoOutput,
+        ...modelOutput,
       ],
       { stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"] },
     );
-    const [, stdout, stderr, qualityPipe, tempoPipe] = ffmpeg.stdio;
-    if (!stdout || !stderr || !qualityPipe || !tempoPipe) {
+    const [, stdout, stderr, qualityPipe, modelPipe] = ffmpeg.stdio;
+    if (!stdout || !stderr || !qualityPipe || !modelPipe) {
       ffmpeg.kill("SIGKILL");
       return reject(new Error("ffmpeg's pipes didn't open."));
     }
@@ -101,7 +119,7 @@ async function readFile(command: string, source: LibrarySource, relPath: string,
       waitForAudio();
       quality.add(chunk);
     });
-    tempoPipe.on("data", (chunk: Buffer) => {
+    modelPipe.on("data", (chunk: Buffer) => {
       waitForAudio();
       samples.push(chunk);
     });
@@ -119,11 +137,11 @@ async function readFile(command: string, source: LibrarySource, relPath: string,
       else resolve({ peaks: toPeaks(meter.windows), quality: quality.heard, samples });
     });
   });
-  return { peaks: audio.peaks, quality: audio.quality, bpm: tempoRate ? await tempoOf(audio.samples) : null } satisfies Reading;
+  return { peaks: audio.peaks, quality: audio.quality, structure: modelRate ? await hear(audio.samples) : null } satisfies Reading;
 }
 
-/** The tempo of the model's audio, rounded to a hundredth. Null when it couldn't be measured, so a later analysis tries again. */
-async function tempoOf(chunks: Buffer[]) {
+/** What the model hears in its audio. Null when it couldn't be measured, so a later analysis tries again. */
+async function hear(chunks: Buffer[]) {
   const bytes = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
   // Copied rather than viewed: a Float32Array needs its start aligned to 4 bytes.
   const samples = new Float32Array(Math.floor(bytes / 4));
@@ -134,10 +152,9 @@ async function tempoOf(chunks: Buffer[]) {
     at += chunk.length;
   }
   try {
-    const tempo = await measureTempo(samples);
-    return tempo ? Math.round(tempo.bpm * 100) / 100 : null;
+    return await listen(samples);
   } catch (error) {
-    console.warn("[waveform] the beat grid model couldn't measure a tempo:", error);
+    console.warn("[waveform] the music model couldn't listen:", error);
     return null;
   }
 }
@@ -148,14 +165,23 @@ async function tempoOf(chunks: Buffer[]) {
  * changed since the last try.
  */
 async function draw(command: string, source: LibrarySource, file: FileRow) {
-  const reading = await readFile(command, source, file.relPath, await gridSampleRate()).catch((error: unknown) => {
+  const reading = await readFile(command, source, file.relPath, await modelSampleRate()).catch((error: unknown) => {
     console.warn(`[waveform] could not draw ${file.path}:`, error instanceof Error ? error.message : error);
     return null;
   });
   const peaks = reading?.peaks;
   const values = reading
-    ? { peaks: Buffer.from(reading.peaks).toString("base64"), bpm: reading.bpm, quality: reading.quality, size: file.size, mtimeMs: file.mtimeMs, failures: 0, failedAt: null }
-    : { peaks: "", bpm: null, quality: null, size: file.size, mtimeMs: file.mtimeMs, failures: 1, failedAt: new Date() };
+    ? {
+        peaks: Buffer.from(reading.peaks).toString("base64"),
+        bpm: reading.structure?.bpm ?? null,
+        quality: reading.quality,
+        structure: reading.structure,
+        size: file.size,
+        mtimeMs: file.mtimeMs,
+        failures: 0,
+        failedAt: null,
+      }
+    : { peaks: "", bpm: null, quality: null, structure: null, size: file.size, mtimeMs: file.mtimeMs, failures: 1, failedAt: new Date() };
   const sameFile = sql`${trackWaveform.size} = excluded.size and ${trackWaveform.mtimeMs} = excluded.mtime_ms`;
   await db
     .insert(trackWaveform)
@@ -173,8 +199,8 @@ async function draw(command: string, source: LibrarySource, file: FileRow) {
  * Draws the waveform of every track in a library that doesn't have one,
  * whose file has changed since it was drawn, or whose waveform was drawn at
  * another level of detail, measuring what its audio really holds as it goes,
- * and with the beat grid model measures its tempo (one drawn before either
- * was measured is read again for it). One that failed is tried again by later scans, up
+ * and with the music model its beat grid, tempo and sections (one drawn
+ * before any of those could be measured is read again for it). One that failed is tried again by later scans, up
  * to `maxFailures` times, and by every full rescan or analysis (`full`). Run
  * at the end of a scan, so a track has its waveform from the moment it is
  * imported, and by Analyse tracks. `stopped` is asked before each file, and
@@ -188,6 +214,7 @@ export async function drawWaveforms(
   const source = await getLibrarySource(libraryId);
   if (!source) throw new Error("The library can't be reached.");
   const command = await ffmpegCommand();
+  const reach = await modelReach();
   const missing = await db
     .select({ id: track.id, path: track.path, relPath: track.relPath, size: track.size, mtimeMs: track.mtimeMs })
     .from(track)
@@ -203,8 +230,8 @@ export async function drawWaveforms(
           and(sql`length(${trackWaveform.peaks}) <> ${storedLength}`, options.full ? undefined : lt(trackWaveform.failures, maxFailures)),
           // Drawn before its quality was measured.
           and(isNull(trackWaveform.quality), sql`length(${trackWaveform.peaks}) = ${storedLength}`),
-          // Drawn before the model was there to listen.
-          (await measuresTempo()) ? and(isNull(trackWaveform.bpm), sql`length(${trackWaveform.peaks}) = ${storedLength}`) : undefined,
+          // Drawn before the model was there to listen, or before it could name sections.
+          reach ? and(unheard(reach), sql`length(${trackWaveform.peaks}) = ${storedLength}`) : undefined,
         ),
       ),
     );
@@ -238,7 +265,7 @@ async function fileOf(trackId: number) {
 
 /**
  * Analyses one track again now, whatever it already holds: its waveform,
- * what its audio really holds, and with the model its tempo. For an admin
+ * what its audio really holds, and with the model its structure. For an admin
  * who doubts what a track shows. Returns what stopped it, or null once it is
  * kept. A failed read keeps the analysis it had.
  */
@@ -266,6 +293,12 @@ export async function waveformOf(trackId: number) {
   // Without ffmpeg nothing is kept, so the track isn't counted as failed for it.
   const peaks = source && ffmpeg ? await draw(ffmpeg.command, source, file) : null;
   return peaks ? [...peaks] : null;
+}
+
+/** A track's structure as the music model heard it, or null when it hasn't listened (no model, or not analysed yet). Never decodes. */
+export async function structureOf(trackId: number) {
+  const [saved] = await db.select({ structure: trackWaveform.structure }).from(trackWaveform).where(eq(trackWaveform.trackId, trackId));
+  return saved?.structure ?? null;
 }
 
 /**

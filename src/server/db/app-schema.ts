@@ -18,6 +18,7 @@ import type { Audience } from "~/lib/audience";
 import { librarySourceTypes, type StoredSourceConfig } from "~/lib/library-source";
 import type { Camelot } from "~/lib/musical-key";
 import type { Heard } from "~/server/library/analysis/quality";
+import type { Structure } from "~/lib/structure";
 import type { SmartRules } from "~/lib/smart-rules";
 import { user } from "./schema";
 
@@ -221,6 +222,8 @@ export const trackWaveform = pgTable("track_waveform", {
   bpm: real("bpm"),
   /** What the audio really holds (src/server/library/analysis/quality.ts). Null when it was read before this was measured. */
   quality: jsonb("quality").$type<Heard>(),
+  /** The beat grid and sections the music model hears (src/server/library/analysis/music-model.ts). Null when it hasn't listened. */
+  structure: jsonb("structure").$type<Structure>(),
 });
 
 export const lookupSources = ["apple", "deezer"] as const;
