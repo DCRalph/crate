@@ -31,7 +31,7 @@ import { Volume } from "./volume";
  * playing sheet, which has the scrubber, the full transport and the queue.
  */
 export function PlayerBar() {
-  const { deck, track, playing, time, duration, loading, seek, seekBy, back } = usePlayerEngine();
+  const { deck, track, playing, time, duration, loading, seek, seekBy, back, position, listen } = usePlayerEngine();
   const [sheetOpen, setSheetOpen] = useState(false);
   const queueButton = useRef<HTMLButtonElement>(null);
   const docked = useQueueDock((state) => state.open);
@@ -143,7 +143,7 @@ export function PlayerBar() {
         settings={<StreamControl onNavigate={() => setSheetOpen(false)} />}
       />
       <ShortcutsDialog />
-      <NowPlayingView track={track} time={time} duration={duration} playing={playing} onSeek={seek} onPrevious={back} />
+      <NowPlayingView track={track} time={time} duration={duration} playing={playing} onSeek={seek} onPrevious={back} position={position} listen={listen} />
     </footer>
   );
 }

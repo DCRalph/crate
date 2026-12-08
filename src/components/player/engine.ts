@@ -57,6 +57,13 @@ function loadStream(audio: HTMLAudioElement, trackId: number, sent: StreamDecisi
   return sent.transcode ? { offset: at, seekOnLoad: null } : { offset: 0, seekOnLoad: at > 0 ? at : null };
 }
 
+/**
+ * iPhones and iPads stop Web Audio when the screen locks or the page goes to
+ * the background, and with it any element routed through it. There the
+ * player is never listened to, so it keeps playing as the system expects.
+ */
+const audioStopsInBackground = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
 /** Stops an element and lets go of what it had loaded. */
 function unload(audio: HTMLAudioElement) {
   audio.pause();
@@ -322,6 +329,55 @@ export function usePlayerEngine() {
     return () => usePlayhead.setState({ seek: null });
   }, []);
 
+  /** Exactly how far into the current track it is, read from the element: for drawing in step with the sound, once a frame. */
+  const position = () => {
+    const audio = element(live.current);
+    return audio ? positionOf(clock.current, audio) : 0;
+  };
+
+  /**
+   * Both elements routed through an analyser, for visualisers to hear. Made on
+   * first use, which must follow a click or key, and kept: an element routed
+   * into Web Audio can't be taken back out. Null where the sound would stop
+   * in the background, or where the browser won't start audio yet (asked
+   * again on the next call).
+   */
+  const hearing = useRef<Promise<AnalyserNode | null> | null>(null);
+  /** What the analyser hears through, turned up as the volume goes down so the picture doesn't dim with it. */
+  const tap = useRef<GainNode | null>(null);
+  const tapVolume = () => {
+    if (tap.current) tap.current.gain.value = 1 / Math.max(0.05, usePlayer.getState().volume);
+  };
+  const hear = async () => {
+    const [a, b] = [first.current, second.current];
+    if (!a || !b || typeof AudioContext === "undefined" || audioStopsInBackground()) return null;
+    const context = new AudioContext();
+    // Routed through a context that isn't running, the elements would go silent.
+    await context.resume().catch(() => undefined);
+    if (context.state !== "running") {
+      void context.close();
+      return null;
+    }
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 4096;
+    analyser.smoothingTimeConstant = 0.5;
+    tap.current = context.createGain();
+    tap.current.connect(analyser);
+    for (const audio of [a, b]) {
+      const source = context.createMediaElementSource(audio);
+      source.connect(context.destination);
+      source.connect(tap.current);
+    }
+    tapVolume();
+    return analyser;
+  };
+  const listen = () =>
+    (hearing.current ??= hear().then((analyser) => {
+      if (!analyser) hearing.current = null;
+      return analyser;
+    }));
+  useEffect(tapVolume, [volume]);
+
   /** Moves by so many seconds from where the track is now. */
   const seekBy = (seconds: number) => {
     const audio = element(live.current);
@@ -488,5 +544,5 @@ export function usePlayerEngine() {
     };
   };
 
-  return { deck, track, sent, playing, time, duration, loading: playing && waiting, seek, seekBy, back };
+  return { deck, track, sent, playing, time, duration, loading: playing && waiting, seek, seekBy, back, position, listen };
 }

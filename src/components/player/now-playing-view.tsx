@@ -1,15 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { memo, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Maximize2, Minimize2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Maximize2, Minimize2, X } from "lucide-react";
 import { create } from "zustand";
 
 import { Cover } from "~/components/library/cover";
 import { LikeButton } from "~/components/library/like-button";
 import { formatDuration } from "~/lib/format";
+import { director, noStructure, settings, visualisers } from "~/lib/visualisers";
+import type { Scene } from "~/lib/visualisers/engine";
 import { cn } from "~/lib/utils";
 import type { WebTrack } from "~/server/api/routers/library";
 import { useTRPC } from "~/trpc/react";
@@ -19,30 +21,52 @@ import { Scrubber } from "./scrubber";
 import { usePlayer } from "./store";
 import { Transport } from "./transport";
 
-type Mode = "detailed" | "minimal";
+const modes = ["detailed", "minimal", "visual"] as const;
+type Mode = (typeof modes)[number];
 const modeKey = "crate-now-playing";
+const visualiserKey = "crate-visualiser";
 
-/** Whether Now playing is open, and which way it is shown. The way is kept in the browser, so it opens as it was left. */
-export const useNowPlayingView = create<{ open: boolean; mode: Mode; toggle: () => void; close: () => void; setMode: (mode: Mode) => void }>()((set, get) => ({
+/**
+ * Whether Now playing is open, which way it is shown and, in Visual, which
+ * visualiser. The way and the visualiser are kept in the browser, so it opens as it was left.
+ */
+export const useNowPlayingView = create<{
+  open: boolean;
+  mode: Mode;
+  visualiser: string;
+  toggle: () => void;
+  close: () => void;
+  setMode: (mode: Mode) => void;
+  setVisualiser: (id: string) => void;
+}>()((set, get) => ({
   open: false,
   mode: "detailed",
-  toggle: () => set({ open: !get().open, mode: readMode() }),
+  visualiser: visualisers[0]!.id,
+  toggle: () => set({ open: !get().open, mode: modes.find((mode) => mode === read(modeKey)) ?? "detailed", visualiser: read(visualiserKey) ?? get().visualiser }),
   close: () => set({ open: false }),
   setMode: (mode) => {
-    try {
-      window.localStorage.setItem(modeKey, mode);
-    } catch {
-      // Private windows can refuse storage; it then opens detailed next time.
-    }
+    keep(modeKey, mode);
     set({ mode });
+  },
+  setVisualiser: (visualiser) => {
+    keep(visualiserKey, visualiser);
+    set({ visualiser });
   },
 }));
 
-function readMode(): Mode {
+function read(key: string) {
   try {
-    return window.localStorage.getItem(modeKey) === "minimal" ? "minimal" : "detailed";
+    return window.localStorage.getItem(key);
   } catch {
-    return "detailed";
+    return null;
+  }
+}
+
+function keep(key: string, value: string) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Private windows can refuse storage; it then opens as it first did next time.
   }
 }
 
@@ -79,6 +103,9 @@ export function useFromLabel(from: string | null) {
  *  - Minimal: the art, blurred and dimmed, is the whole ground. The cover,
  *    the name, a thin waveform and three keys, which fade after a few still
  *    seconds and come back with the pointer. F takes it to full screen.
+ *  - Visual: a visualiser (src/lib/visualisers) fills it, drawn from the
+ *    track's structure and the sound itself, with the name and keys along
+ *    the bottom that step back as Minimal's do. F takes it to full screen.
  * Escape, V or the close key put it away. Rendered by the console, which has
  * the clock and the seek, into the layer the shell sets out over the glass.
  */
@@ -89,6 +116,8 @@ export function NowPlayingView({
   playing,
   onSeek,
   onPrevious,
+  position,
+  listen,
 }: {
   track: WebTrack | undefined;
   time: number;
@@ -96,7 +125,7 @@ export function NowPlayingView({
   playing: boolean;
   onSeek: (seconds: number) => void;
   onPrevious: () => void;
-}) {
+} & Hearing) {
   const open = useNowPlayingView((state) => state.open);
   const mode = useNowPlayingView((state) => state.mode);
   const { close, setMode } = useNowPlayingView.getState();
@@ -133,7 +162,7 @@ export function NowPlayingView({
     void (document.fullscreenElement ? document.exitFullscreen() : panel.current?.requestFullscreen())?.catch(() => {});
   };
   const choose = (next: Mode) => {
-    // Full screen belongs to Minimal; Detailed has no way out of it.
+    // Full screen belongs to Minimal and Visual; Detailed has no way out of it.
     if (next === "detailed" && document.fullscreenElement) void document.exitFullscreen().catch(() => {});
     setMode(next);
   };
@@ -148,7 +177,7 @@ export function NowPlayingView({
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key === "Escape" && !document.fullscreenElement) close();
       // Held down, F would go in and straight back out.
-      if ((event.key === "f" || event.key === "F") && !event.repeat && useNowPlayingView.getState().mode === "minimal") {
+      if ((event.key === "f" || event.key === "F") && !event.repeat && useNowPlayingView.getState().mode !== "detailed") {
         event.preventDefault();
         toggleFullscreen();
       }
@@ -159,10 +188,10 @@ export function NowPlayingView({
 
   if (!open || !track || !layer) return null;
   const bar = (
-    <div className="flex items-center gap-3 px-4 pt-3 sm:px-6 lg:px-8">
-      <h2 className={cn("t-label text-[12px]", mode === "minimal" && "sr-only")}>Now playing</h2>
+    <div className="flex flex-wrap items-center gap-3 px-4 pt-3 sm:px-6 lg:px-8">
+      <h2 className={cn("t-label text-[12px]", mode !== "detailed" && "sr-only")}>Now playing</h2>
       <div role="group" aria-label="Show" className="glass-inset flex rounded-md p-0.5">
-        {(["detailed", "minimal"] as const).map((option) => (
+        {modes.map((option) => (
           <button
             key={option}
             type="button"
@@ -177,8 +206,9 @@ export function NowPlayingView({
           </button>
         ))}
       </div>
+      {mode === "visual" ? <VisualiserPicker /> : null}
       <span className="flex-1" />
-      {mode === "minimal" && document.fullscreenEnabled ? (
+      {mode !== "detailed" && document.fullscreenEnabled ? (
         <button
           type="button"
           aria-label="Full screen"
@@ -214,13 +244,18 @@ export function NowPlayingView({
     >
       {mode === "detailed" ? (
         <Detailed track={track} time={time} duration={duration} playing={playing} onSeek={onSeek} onPrevious={onPrevious} bar={bar} />
-      ) : (
+      ) : mode === "minimal" ? (
         <Minimal track={track} time={time} duration={duration} playing={playing} onSeek={onSeek} onPrevious={onPrevious} bar={bar} />
+      ) : (
+        <Visual track={track} time={time} duration={duration} playing={playing} onSeek={onSeek} onPrevious={onPrevious} bar={bar} position={position} listen={listen} />
       )}
     </div>,
     layer,
   );
 }
+
+/** From the player engine: exactly where the track is, and an analyser on its sound (null where it can't be heard). */
+type Hearing = { position: () => number; listen: () => Promise<AnalyserNode | null> };
 
 type ViewProps = {
   track: WebTrack;
@@ -344,10 +379,14 @@ const UpNext = memo(function UpNext({ className }: { className?: string }) {
 /** How long the pointer has to be still before Minimal's keys step back. */
 const idleMs = 3000;
 
-function Minimal({ track, time, duration, playing, onSeek, onPrevious, bar }: ViewProps) {
-  // With a mouse, the keys and the bar show while it moves or the keyboard is used, and step back once it is still.
-  // A touch screen has no pointer to move, so there they always show. A key that has stepped back can't be pressed
-  // by mistake: the first touch or click only brings it back.
+/**
+ * Classes for what steps back when the pointer is still. With a mouse, the
+ * keys and the bar show while it moves or the keyboard is used, and step back
+ * once it is still. A touch screen has no pointer to move, so there they
+ * always show. A key that has stepped back can't be pressed by mistake: the
+ * first touch or click only brings it back. A new `key` (the track) brings them back too.
+ */
+function useStepBack(key: number) {
   const [awake, setAwake] = useState(true);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => {
@@ -367,8 +406,12 @@ function Minimal({ track, time, duration, playing, onSeek, onPrevious, bar }: Vi
       window.removeEventListener("pointerdown", wake);
       window.removeEventListener("keydown", wake);
     };
-  }, []);
-  const controls = cn("transition-opacity duration-500", awake ? "opacity-100" : "pointer-events-none opacity-0 has-focus-visible:pointer-events-auto has-focus-visible:opacity-100");
+  }, [key]);
+  return cn("transition-opacity duration-500", awake ? "opacity-100" : "pointer-events-none opacity-0 has-focus-visible:pointer-events-auto has-focus-visible:opacity-100");
+}
+
+function Minimal({ track, time, duration, playing, onSeek, onPrevious, bar }: ViewProps) {
+  const controls = useStepBack(0);
 
   return (
     <>
@@ -403,6 +446,125 @@ function Minimal({ track, time, duration, playing, onSeek, onPrevious, bar }: Vi
             <Transport playing={playing} disabled={false} large onPrevious={onPrevious} className="[&>[data-wide][aria-pressed]]:hidden" />
           </div>
         </div>
+      </div>
+    </>
+  );
+}
+
+/** Visual's choice of visualiser, stepped through one way or the other. Not a menu: a menu would open outside full screen. */
+function VisualiserPicker() {
+  const chosen = useNowPlayingView((state) => state.visualiser);
+  const at = Math.max(0, visualisers.findIndex((v) => v.id === chosen));
+  const current = visualisers[at]!;
+  const step = (by: number) => useNowPlayingView.getState().setVisualiser(visualisers[(at + by + visualisers.length) % visualisers.length]!.id);
+  const key = "text-muted-foreground hover:text-foreground focus-visible:ring-ring/60 grid size-7 place-items-center rounded-[4px] outline-none focus-visible:ring-[3px]";
+  return (
+    <div role="group" aria-label="Visualiser" className="glass-inset flex items-center rounded-md p-0.5">
+      <button type="button" aria-label="Previous visualiser" onClick={() => step(-1)} className={key}>
+        <ChevronLeft className="size-4" />
+      </button>
+      <span title={current.about} aria-live="polite" className="t-label w-28 truncate text-center text-[11px]">
+        {current.name}
+      </span>
+      <button type="button" aria-label="Next visualiser" onClick={() => step(1)} className={key}>
+        <ChevronRight className="size-4" />
+      </button>
+    </div>
+  );
+}
+
+/**
+ * A visualiser over the whole of Now playing, following the track's structure
+ * (once the music model has listened to it; before that, the sound alone) and
+ * what the engine's analyser hears. It draws each frame only while the track
+ * plays; paused, it shows where it is with one frame, and nothing loops.
+ */
+function Visual({ track, time, playing, onSeek, onPrevious, bar, position, listen }: ViewProps & Hearing) {
+  const trpc = useTRPC();
+  const controls = useStepBack(track.id);
+  const chosen = useNowPlayingView((state) => state.visualiser);
+  const visualiser = visualisers.find((v) => v.id === chosen) ?? visualisers[0]!;
+  const values = useMemo(() => settings(visualiser), [visualiser]);
+  const structure = useQuery(trpc.library.structure.queryOptions({ trackId: track.id }, { staleTime: Infinity }));
+  // One a track, made again once its structure arrives.
+  const lab = useMemo(() => director(structure.data ?? noStructure, track.duration), [structure.data, track.duration]);
+  const stage = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const analyser = useRef<AnalyserNode | null>(null);
+  /** Draws again from now: set by the scene, for a change of track, a seek or a press of play. */
+  const redraw = useRef(() => {});
+
+  // Heard from the first time Visual opens. A browser that wouldn't start audio yet is asked again at the next play.
+  const onListen = useEffectEvent(() => {
+    if (!analyser.current) void listen().then((node) => (analyser.current = node));
+  });
+  useEffect(() => onListen(), [playing]);
+
+  /** One frame of the scene. False once there is nothing more to draw: paused. */
+  const paint = useEffectEvent((scene: Scene<Record<string, number>>, dt: number) => {
+    scene.draw(lab.frame(position(), playing ? dt : 0, analyser.current), values);
+    return playing;
+  });
+
+  // The scene: made again when the visualiser changes, on a fresh canvas (a canvas keeps the kind of context it first gave).
+  useEffect(() => {
+    const element = canvas.current;
+    const box = stage.current;
+    if (!element || !box) return;
+    const scene = visualiser.create(element);
+    let last = performance.now();
+    let frameId = 0;
+    const draw = () => {
+      const now = performance.now();
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      if (paint(scene, dt)) frameId = requestAnimationFrame(draw);
+    };
+    const start = () => {
+      cancelAnimationFrame(frameId);
+      last = performance.now();
+      draw();
+    };
+    const observer = new ResizeObserver(() => {
+      const ratio = Math.min(2, window.devicePixelRatio || 1);
+      element.width = Math.round(box.clientWidth * ratio);
+      element.height = Math.round(box.clientHeight * ratio);
+      scene.resize(element.width, element.height);
+      start();
+    });
+    observer.observe(box);
+    redraw.current = start;
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frameId);
+      redraw.current = () => {};
+      scene.dispose?.();
+    };
+  }, [visualiser]);
+  // While playing the loop keeps itself going; paused, a seek moves the one frame.
+  const pausedAt = playing ? null : time;
+  useEffect(() => redraw.current(), [playing, lab, pausedAt]);
+
+  return (
+    <>
+      <div ref={stage} aria-hidden className="absolute inset-0 -z-10 bg-black">
+        <canvas key={visualiser.id} ref={canvas} className="absolute inset-0 size-full" />
+      </div>
+      <div className={controls}>{bar}</div>
+      <span className="flex-1" />
+      {/* The track along the bottom, on a shade so it reads over anything drawn. */}
+      <div className={cn("flex items-end gap-4 bg-linear-to-t from-black/70 to-transparent px-4 pt-16 pb-5 sm:px-6 lg:px-8", controls)}>
+        <Cover key={track.id} type="track" id={track.id} size={160} glow={playing ? "lit" : true} className="size-16 shrink-0 max-sm:hidden" />
+        <div className="min-w-0 flex-1">
+          <h1 key={track.id} className="font-title animate-arrive truncate text-[28px] leading-none lg:text-[34px]">
+            {track.title}
+          </h1>
+          <p className="text-muted-foreground mt-1 truncate text-[15px]">{track.artistName}</p>
+          <div className="mt-3 max-w-xl">
+            <Scrubber trackId={track.id} time={time} duration={track.duration} onSeek={onSeek} tone="lamp" />
+          </div>
+        </div>
+        <Transport playing={playing} disabled={false} large onPrevious={onPrevious} className="max-md:hidden [&>[data-wide][aria-pressed]]:hidden" />
       </div>
     </>
   );

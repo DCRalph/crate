@@ -11,7 +11,7 @@ import { Slider } from "~/components/ui/slider";
 import type { Structure } from "~/lib/structure";
 import { demoDuration, demoStructure, renderDemo } from "~/lib/visualisers/demo-track";
 import { css, palettes, type Scene } from "~/lib/visualisers/engine";
-import { director, visualisers } from "~/lib/visualisers";
+import { director, settings, visualisers } from "~/lib/visualisers";
 import { cn } from "~/lib/utils";
 import { useTRPC } from "~/trpc/react";
 
@@ -21,7 +21,7 @@ type Source = { id: "demo"; title: string; duration: number } | { id: number; ti
 const demo: Source = { id: "demo", title: "Demo track (synthesised)", duration: demoDuration };
 
 type Values = Record<string, Record<string, number>>;
-const defaults = (): Values => Object.fromEntries(visualisers.map((v) => [v.id, Object.fromEntries(Object.entries(v.dials).map(([key, dial]) => [key, dial.value]))]));
+const defaults = (): Values => Object.fromEntries(visualisers.map((v) => [v.id, settings(v)]));
 
 /**
  * The visualiser lab: plays the demo track or an analysed one through an
