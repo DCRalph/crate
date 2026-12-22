@@ -1,5 +1,6 @@
 import "server-only";
 import { spawn } from "node:child_process";
+import { Worker } from "node:worker_threads";
 import { and, eq, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 
 import { inScope, type Scope } from "~/server/access";
@@ -8,6 +9,7 @@ import { track, trackWaveform } from "~/server/db/app-schema";
 import { ffmpegCommand, findFfmpeg } from "~/server/media/ffmpeg";
 import { getLibrarySource, type LibrarySource } from "~/server/storage";
 import type { Structure } from "~/lib/structure";
+import { runKeeper, traceRates, type Codec, type Kept } from "./analysis/encoder-trace";
 import { listen, modelReach, modelSampleRate } from "./analysis/music-model";
 import { qualityMeter, type Heard } from "./analysis/quality";
 import { downsample, loudnessMeter, thumbBuckets, toPeaks, waveformSampleRate, waveformSlices } from "./peaks";
@@ -28,11 +30,14 @@ type Reach = Awaited<ReturnType<typeof modelReach>>;
 const unheard = (reach: Reach) =>
   reach === "sections" ? sql`${trackWaveform.structure}->>'sections' is null` : reach === "grid" ? isNull(trackWaveform.structure) : undefined;
 
+/** Whether a drawn waveform lacks its quality, or has one from before encoders' marks were looked for (`Heard.traces`). */
+const unmeasured = sql`${trackWaveform.quality}->'traces' is null`;
+
 /**
  * Whether a track (joined to its waveform, if any) still has to be analysed:
  * never drawn, drawn of an older file, failed, drawn at another detail, or
- * drawn before its quality was measured. With the music model (`reach`),
- * one it hasn't listened to as well.
+ * drawn before its quality was measured or an encoder's marks were looked
+ * for. With the music model (`reach`), one it hasn't listened to as well.
  */
 export const unanalysed = (reach: Reach) =>
   or(
@@ -40,7 +45,7 @@ export const unanalysed = (reach: Reach) =>
     ne(trackWaveform.size, track.size),
     ne(trackWaveform.mtimeMs, track.mtimeMs),
     sql`length(${trackWaveform.peaks}) <> ${storedLength}`,
-    isNull(trackWaveform.quality),
+    unmeasured,
     unheard(reach),
   );
 
@@ -71,27 +76,31 @@ type Reading = { peaks: Uint8Array; quality: Heard; structure: Structure | null 
 /**
  * Decodes a file once and measures it: its waveform; the first minutes as
  * they are, as floats on a second pipe, for what the audio really holds
- * (`qualityMeter`); and given `modelRate` (the model's sample rate) up to
- * `modelSeconds` at that rate on a third, for the music model. Fails when the
+ * (`qualityMeter`); the same minutes in mono at each of `traceRates`, for the
+ * marks of an encoder; and given `modelRate` (the model's sample rate) up to
+ * `modelSeconds` at that rate on the last, for the music model. Fails when the
  * file can't be opened, ffmpeg stops short of a clean finish, or the read stalls.
  */
 async function readFile(command: string, source: LibrarySource, relPath: string, modelRate: number | null) {
   const target = await source.ffmpegInput(relPath);
   const qualityOutput = ["-map", "0:a:0", "-t", String(listenSeconds), "-c:a", "pcm_f32le", "-f", "wav", "pipe:3"];
-  const modelOutput = modelRate ? ["-map", "0:a:0", "-ac", "1", "-ar", String(modelRate), "-t", String(modelSeconds), "-f", "f32le", "pipe:4"] : [];
-  const audio = await new Promise<{ peaks: Uint8Array; quality: Heard; samples: Buffer[] }>((resolve, reject) => {
+  const traceOutputs = traceRates.flatMap((rate, i) => ["-map", "0:a:0", "-ac", "1", "-ar", String(rate), "-t", String(listenSeconds), "-f", "f32le", `pipe:${4 + i}`]);
+  const modelOutput = modelRate ? ["-map", "0:a:0", "-ac", "1", "-ar", String(modelRate), "-t", String(modelSeconds), "-f", "f32le", "pipe:6"] : [];
+  const audio = await new Promise<{ peaks: Uint8Array; quality: Heard; kept: Kept[]; samples: Buffer[] }>((resolve, reject) => {
     const ffmpeg = spawn(
       command,
       [
         "-v", "error", ...(target.preInputArgs ?? []), "-i", target.input,
         "-map", "0:a:0", "-ac", "1", "-ar", String(waveformSampleRate), "-f", "s16le", "pipe:1",
         ...qualityOutput,
+        ...traceOutputs,
         ...modelOutput,
       ],
-      { stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"] },
+      { stdio: ["ignore", "pipe", "pipe", "pipe", "pipe", "pipe", "pipe"] },
     );
-    const [, stdout, stderr, qualityPipe, modelPipe] = ffmpeg.stdio;
-    if (!stdout || !stderr || !qualityPipe || !modelPipe) {
+    const { stdout, stderr } = ffmpeg;
+    const [qualityPipe, tracePipe441, tracePipe48, modelPipe] = ffmpeg.stdio.slice(3);
+    if (!stdout || !stderr || !qualityPipe || !tracePipe441 || !tracePipe48 || !modelPipe) {
       ffmpeg.kill("SIGKILL");
       return reject(new Error("ffmpeg's pipes didn't open."));
     }
@@ -108,6 +117,15 @@ async function readFile(command: string, source: LibrarySource, relPath: string,
     const meter = loudnessMeter();
     const quality = qualityMeter();
     const samples: Buffer[] = [];
+    const keepers = [tracePipe441, tracePipe48].map((pipe) => {
+      const keeper = runKeeper();
+      const floats = floatReader();
+      pipe.on("data", (chunk: Buffer) => {
+        waitForAudio();
+        keeper.add(floats(chunk));
+      });
+      return keeper;
+    });
     // What ffmpeg said, for the log. It can repeat its input, which for S3 is a signed URL carrying credentials,
     // so addresses are taken out. The start is kept, not the end, so an address is never cut off before its scheme.
     let said = "";
@@ -134,10 +152,44 @@ async function readFile(command: string, source: LibrarySource, relPath: string,
       // An error partway leaves a waveform of part of the track, which would be kept as if it were all of it.
       if (code !== 0) reject(new Error(`ffmpeg exited with ${code ?? "a signal"}. ${said.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "<input>").trim().slice(-300)}`));
       else if (!meter.windows.length || !quality.heard) reject(new Error("No audio was decoded."));
-      else resolve({ peaks: toPeaks(meter.windows), quality: quality.heard, samples });
+      else {
+        // A 44.1 kHz file is searched as it is; any other, brought to both rates an encoder would have worked at.
+        const rates = quality.heard.sampleRate === traceRates[0] ? 1 : traceRates.length;
+        const kept = keepers.slice(0, rates).map(({ runs }, i) => ({ sampleRate: traceRates[i]!, runs }));
+        resolve({ peaks: toPeaks(meter.windows), quality: quality.heard, kept, samples });
+      }
     });
   });
-  return { peaks: audio.peaks, quality: audio.quality, structure: modelRate ? await hear(audio.samples) : null } satisfies Reading;
+  const [traces, structure] = await Promise.all([encoderTraces(audio.kept), modelRate ? hear(audio.samples) : null]);
+  return { peaks: audio.peaks, quality: { ...audio.quality, traces }, structure } satisfies Reading;
+}
+
+/** Reads a pipe of 32-bit floats, whose chunks can end partway through one. */
+function floatReader() {
+  let rest: Buffer = Buffer.alloc(0);
+  return (chunk: Buffer) => {
+    const bytes = rest.length ? Buffer.concat([rest, chunk]) : chunk;
+    const whole = bytes.length - (bytes.length % 4);
+    rest = Buffer.from(bytes.subarray(whole));
+    // Copied, so the floats start aligned.
+    return new Float32Array(Uint8Array.from(bytes.subarray(0, whole)).buffer);
+  };
+}
+
+/** The encoders whose marks are in the audio (`findTraces`), looked for on a thread of its own. Undefined when that failed, so a later analysis tries again. */
+async function encoderTraces(kept: Kept[]) {
+  try {
+    return await new Promise<Codec[]>((resolve, reject) => {
+      const worker = new Worker(new URL("./analysis/encoder-trace-worker.ts", import.meta.url));
+      worker.postMessage(kept);
+      worker.once("message", resolve);
+      worker.once("error", reject);
+      worker.once("exit", (code) => reject(new Error(`The thread stopped early (${code}).`)));
+    });
+  } catch (error) {
+    console.warn("[waveform] couldn't look for an encoder's marks:", error);
+    return undefined;
+  }
 }
 
 /** What the model hears in its audio. Null when it couldn't be measured, so a later analysis tries again. */
@@ -228,8 +280,8 @@ export async function drawWaveforms(
           ne(trackWaveform.mtimeMs, track.mtimeMs),
           // Empty is a file that failed.
           and(sql`length(${trackWaveform.peaks}) <> ${storedLength}`, options.full ? undefined : lt(trackWaveform.failures, maxFailures)),
-          // Drawn before its quality was measured.
-          and(isNull(trackWaveform.quality), sql`length(${trackWaveform.peaks}) = ${storedLength}`),
+          // Drawn before its quality was measured, or an encoder's marks were looked for.
+          and(unmeasured, sql`length(${trackWaveform.peaks}) = ${storedLength}`),
           // Drawn before the model was there to listen, or before it could name sections.
           reach ? and(unheard(reach), sql`length(${trackWaveform.peaks}) = ${storedLength}`) : undefined,
         ),

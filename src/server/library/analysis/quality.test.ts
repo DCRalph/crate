@@ -82,11 +82,17 @@ describe("the meter", () => {
 const heard = (over: Partial<Heard>): Heard => ({ sampleRate: 44_100, channels: 2, bits: 16, cutoff: null, ...over });
 
 describe("the verdict", () => {
-  test("a lossless file made from a lossy one", () => {
-    expect(qualityVerdict({ suffix: "flac", bitRate: 1000 }, heard({ cutoff: 16_100 }))).toMatchObject({ suspect: true, real: "Lossy, about 128 kbps" });
-    expect(qualityVerdict({ suffix: "aiff", bitRate: 1411 }, heard({ cutoff: 20_200 }))).toMatchObject({ suspect: true, real: "Lossy, about 320 kbps" });
+  test("a lossless file with an encoder's marks in it", () => {
+    expect(qualityVerdict({ suffix: "flac", bitRate: 1000 }, heard({ cutoff: 16_100, traces: ["mp3"] }))).toMatchObject({ suspect: true, stamp: "Lossy", real: "Lossy, about 128 kbps" });
+    // No cutoff at all, as LAME's V0 and AAC at 256 leave.
+    expect(qualityVerdict({ suffix: "flac", bitRate: 1000 }, heard({ traces: ["mp3"] }))).toMatchObject({ suspect: true, stamp: "Lossy", real: "Lossy, from an MP3" });
+    expect(qualityVerdict({ suffix: "aiff", bitRate: 1411 }, heard({ cutoff: 20_200, traces: ["aac"] }))).toMatchObject({ suspect: true, stamp: "Lossy", real: "Lossy, from an AAC" });
+  });
+
+  test("a cutoff with no marks proves nothing", () => {
+    expect(qualityVerdict({ suffix: "flac", bitRate: 1000 }, heard({ cutoff: 16_100, traces: [] }))).toMatchObject({ suspect: false, stamp: "Unclear" });
     // A cliff above every MP3's is a resampler's, not an encoder's.
-    expect(qualityVerdict({ suffix: "flac", bitRate: 1000 }, heard({ cutoff: 21_600 }))).toMatchObject({ suspect: false, real: "Lossless, 16-bit, 44.1 kHz" });
+    expect(qualityVerdict({ suffix: "flac", bitRate: 1000 }, heard({ cutoff: 21_600, traces: [] }))).toMatchObject({ suspect: false, stamp: "Genuine", real: "Lossless, 16-bit, 44.1 kHz" });
   });
 
   test("a hi-res file that isn't", () => {
@@ -107,5 +113,11 @@ describe("the verdict", () => {
     expect(qualityVerdict({ suffix: "mp3", bitRate: 320 }, heard({ bits: 32, cutoff: 20_200 })).suspect).toBe(false);
     expect(qualityVerdict({ suffix: "mp3", bitRate: 128 }, heard({ bits: 32, cutoff: 16_500 })).suspect).toBe(false);
     expect(qualityVerdict({ suffix: "m4a", bitRate: 256 }, heard({ bits: 32 })).suspect).toBe(false);
+  });
+
+  test("a lossy file made from another kind", () => {
+    expect(qualityVerdict({ suffix: "m4a", bitRate: 256 }, heard({ bits: 32, traces: ["mp3", "aac"] }))).toMatchObject({ suspect: true, stamp: "Re-encoded", real: "Made from an MP3" });
+    // Its own encoder's marks are no news.
+    expect(qualityVerdict({ suffix: "mp3", bitRate: 320 }, heard({ bits: 32, traces: ["mp3"] })).suspect).toBe(false);
   });
 });

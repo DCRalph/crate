@@ -231,7 +231,7 @@ function DepthMeter({ quality, bitRate }: { quality: Quality; bitRate: number | 
     <Meter
       label="Bit rate"
       value={bitRate ? `${bitRate} kbps` : "Unknown"}
-      note={quality.suspect ? `sounds like ${quality.real.toLowerCase()}` : "and sounds it"}
+      note={quality.suspect ? quality.real : "and sounds it"}
       share={Math.min(bitRate ?? 0, 320) / 320}
       cut={quality.suspect}
     />

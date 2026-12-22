@@ -4,15 +4,20 @@
 // (about 16 kHz at 128 kbps), and decoding it into a lossless file doesn't
 // bring that back; a 16-bit recording padded to 24 bits leaves the low 8 at
 // zero; a 44.1 kHz recording resampled to 96 kHz has nothing above 22 kHz.
+// A cutoff doesn't settle it, though: some music has nothing up there, and some
+// encoders cut nothing off. The marks of the encoding itself do (encoder-trace.ts).
+import type { Codec } from "./encoder-trace";
 import { Fft, periodicHann } from "./fft";
 
 /**
  * What the audio was heard to hold: its sample rate and channels (as decoded,
  * which is what the file says), how many bits of each sample carry sound
  * (32 for anything decoded from floats, as lossy audio is; 0 for silence),
- * and the frequency in Hz it is cut off at, or null when it reaches the top.
+ * the frequency in Hz it is cut off at, or null when it reaches the top, and
+ * the encoders whose marks are in it (`findTraces`), a lossy file's own among
+ * them. `traces` is missing when they haven't been looked for.
  */
-export type Heard = { sampleRate: number; channels: number; bits: number; cutoff: number | null };
+export type Heard = { sampleRate: number; channels: number; bits: number; cutoff: number | null; traces?: Codec[] };
 
 /** Samples each spectrum is taken over. At 44.1 kHz a bin is 11 Hz wide. */
 const fftSize = 4096;
@@ -195,19 +200,24 @@ function lossyRateAt(cutoff: number) {
   return steps.find(([below]) => cutoff <= below)?.[1] ?? null;
 }
 
+/** The encoder a lossy file was made with, whose marks belong in it. */
+const ownCodec = (suffix: string): Codec | null => (/^mp3$/i.test(suffix) ? "mp3" : /^(m4a|m4b|mp4|aac)$/i.test(suffix) ? "aac" : null);
+
 const khz = (hz: number) => `${Number((hz / 1000).toFixed(1))} kHz`;
 
 /**
  * A verdict on a track's audio. `stamp` names it in a word: Lossy (a
  * lossless file made from a lossy one), Upscaled (resampled or padded to
  * look hi-res), Re-encoded (a lossy file at a higher bitrate than it was
- * made at), Genuine (lossless and what it says) or As it says (lossy, and
- * what it says). `bits` is how many of a lossless file's bits carry sound,
- * and `fileBits` how many a WAV or AIFF holds; null where they don't apply.
+ * made at, or from another format), Unclear (lossless, but cut off like a
+ * lossy file with no encoder's marks to prove it), Genuine (lossless, with
+ * nothing found against it) or As it says (lossy, and what it says). `bits` is
+ * how many of a lossless file's bits carry sound, and `fileBits` how many a
+ * WAV or AIFF holds; null where they don't apply.
  */
 export type Verdict = {
   suspect: boolean;
-  stamp: "Lossy" | "Upscaled" | "Re-encoded" | "Genuine" | "As it says";
+  stamp: "Lossy" | "Upscaled" | "Re-encoded" | "Unclear" | "Genuine" | "As it says";
   real: string;
   why: string;
   bits: number | null;
@@ -218,25 +228,28 @@ export type Verdict = {
  * What a track's audio is, said plainly, and whether it is less than the file
  * makes out (`suspect`): a lossless file made from a lossy one, a hi-res file
  * resampled from CD rate or padded from 16 bits, or a lossy file re-encoded
- * at a higher bitrate than it was first made at. `real` is the quality it
- * really has, in a few words.
+ * at a higher bitrate than it was first made at, or from another lossy format.
+ * `real` is the quality it really has, in a few words.
  */
 export function qualityVerdict(file: { suffix: string; bitRate: number | null }, heard: Heard): Verdict {
-  const { sampleRate, cutoff, bits } = heard;
+  const { sampleRate, cutoff, bits, traces = [] } = heard;
   const top = sampleRate / 2;
   if (isLossless(file)) {
-    const fromLossy = cutoff !== null && cutoff < 20_800 ? lossyRateAt(cutoff) : null;
     // Claimed for uncompressed PCM by its bitrate; FLAC and Apple Lossless don't say. 32 is floats, which
     // a studio exports 24-bit audio as, so it claims no more than 24.
     const claimedBits = file.bitRate && /^(wav|aiff?|aifc)$/i.test(file.suffix) ? Math.round((file.bitRate * 1000) / (sampleRate * heard.channels)) : null;
     const realBits = bits > 0 && bits <= 32 ? Math.min(bits, 24) : null;
     const counted = { bits: realBits, fileBits: claimedBits === null ? null : Math.min(claimedBits, 24) };
-    if (cutoff !== null && fromLossy !== null) {
+    const [codec] = traces;
+    if (codec) {
+      const name = codec.toUpperCase();
+      // The cutoffs are MP3's, so they say nothing of an AAC's bitrate.
+      const rate = codec === "mp3" && cutoff !== null ? lossyRateAt(cutoff) : null;
       return {
         suspect: true,
         stamp: "Lossy",
-        real: `Lossy, about ${fromLossy} kbps`,
-        why: `Nothing above ${khz(cutoff)}, where a ${fromLossy} kbps MP3 is cut off. Made from a lossy file.`,
+        real: rate ? `Lossy, about ${rate} kbps` : `Lossy, from an ${name}`,
+        why: `The marks of ${name} encoding are in the sound${cutoff === null ? "" : `, and nothing is above ${khz(cutoff)}`}. Made from an ${name}.`,
         ...counted,
       };
     }
@@ -251,10 +264,30 @@ export function qualityVerdict(file: { suffix: string; bitRate: number | null },
       ].filter(Boolean);
       return { suspect: true, stamp: "Upscaled", real, why: `${capitalise(reasons.join(", and "))}.`, ...counted };
     }
+    if (cutoff !== null && lossyRateAt(cutoff) !== null) {
+      return {
+        suspect: false,
+        stamp: "Unclear",
+        real: "Could be either",
+        why: `Nothing above ${khz(cutoff)}, as in a lossy file, but no marks of an encoder. Some music is made that way.`,
+        ...counted,
+      };
+    }
     return { suspect: false, stamp: "Genuine", real, why: cutoff === null ? `Sound reaches the top, ${khz(top)}.` : `Sound reaches ${khz(cutoff)}.`, ...counted };
   }
 
   const claimed = file.bitRate;
+  const other = traces.find((codec) => codec !== ownCodec(file.suffix))?.toUpperCase();
+  if (other) {
+    return {
+      suspect: true,
+      stamp: "Re-encoded",
+      real: `Made from an ${other}`,
+      why: `The marks of ${other} encoding are in the sound of this ${file.suffix.toUpperCase()}, so it was encoded twice and lost something each time.`,
+      bits: null,
+      fileBits: null,
+    };
+  }
   const heardRate = cutoff === null ? null : lossyRateAt(cutoff);
   if (claimed && heardRate && heardRate < claimed * 0.7) {
     return {
