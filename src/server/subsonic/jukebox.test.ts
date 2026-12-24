@@ -5,7 +5,7 @@ import { afterCommand, type Deck, type DeckNow } from "~/server/decks";
 void mock.module("server-only", () => ({}));
 const { jukeboxCommand, jukeboxDeck } = await import("./jukebox");
 
-const now: DeckNow = { trackIds: [1, 2, 3], index: 1, positionMs: 60_000, durationMs: 200_000, playing: true, volume: 1, canSkip: true, blocked: false };
+const now: DeckNow = { trackIds: [1, 2, 3], index: 1, positionMs: 60_000, durationMs: 200_000, playing: true, loading: false, repeat: "off", volume: 1, canSkip: true, blocked: false };
 const none = { trackIds: [], index: undefined, offsetSeconds: 0, gain: undefined };
 const after = (from: DeckNow, action: Parameters<typeof jukeboxCommand>[1], asked: Partial<typeof none> | object = {}) => {
   const command = jukeboxCommand(from, action, { ...none, ...asked });

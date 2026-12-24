@@ -2,11 +2,12 @@ import * as React from "react";
 import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
 
+import { LoadLine } from "~/components/ui/load-line";
 import { cn } from "~/lib/utils";
 
 const buttonVariants = cva(
   // Keys: capitals, and (on the filled ones) a lower edge that shortens as the key goes down.
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-[12.5px] font-semibold tracking-[0.06em] uppercase transition-[background-color,color,filter,box-shadow,transform] duration-100 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:ring-ring/60 focus-visible:ring-[3px] aria-invalid:ring-destructive/20 aria-invalid:border-destructive",
+  "relative inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-[12.5px] font-semibold tracking-[0.06em] uppercase transition-[background-color,color,filter,box-shadow,transform] duration-100 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:ring-ring/60 focus-visible:ring-[3px] aria-invalid:ring-destructive/20 aria-invalid:border-destructive",
   {
     variants: {
       variant: {
@@ -38,15 +39,20 @@ const buttonVariants = cva(
   },
 );
 
+/** `pending` is for a key whose work is under way: it can't be pressed again, and a line fills along its foot until it is done. */
 function Button({
   className,
   variant,
   size,
   asChild = false,
+  pending,
+  disabled,
+  children,
   ...props
 }: React.ComponentProps<"button"> &
   VariantProps<typeof buttonVariants> & {
     asChild?: boolean;
+    pending?: boolean;
   }) {
   const Comp = asChild ? Slot : "button";
 
@@ -54,8 +60,19 @@ function Button({
     <Comp
       data-slot="button"
       className={cn(buttonVariants({ variant, size, className }))}
+      disabled={disabled || pending}
+      aria-busy={pending}
       {...props}
-    />
+    >
+      {pending === undefined ? (
+        children
+      ) : (
+        <>
+          {children}
+          <LoadLine stage={pending ? "asked" : null} className="inset-x-2 bottom-1 h-0.5 rounded-full" />
+        </>
+      )}
+    </Comp>
   );
 }
 

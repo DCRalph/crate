@@ -5,7 +5,7 @@ import { Pressable, StyleSheet, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { useLiveElsewhere } from "@/lib/decks";
+import { useElsewhere } from "@/lib/decks";
 import { useCurrentTrack, usePlayer } from "@/lib/player";
 import { deck, lamp, space } from "@/lib/theme";
 import { deckHeight, deckOffset, floatSpring } from "./bottom";
@@ -25,7 +25,8 @@ const coverSize = 42;
  * or the strip opens Now playing. It sits back a little while a track is on
  * its way. The sign before the keys opens the decks of the person's other
  * devices, amber while one of them plays. With nothing on this phone, the
- * capsule is about that one instead.
+ * capsule is about one of those instead, and so the way to it. While the
+ * phone is linked to a device, the strip's band says which it all plays on.
  */
 export function Deck() {
   const router = useRouter();
@@ -35,7 +36,9 @@ export function Deck() {
   const playing = usePlayer((state) => state.playing);
   const loading = usePlayer((state) => state.loading);
   const played = usePlayer((state) => (state.duration ? Math.min(state.position / state.duration, 1) : 0));
-  const elsewhere = useLiveElsewhere();
+  const link = usePlayer((state) => state.link);
+  const elsewhere = useElsewhere();
+  const playsElsewhere = elsewhere?.playing ?? false;
   const hasNext = usePlayer((state) => state.index < state.queue.length - 1);
 
   const onTabs = section === "(tabs)";
@@ -47,7 +50,7 @@ export function Deck() {
   const lifted = useAnimatedStyle(() => ({ transform: [{ translateY: -lift.value }] }));
 
   // Settings and the servers are about the phone, not the music.
-  if (section === "settings" || section === "servers" || (!track && !elsewhere?.track)) return null;
+  if (section === "settings" || section === "servers" || (!track && !elsewhere)) return null;
   const openDecks = () => router.push("/decks");
 
   return (
@@ -61,9 +64,9 @@ export function Deck() {
                 <View style={[styles.ring, playing && styles.lit]}>
                   <Cover type="album" id={track.albumId} size={160} style={styles.cover} />
                 </View>
-                <Strip title={track.title} band={track.artistName} style={styles.strip} />
+                <Strip title={track.title} band={link ? `On ${link.name}` : track.artistName} style={styles.strip} />
               </Pressable>
-              <Key tone="ghost" icon={MonitorSpeaker} name={elsewhere ? "Decks, another device is playing" : "Decks"} color={elsewhere ? lamp : deck.chrome2} iconSize={19} onPress={openDecks} style={styles.sign} />
+              <Key tone="ghost" icon={MonitorSpeaker} name={playsElsewhere ? "Decks, another device is playing" : "Decks"} color={playsElsewhere ? lamp : deck.chrome2} iconSize={19} onPress={openDecks} style={styles.sign} />
               <Key tone="brand" icon={playing ? Pause : Play} fill name={playing ? "Pause" : "Play"} onPress={usePlayer.getState().toggle} style={styles.key} />
               <Key icon={SkipForward} fill name="Next" disabled={!hasNext} onPress={usePlayer.getState().next} style={styles.key} />
               {/* Kept to the flat of the capsule, clear of its round ends. */}
@@ -71,13 +74,16 @@ export function Deck() {
                 <View style={[styles.played, { width: `${played * 100}%` }]} />
               </View>
             </>
-          ) : elsewhere?.track ? (
-            <Pressable accessibilityRole="button" accessibilityLabel={`${elsewhere.track.title} is playing on ${elsewhere.name}`} onPress={openDecks} style={[styles.open, { paddingRight: 9 }]}>
-              <View style={[styles.ring, styles.lit]}>
-                <Cover type="album" id={elsewhere.track.albumId} size={160} style={styles.cover} />
-              </View>
-              <Strip title={elsewhere.track.title} band={`On ${elsewhere.name}`} style={styles.strip} />
-              <MonitorSpeaker size={19} color={lamp} />
+          ) : elsewhere ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Decks. ${elsewhere.track ? `${elsewhere.track.title}, ${playsElsewhere ? "playing" : "paused"} on ${elsewhere.name}` : `Nothing on ${elsewhere.name}`}`}
+              onPress={openDecks}
+              style={[styles.open, { paddingRight: 9 }]}
+            >
+              <View style={[styles.ring, playsElsewhere && styles.lit]}>{elsewhere.track ? <Cover type="album" id={elsewhere.track.albumId} size={160} style={styles.cover} /> : null}</View>
+              <Strip title={elsewhere.track?.title ?? "Nothing on the deck"} band={`On ${elsewhere.name}`} style={styles.strip} />
+              <MonitorSpeaker size={19} color={playsElsewhere ? lamp : deck.chrome2} />
             </Pressable>
           ) : null}
         </Glass>

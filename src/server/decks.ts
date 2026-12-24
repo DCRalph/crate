@@ -14,6 +14,7 @@ export type DeckCommand =
   | { type: "previous" }
   | { type: "seek"; positionMs: number }
   | { type: "volume"; volume: number }
+  | { type: "repeat"; repeat: DeckRepeat }
   /** Goes to a place in the queue it has. */
   | { type: "jump"; index: number; positionMs: number; playing: boolean }
   /** Puts another queue on. */
@@ -22,6 +23,9 @@ export type DeckCommand =
   | { type: "queue"; trackIds: number[]; index: number }
   | { type: "clear" };
 
+/** What a player does at the end of its queue: stops, goes round again, or stays on the one track. */
+export type DeckRepeat = "off" | "all" | "one";
+
 /** What a player has on. */
 export type DeckNow = {
   trackIds: number[];
@@ -29,6 +33,9 @@ export type DeckNow = {
   positionMs: number;
   durationMs: number;
   playing: boolean;
+  /** Playing, but its track is still on its way: the clock stands still until it sounds. */
+  loading: boolean;
+  repeat: DeckRepeat;
   /** 0 to 1. */
   volume: number;
   /** Whether Next has anywhere to go. */
@@ -46,11 +53,15 @@ type Identity = DeckOwner & {
   browser: string | null;
   /** Whether anything has been played on it since it was opened. */
   used: boolean;
+  /** The deck this player is linked to, if it is: it then only controls that one, and has nothing on itself. */
+  linkedTo: string | null;
 };
 export type Deck = Identity & {
   now: DeckNow;
   /** When `now` was true. */
   at: number;
+  /** Which queue it has on: another number, always a higher one, whenever the tracks in it change. */
+  queue: number;
   /** A phone whose app has been put to sleep: it can be picked up from, not told anything. */
   asleep: boolean;
   /** When its queue was last saved as the person's queue. */
@@ -76,8 +87,19 @@ const DOING_MS = 4_000;
 const RESTART_AFTER_MS = 3_000;
 
 // Routes are bundled apart and may each load this file, so what they share is on globalThis.
-const state = globalThis as unknown as { crateRacks?: Map<string, Room> };
+const state = globalThis as unknown as { crateRacks?: Map<string, Room>; crateStopping?: boolean };
+if (!state.crateRacks) {
+  // Told to stop, the server finishes the requests it has, and a held one could take all of `HOLD_MS`. They are let go
+  // of instead, so that every player comes straight to the server that takes over and finds the others there.
+  process.once("SIGTERM", () => {
+    state.crateStopping = true;
+    for (const room of rooms.values()) for (const wake of [...room.wake]) wake();
+  });
+}
 const rooms: Map<string, Room> = (state.crateRacks ??= new Map());
+
+/** Whether the server has been told to stop. What it still answers should then close its connection, or the player goes on talking to it and not to the next. */
+export const isStopping = () => state.crateStopping ?? false;
 
 function roomOf(userId: string): Room {
   let room = rooms.get(userId);
@@ -113,9 +135,19 @@ function leaveAfter(room: Room, deck: Deck, ms: number) {
   deck.leaving.unref?.();
 }
 
+const isSameList = (a: number[], b: number[]) => a === b || (a.length === b.length && a.every((id, i) => id === b[i]));
+
+/** Notes what a deck has on, as of `time`. */
+function put(deck: Deck, now: DeckNow, time: number) {
+  // Counted from the time, so a restarted server never repeats a number a player has seen.
+  if (!isSameList(deck.now.trackIds, now.trackIds)) deck.queue = Math.max(Date.now(), deck.queue + 1);
+  deck.now = now;
+  deck.at = time;
+}
+
 /** What a deck has on at this moment: as it said, moved on while it plays. */
 export function nowOf({ now, at }: Pick<Deck, "now" | "at">, time = Date.now()): DeckNow {
-  if (!now.playing) return now;
+  if (!now.playing || now.loading) return now;
   const positionMs = Math.round(now.positionMs + time - at);
   return { ...now, positionMs: now.durationMs ? Math.min(positionMs, now.durationMs) : positionMs };
 }
@@ -136,10 +168,9 @@ export function reportDeck(identity: Identity, report: Omit<DeckNow, "trackIds">
   if (known) {
     Object.assign(known, identity);
     if (done < known.sent && time - known.sentAt < DOING_MS) return known;
-    known.now = now;
-    known.at = time;
+    put(known, now, time);
   }
-  const deck: Deck = known ?? { ...identity, now, at: time, asleep: false, savedAt: null, orders: [], sent: done, sentAt: 0, listening: 0 };
+  const deck: Deck = known ?? { ...identity, now, at: time, queue: Date.now(), asleep: false, savedAt: null, orders: [], sent: done, sentAt: 0, listening: 0 };
   room.decks.set(deck.id, deck);
   deck.asleep = false;
   if (!deck.listening) leaveAfter(room, deck, GRACE_MS);
@@ -150,7 +181,8 @@ export function reportDeck(identity: Identity, report: Omit<DeckNow, "trackIds">
 /**
  * Waits until a person's rack is newer than `seen` or something has been
  * asked of the player `id`, for up to `holdMs`. While it waits, the player is
- * there. Returns the rack's version, and what the player has still to do.
+ * there. Returns the rack's version, what the player has still to do, and the
+ * number of the last thing asked of it.
  */
 export async function listenOnRack(userId: string, id: string, { seen, done }: { seen: number; done: number }, signal?: AbortSignal, holdMs = HOLD_MS) {
   const room = roomOf(userId);
@@ -161,7 +193,7 @@ export async function listenOnRack(userId: string, id: string, { seen, done }: {
     deck.asleep = false;
     clearTimeout(deck.leaving);
   }
-  if (room.version === seen && !deck?.orders.length && !signal?.aborted) {
+  if (room.version === seen && !deck?.orders.length && !signal?.aborted && !isStopping()) {
     await new Promise<void>((resolve) => {
       const finish = () => {
         clearTimeout(timer);
@@ -174,8 +206,10 @@ export async function listenOnRack(userId: string, id: string, { seen, done }: {
       signal?.addEventListener("abort", finish);
     });
   }
+  // Failed rather than answered, so the player waits a moment before it asks again.
+  if (isStopping()) throw new Error("The server is stopping.");
   if (deck && --deck.listening === 0 && room.decks.get(id) === deck) leaveAfter(room, deck, GRACE_MS);
-  return { version: room.version, known: !!deck, orders: deck ? [...deck.orders] : [], savedAt: deck?.savedAt ?? null };
+  return { version: room.version, known: !!deck, orders: deck ? [...deck.orders] : [], sent: deck?.sent ?? 0, savedAt: deck?.savedAt ?? null };
 }
 
 /** A person's players, as they are now. */
@@ -187,20 +221,20 @@ export const playingDecks = () => [...rooms.values()].flatMap((room) => [...room
 /**
  * Asks something of a player, and shows it as done at once: everyone looking
  * at the rack sees the key go down without waiting for the player to answer.
- * False when it isn't there to be asked.
+ * Returns which version of the rack shows it and which queue the player then
+ * has, or null when it isn't there to be asked.
  */
 export function sendToDeck(userId: string, id: string, command: DeckCommand, time = Date.now()) {
   const deck = rooms.get(userId)?.decks.get(id);
-  if (!deck || deck.asleep) return false;
-  deck.now = afterCommand(nowOf(deck, time), command);
-  deck.at = time;
+  if (!deck || deck.asleep || deck.linkedTo) return null;
+  put(deck, afterCommand(nowOf(deck, time), command), time);
   deck.sentAt = time;
   // Only the last of a run of volumes or seeks matters, as when a fader is dragged.
   const last = deck.orders.at(-1);
   if (last?.command.type === command.type && (command.type === "volume" || command.type === "seek")) deck.orders.pop();
   deck.orders.push({ seq: ++deck.sent, command });
   rackChanged(userId);
-  return true;
+  return { version: roomOf(userId).version, queue: deck.queue };
 }
 
 /**
@@ -215,7 +249,7 @@ export async function reachDeck(userId: string, id: string, command: DeckCommand
     if (Date.now() >= until) {
       clearTimeout(deck.leaving);
       leave(roomOf(userId), deck);
-      return false;
+      return null;
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -226,12 +260,12 @@ export async function reachDeck(userId: string, id: string, command: DeckCommand
 export function afterCommand(now: DeckNow, command: DeckCommand): DeckNow {
   const last = now.trackIds.length - 1;
   // One that can skip from the last track is going round.
-  const goTo = (index: number, positionMs = 0, playing = true) => ({ ...now, index, positionMs, playing, canSkip: index < last || (now.canSkip && now.index === last) });
+  const goTo = (index: number, positionMs = 0, playing = true) => ({ ...now, index, positionMs, playing, loading: playing, durationMs: 0, canSkip: index < last || (now.canSkip && now.index === last) });
   switch (command.type) {
     case "play":
       return { ...now, playing: now.trackIds.length > 0 };
     case "pause":
-      return { ...now, playing: false };
+      return { ...now, playing: false, loading: false };
     case "next":
       return now.canSkip ? goTo(now.index < last ? now.index + 1 : 0) : now;
     case "previous":
@@ -240,19 +274,21 @@ export function afterCommand(now: DeckNow, command: DeckCommand): DeckNow {
       return { ...now, positionMs: now.durationMs ? Math.min(command.positionMs, now.durationMs) : command.positionMs };
     case "volume":
       return { ...now, volume: command.volume };
+    case "repeat":
+      return { ...now, repeat: command.repeat, canSkip: now.index < last || (command.repeat !== "off" && last >= 0) };
     case "jump":
       return now.trackIds[command.index] === undefined ? now : goTo(command.index, command.positionMs, command.playing);
     case "load": {
       const { trackIds, index, positionMs, playing } = command;
-      return { ...now, trackIds, index, positionMs, playing, durationMs: 0, canSkip: index < trackIds.length - 1 };
+      return { ...now, trackIds, index, positionMs, playing, loading: playing, durationMs: 0, canSkip: index < trackIds.length - 1 };
     }
     case "queue": {
       const { trackIds, index } = command;
       const isSame = trackIds[index] === now.trackIds[now.index];
-      return { ...now, trackIds, index, canSkip: index < trackIds.length - 1, ...(isSame ? {} : { positionMs: 0, durationMs: 0 }) };
+      return { ...now, trackIds, index, canSkip: index < trackIds.length - 1, ...(isSame ? {} : { positionMs: 0, durationMs: 0, loading: now.playing }) };
     }
     case "clear":
-      return { ...now, trackIds: [], index: 0, positionMs: 0, durationMs: 0, playing: false, canSkip: false };
+      return { ...now, trackIds: [], index: 0, positionMs: 0, durationMs: 0, playing: false, loading: false, canSkip: false };
   }
 }
 
@@ -265,12 +301,13 @@ export function deckSaved(deck: Deck, at: Date) {
 /**
  * The decks a player shows beside its own. Every phone is one, and every
  * browser tab something has been played in. A browser with none of those
- * shows as one deck, its newest tab, unless it is the browser looking.
+ * shows as one deck, its newest tab, unless it is the browser looking. The
+ * deck a player is linked to is always there.
  */
-export function shownTo(decks: Deck[], viewer: { id: string; browser: string | null }) {
+export function shownTo(decks: Deck[], viewer: { id: string; browser: string | null; linkedTo: string | null }) {
   const others = decks.filter((deck) => deck.id !== viewer.id);
   return others.filter((deck) => {
-    if (deck.kind === "phone" || deck.used) return true;
+    if (deck.kind === "phone" || deck.used || deck.id === viewer.linkedTo) return true;
     if (deck.browser === viewer.browser) return false;
     const tabs = others.filter((tab) => tab.browser === deck.browser);
     return !tabs.some((tab) => tab.used) && tabs.reduce((best, tab) => (tab.at > best.at ? tab : best)) === deck;

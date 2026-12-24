@@ -136,7 +136,7 @@ export function NewUserView() {
           </p>
         ) : null}
         <FormActions>
-          <Button type="submit" variant="brand" disabled={!username.trim() || password.length < 12 || create.isPending}>
+          <Button type="submit" variant="brand" disabled={!username.trim() || password.length < 12} pending={create.isPending}>
             Add user
           </Button>
           <Button variant="outline" asChild>

@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 
 import { afterCommand, browserName, decksOf, listenOnRack, nowOf, reachDeck, reportDeck, sendToDeck, shownTo, type Deck, type DeckNow } from "./decks";
 
-const now: DeckNow = { trackIds: [1, 2, 3], index: 1, positionMs: 60_000, durationMs: 200_000, playing: true, volume: 1, canSkip: true, blocked: false };
+const now: DeckNow = { trackIds: [1, 2, 3], index: 1, positionMs: 60_000, durationMs: 200_000, playing: true, loading: false, repeat: "off", volume: 1, canSkip: true, blocked: false };
 let people = 0;
-const player = (id = "a") => ({ id, userId: `u${people}`, username: "ann", name: "Chrome on Mac", kind: "browser" as const, browser: "b1", used: true });
+const player = (id = "a") => ({ id, userId: `u${people}`, username: "ann", name: "Chrome on Mac", kind: "browser" as const, browser: "b1", used: true, linkedTo: null });
 const someone = (id?: string) => (people++, player(id));
 
 describe("what a deck will have on", () => {
@@ -31,11 +31,33 @@ test("a deck moves on while it plays, never past the end", () => {
   expect(nowOf({ now: { ...now, playing: false }, at: 1_000 }, 6_000).positionMs).toBe(60_000);
 });
 
+test("a track on its way stands still until it sounds", () => {
+  const next = afterCommand(now, { type: "next" });
+  expect(next.loading).toBe(true);
+  expect(nowOf({ now: next, at: 1_000 }, 6_000).positionMs).toBe(0);
+});
+
 describe("the rack", () => {
+  test("numbers a player's queue anew only when the tracks in it change", () => {
+    const me = someone();
+    const first = reportDeck(me, now, 0)!.queue;
+    expect(sendToDeck(me.userId, "a", { type: "next" })?.queue).toBe(first);
+    const second = sendToDeck(me.userId, "a", { type: "queue", trackIds: [3, 4], index: 0 })!.queue;
+    expect(second).toBeGreaterThan(first);
+    // The player's own account of the same change.
+    expect(reportDeck(me, { ...now, trackIds: [3, 4], index: 0 }, 2)?.queue).toBe(second);
+  });
+
+  test("takes no order for a player that is linked to another", () => {
+    const me = someone();
+    reportDeck({ ...me, linkedTo: "b" }, { ...now, trackIds: [], playing: false }, 0);
+    expect(sendToDeck(me.userId, "a", { type: "play" })).toBeNull();
+  });
+
   test("shows what was asked until the player has done it", () => {
     const me = someone();
     reportDeck(me, now, 0, 1_000);
-    expect(sendToDeck(me.userId, "a", { type: "pause" }, 2_000)).toBe(true);
+    expect(sendToDeck(me.userId, "a", { type: "pause" }, 2_000)).not.toBeNull();
     // Sent before the player heard.
     reportDeck(me, now, 0, 2_100);
     expect(decksOf(me.userId)[0]?.now).toMatchObject({ playing: false, positionMs: 61_000 });
@@ -58,7 +80,7 @@ describe("the rack", () => {
   test("is one person's: nobody else can ask anything of it", () => {
     const me = someone();
     reportDeck(me, now, 0);
-    expect(sendToDeck("someone else", "a", { type: "pause" })).toBe(false);
+    expect(sendToDeck("someone else", "a", { type: "pause" })).toBeNull();
   });
 
   test("answers a waiting player as soon as something is asked of it, and again until it is done", async () => {
@@ -76,13 +98,13 @@ describe("the rack", () => {
   test("doesn't take an order for a player that has gone, and lets go of it", async () => {
     const me = someone();
     reportDeck(me, now, 0);
-    expect(await reachDeck(me.userId, "a", { type: "pause" }, 20)).toBe(false);
+    expect(await reachDeck(me.userId, "a", { type: "pause" }, 20)).toBeNull();
     expect(decksOf(me.userId)).toHaveLength(0);
     reportDeck(me, now, 0);
     const { version } = await listenOnRack(me.userId, "a", { seen: 0, done: 0 });
     const reached = reachDeck(me.userId, "a", { type: "pause" }, 1_000);
     const { orders } = await listenOnRack(me.userId, "a", { seen: version, done: 0 });
-    expect(await reached).toBe(true);
+    expect(await reached).not.toBeNull();
     expect(orders).toHaveLength(1);
   });
 
@@ -100,8 +122,9 @@ describe("the rack", () => {
 
 test("a browser's tabs that nothing was played in come down to one, and to none for the browser itself", () => {
   const deck = (id: string, browser: string | null, used: boolean, at = 0) => ({ ...player(id), browser, used, kind: browser ? "browser" : "phone", now, at }) as Deck;
-  const shown = (decks: Deck[]) => shownTo(decks, { id: "me", browser: "here" }).map(({ id }) => id);
+  const shown = (decks: Deck[], linkedTo: string | null = null) => shownTo(decks, { id: "me", browser: "here", linkedTo }).map(({ id }) => id);
   expect(shown([deck("me", "here", true), deck("spare", "here", false), deck("paused", "here", true)])).toEqual(["paused"]);
+  expect(shown([deck("me", "here", true), deck("spare", "here", false)], "spare")).toEqual(["spare"]);
   expect(shown([deck("x1", "x", false, 9), deck("x2", "x", false, 1), deck("phone", null, false)])).toEqual(["x1", "phone"]);
   expect(shown([deck("x1", "x", false, 9), deck("x2", "x", true)])).toEqual(["x2"]);
 });

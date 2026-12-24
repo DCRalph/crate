@@ -100,7 +100,7 @@ export function RuleView({ id }: { id: number }) {
           </>
         }
         action={
-          <Button variant="secondary" size="sm" disabled={sync.isPending} onClick={() => sync.mutate({ id }, { onSuccess: () => toast("Rebuilt from what is scanned now") })}>
+          <Button variant="secondary" size="sm" pending={sync.isPending} onClick={() => sync.mutate({ id }, { onSuccess: () => toast("Rebuilt from what is scanned now") })}>
             Rebuild now
           </Button>
         }
@@ -139,7 +139,7 @@ export function RuleView({ id }: { id: number }) {
         <FormActions>
           <Button
             variant="outline"
-            disabled={remove.isPending}
+            pending={remove.isPending}
             onClick={async () => {
               const ok = await confirm({
                 title: "Remove this rule?",

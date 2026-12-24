@@ -7,9 +7,12 @@ import { Play } from "lucide-react";
 import { toast } from "sonner";
 
 import { Cover } from "~/components/library/cover";
+import { useListLoading } from "~/components/player/loading";
 import { playWhenLoaded, usePlayer } from "~/components/player/store";
 import { Button } from "~/components/ui/button";
+import { LoadLine } from "~/components/ui/load-line";
 import { PopoverContent } from "~/components/ui/popover";
+import { Skeleton } from "~/components/ui/skeleton";
 import { finder } from "~/lib/find";
 import { count, formatDuration } from "~/lib/format";
 import { searchHref, type SearchKind } from "~/lib/search";
@@ -85,7 +88,7 @@ export function useQuickSearch({ query, enabled, onSeeAll, onLeave }: { query: s
   const groups = everyGroup.filter((group) => group.options.length > 0);
   const options = groups.flatMap((group) => group.options);
   const chosen = options[active];
-  const open = enabled && query.trim().length > 0 && !dismissed && !!found;
+  const open = enabled && query.trim().length > 0 && !dismissed;
 
   const playList = async (name: string, from: string, load: () => Promise<WebTrack[]>) => {
     try {
@@ -98,7 +101,7 @@ export function useQuickSearch({ query, enabled, onSeeAll, onLeave }: { query: s
   const play = (option: Option) => {
     switch (option.kind) {
       case "track":
-        return usePlayer.getState().play([option.track], 0);
+        return usePlayer.getState().play([option.track], 0, option.key);
       case "album":
         return void playList(option.album.name, `album:${option.album.id}`, async () => (await queryClient.fetchQuery(trpc.library.album.queryOptions({ id: option.album.id }))).tracks);
       case "artist":
@@ -160,7 +163,13 @@ export function useQuickSearch({ query, enabled, onSeeAll, onLeave }: { query: s
       // Escape is the box's to handle, so it closes these and not anything behind them.
       onEscapeKeyDown={(event) => event.preventDefault()}
     >
-      {options.length ? (
+      {!found || (!options.length && (results.isPlaceholderData || allPlaylists.isLoading)) ? (
+        results.isError ? (
+          <p className="text-muted-foreground px-3 py-3 text-sm">{results.error.message}</p>
+        ) : (
+          <SearchSkeleton />
+        )
+      ) : options.length ? (
         <div id={listId} role="listbox" aria-label="Results" className={cn("py-1 transition-opacity", results.isPlaceholderData && "opacity-60")}>
           {groups.map((group) => (
             <div key={group.title} role="group" aria-label={group.title} className="py-1">
@@ -175,7 +184,7 @@ export function useQuickSearch({ query, enabled, onSeeAll, onLeave }: { query: s
               {group.options.map((option) => {
                 const index = options.indexOf(option);
                 return (
-                  <Row key={option.key} id={optionId(option)} active={index === active} onHover={() => setActive(index)}>
+                  <Row key={option.key} id={optionId(option)} from={option.key} active={index === active} onHover={() => setActive(index)}>
                     <OptionRow option={option} onPlay={() => play(option)} onLeave={onLeave} />
                   </Row>
                 );
@@ -202,8 +211,26 @@ export function useQuickSearch({ query, enabled, onSeeAll, onLeave }: { query: s
   return { open, setOpen: (next: boolean) => setDismissed(!next), inputProps, onKeyDown, panel };
 }
 
-/** One option's line: the arrows' choice is shaded with a coral edge, as a chosen track row is. */
-function Row({ id, active, onHover, children }: { id: string; active: boolean; onHover: () => void; children: ReactNode }) {
+/** Static lines in the shape of the results while the first of them load. */
+function SearchSkeleton() {
+  return (
+    <div className="animate-arrive flex flex-col gap-3 px-3 py-3" aria-hidden>
+      {[55, 70, 40, 60].map((width) => (
+        <div key={width} className="flex items-center gap-2.5">
+          <Skeleton className="size-7 shrink-0 rounded-[3px]" />
+          <Skeleton className="h-3.5" style={{ width: `${width}%` }} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * One option's line: the arrows' choice is shaded with a coral edge, as a
+ * chosen track row is. Once played, a line fills along its foot until it
+ * sounds (`from` names it as the queue does).
+ */
+function Row({ id, from, active, onHover, children }: { id: string; from: string; active: boolean; onHover: () => void; children: ReactNode }) {
   return (
     <div
       id={id}
@@ -213,6 +240,7 @@ function Row({ id, active, onHover, children }: { id: string; active: boolean; o
       className={cn("relative", active && "bg-muted shadow-[inset_3px_0_0_var(--brand)]")}
     >
       {children}
+      <LoadLine stage={useListLoading(from)} className="inset-x-0 bottom-0 h-0.5" />
     </div>
   );
 }

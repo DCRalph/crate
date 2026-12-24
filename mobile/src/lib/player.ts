@@ -16,7 +16,21 @@ export type Repeat = "off" | "all" | "one";
 /** A queue saved from another of the person's devices, to carry on from. */
 export type Offer = { serverId: string; tracks: Track[]; index: number; position: number; device: string | null; changedAt: string };
 
+/** What the phone had on when it was linked to another device, to put back afterwards. */
+type Own = Pick<Player, "queue" | "index" | "serverId" | "from" | "repeat" | "unshuffled" | "position" | "volume">;
+/** Another device's deck, on one of the person's servers. */
+type Linked = { id: string; name: string; serverId: string };
+
 type Player = {
+  /**
+   * The device this phone is linked to (`decks.ts`), and what was on here
+   * before. All the rest is then what that device has on: changing it here
+   * changes it there, and the phone makes no sound. Null when it plays itself.
+   */
+  link: (Linked & { own: Own }) | null;
+  /** Counts the times a track was chosen, and a point moved to in one, while linked: what the other device is told of. */
+  chosen: number;
+  sought: number;
   /** What plays, in order, and the server it is from. */
   queue: Track[];
   index: number;
@@ -61,6 +75,10 @@ type Player = {
   checkOffer: () => Promise<void>;
   acceptOffer: () => void;
   dismissOffer: () => void;
+  /** Links the phone to another device's deck. With `bring` what is on here goes along; otherwise what is on there is taken up. */
+  linkTo: (to: Linked, bring?: boolean) => void;
+  /** Plays on the phone again: what was on it before is back, paused where it was. The other device carries on by itself. */
+  unlink: () => void;
   /** Stops and empties the queue, for when the phone leaves the server it came from. */
   stop: () => void;
 };
@@ -170,7 +188,7 @@ function tidy(keep: File[]) {
 }
 
 // The queue as it was when the app was last open, and what this phone knows of the queue saved on the server.
-type Saved = Pick<Player, "queue" | "index" | "serverId" | "from" | "repeat" | "unshuffled" | "position"> & { syncedAt?: string; dismissedAt?: string };
+type Saved = Pick<Player, "queue" | "index" | "serverId" | "from" | "repeat" | "unshuffled" | "position"> & { syncedAt?: string; dismissedAt?: string; link?: Linked };
 const savedFile = () => new File(Paths.document, "queue.json");
 /** When the server last took this phone's queue, by the server's clock. A later time there means another device has saved since. */
 let syncedAt: string | undefined;
@@ -230,15 +248,17 @@ export const usePlayer = create<Player>()((set, get) => {
   let lastSaved = 0;
   const saveHere = () => {
     lastSaved = Date.now();
-    const { queue, index, serverId, from, repeat, unshuffled, position } = get();
+    const { link } = get();
+    // While linked, what is on is the other device's. The phone keeps its own.
+    const { queue, index, serverId, from, repeat, unshuffled, position } = link?.own ?? get();
     const file = savedFile();
     if (!file.exists) file.create();
-    file.write(JSON.stringify({ queue, index, serverId, from, repeat, unshuffled, position, syncedAt, dismissedAt } satisfies Saved));
+    file.write(JSON.stringify({ queue, index, serverId, from, repeat, unshuffled, position, syncedAt, dismissedAt, ...(link && { link: { id: link.id, name: link.name, serverId: link.serverId } }) } satisfies Saved));
   };
   const push = () => {
     const server = serverOf();
-    const { queue, index, position } = get();
-    if (!server || !queue.length || !useSettings.getState().syncQueue) return;
+    const { link, queue, index, position } = get();
+    if (!server || link || !queue.length || !useSettings.getState().syncQueue) return;
     void clientFor(server)
       .queue.save.mutate({ trackIds: queue.map((track) => track.id), currentId: queue[index]?.id ?? null, positionMs: Math.round(position * 1000) })
       .then((saved) => {
@@ -405,12 +425,13 @@ export const usePlayer = create<Player>()((set, get) => {
     return true;
   };
 
-  /** Loads the current track onto the live deck and starts it, `at` seconds in. */
+  /** Loads the current track onto the live deck and starts it, `at` seconds in. Linked, the other device is asked to instead. */
   const load = async (at = 0) => {
-    const { queue, index } = get();
+    const { link, queue, index, chosen } = get();
     const track = queue[index];
     const server = serverOf();
     if (!track || !server) return;
+    if (link) return set({ loading: true, playing: true, position: at, duration: track.duration, chosen: chosen + 1 });
     const [first, second] = ensureDecks();
     settle();
     const marker = ++turn;
@@ -467,27 +488,40 @@ export const usePlayer = create<Player>()((set, get) => {
     void load(at);
   };
 
-  /** Stops the sound and leaves the queue waiting for Play where it stands, like one brought back at launch. */
-  const lay = () => {
+  /** Stops the sound and lets go of what was loaded. */
+  const silence = () => {
     settle();
     turn++;
     loaded = false;
     ready = null;
     decks?.[0].pause();
     decks?.[1].pause();
+  };
+
+  /** Stops the sound and leaves the queue waiting for Play where it stands, like one brought back at launch. */
+  const lay = () => {
+    if (get().link) return set({ loading: false, playing: false, chosen: get().chosen + 1 });
+    silence();
     set({ loading: false, playing: false });
     changed();
   };
 
   /** After the queue was edited around the current track: what follows may be different now. */
   const edited = () => {
+    if (get().link) return;
     stopWatching();
     ready = null;
     changed();
     if (loaded) void prepare();
   };
 
+  /** Nothing on. */
+  const bare = { queue: [], index: 0, from: null, unshuffled: null, playing: false, loading: false, position: 0, duration: 0, offer: null };
+
   return {
+    link: null,
+    chosen: 0,
+    sought: 0,
     queue: [],
     index: 0,
     serverId: null,
@@ -504,8 +538,9 @@ export const usePlayer = create<Player>()((set, get) => {
       if (tracks.length) begin(server, tracks, startAt, from ?? null);
     },
     toggle: () => {
-      const { queue, playing, position } = get();
+      const { link, queue, playing, position } = get();
       if (!queue.length) return;
+      if (link) return set({ playing: !playing, loading: false });
       // Still on its way: what is wanted changes, and the load goes by it when it lands. If it has landed and the deck just hasn't said it is sounding yet, the deck is told too.
       if (get().loading) {
         const deck = loaded ? decks?.[live] : undefined;
@@ -548,6 +583,7 @@ export const usePlayer = create<Player>()((set, get) => {
       void load();
     },
     seek: (seconds) => {
+      if (get().link) return set({ position: seconds, sought: get().sought + 1 });
       stopWatching();
       soughtAt = Date.now();
       if (loaded) void decks?.[live]?.seekTo(seconds);
@@ -568,10 +604,10 @@ export const usePlayer = create<Player>()((set, get) => {
       edited();
     },
     removeAt: (at) => {
-      const { queue, index, unshuffled } = get();
+      const { link, queue, index, unshuffled } = get();
       const gone = queue[at];
       if (!gone) return;
-      if (queue.length === 1) return get().stop();
+      if (queue.length === 1) return link ? set(bare) : get().stop();
       const rest = queue.filter((_, position) => position !== at);
       const without = unshuffled && unshuffled.filter((track, position) => position !== unshuffled.indexOf(gone));
       if (at !== index) {
@@ -639,26 +675,28 @@ export const usePlayer = create<Player>()((set, get) => {
       }
       ({ syncedAt, dismissedAt } = saved);
       const current = saved.queue?.[saved.index ?? 0];
-      if (!saved.queue || !current || !useServers.getState().servers.some((server) => server.id === saved.serverId)) return;
-      set({
-        queue: saved.queue,
-        index: saved.index ?? 0,
-        serverId: saved.serverId ?? null,
-        from: saved.from ?? null,
-        repeat: saved.repeat ?? "off",
-        unshuffled: saved.unshuffled ?? null,
-        position: saved.position ?? 0,
-        duration: current.duration,
-      });
+      if (saved.queue && current && useServers.getState().servers.some((server) => server.id === saved.serverId)) {
+        set({
+          queue: saved.queue,
+          index: saved.index ?? 0,
+          serverId: saved.serverId ?? null,
+          from: saved.from ?? null,
+          repeat: saved.repeat ?? "off",
+          unshuffled: saved.unshuffled ?? null,
+          position: saved.position ?? 0,
+          duration: current.duration,
+        });
+      }
+      if (saved.link && saved.link.serverId === useServers.getState().activeId) get().linkTo(saved.link);
     },
     checkOffer: async () => {
       const server = useServers.getState().servers.find((candidate) => candidate.id === useServers.getState().activeId);
-      if (!server || get().playing || !useSettings.getState().syncQueue) return;
+      if (!server || get().link || get().playing || !useSettings.getState().syncQueue) return;
       const saved = await clientFor(server)
         .queue.get.query()
         .catch(() => null);
       // Nothing saved, or the phone moved on while the server was answering: to playing, or to another server.
-      if (!saved || get().playing || useServers.getState().activeId !== server.id) return;
+      if (!saved || get().link || get().playing || useServers.getState().activeId !== server.id) return;
       const changedAt = saved.changedAt.toISOString();
       // This phone's own last save, or an offer already turned down.
       if (changedAt === syncedAt || changedAt === dismissedAt) return set({ offer: null });
@@ -676,16 +714,34 @@ export const usePlayer = create<Player>()((set, get) => {
       set({ offer: null });
       saveHere();
     },
+    linkTo: (to, bring = false) => {
+      const { link, queue, index, serverId, from, repeat, unshuffled, volume, chosen } = get();
+      const position = positionNow();
+      silence();
+      decks?.[live].clearLockScreenControls();
+      set({
+        // Going straight from one device to another keeps what was put aside first.
+        link: { id: to.id, name: to.name, serverId: to.serverId, own: link?.own ?? { queue, index, serverId, from, repeat, unshuffled, position, volume } },
+        chosen: chosen + 1,
+        serverId: to.serverId,
+        ...(bring ? { position, offer: null } : bare),
+      });
+      saveHere();
+    },
+    unlink: () => {
+      const { link, chosen } = get();
+      if (!link) return;
+      const { own } = link;
+      set({ ...own, link: null, chosen: chosen + 1, duration: own.queue[own.index]?.duration ?? 0, playing: false, loading: false });
+      saveHere();
+      // What the other device plays can be carried on with here.
+      void get().checkOffer();
+    },
     stop: () => {
-      settle();
-      turn++;
-      loaded = false;
-      ready = null;
-      decks?.[0].pause();
-      decks?.[1].pause();
+      silence();
       decks?.[live].clearLockScreenControls();
       tidy([]);
-      set({ queue: [], index: 0, serverId: null, from: null, unshuffled: null, playing: false, loading: false, position: 0, duration: 0, offer: null });
+      set({ ...bare, link: null, serverId: null });
       if (saveSoon) clearTimeout(saveSoon);
       if (pushSoon) clearTimeout(pushSoon);
       saveHere();
@@ -693,7 +749,7 @@ export const usePlayer = create<Player>()((set, get) => {
   };
 });
 
-/** Where the track is this moment, in seconds. The store's own `position` is up to half a second behind. */
+/** Where the track is this moment, in seconds, as near as is known. The store's own `position` is up to half a second behind. */
 export function positionNow() {
   const { position, playing, loading } = usePlayer.getState();
   const isExact = decks && loaded && playing && !loading && !pendingSeek && Date.now() - soughtAt > 700;

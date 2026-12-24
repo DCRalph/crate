@@ -64,7 +64,7 @@ export function NewAppView() {
               </Field>
             </FormSection>
             <FormActions>
-              <Button type="submit" variant="brand" disabled={!name.trim() || create.isPending}>
+              <Button type="submit" variant="brand" disabled={!name.trim()} pending={create.isPending}>
                 Create password
               </Button>
               <Button variant="outline" asChild>

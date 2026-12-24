@@ -1,13 +1,16 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { useQuery } from "@tanstack/react-query";
 
+import { LoadLine, type LoadStage } from "~/components/ui/load-line";
 import { Slider } from "~/components/ui/slider";
 import { formatDuration } from "~/lib/format";
 import { cn } from "~/lib/utils";
 import { isFinal } from "~/trpc/failure";
 import { useTRPC } from "~/trpc/react";
+import { usePlayerLoading } from "./loading";
+import { usePlayhead } from "./playhead";
 
 /** A bar and the gap after it, in pixels: a bar one pixel wide, then half a pixel of gap. */
 const pitch = 1.5;
@@ -36,10 +39,11 @@ const Bars = memo(function Bars({ peaks, count }: { peaks: number[]; count: numb
 
 /**
  * A waveform filling its parent: every bar faint, and the part already played
- * solid on top. As many bars as fit the width. One colour throughout, or on
+ * solid on top. What has been fetched and not yet played (`fetched`) is
+ * between the two. As many bars as fit the width. One colour throughout, or on
  * the console (`lit`) the played part lit amber, glowing.
  */
-function Waveform({ peaks, played, lit }: { peaks: number[]; played: number; lit: boolean }) {
+function Waveform({ peaks, played, fetched, lit }: { peaks: number[]; played: number; fetched: number; lit: boolean }) {
   const [width, setWidth] = useState(0);
   const measure = useCallback((element: HTMLDivElement | null) => {
     if (!element) return;
@@ -53,8 +57,13 @@ function Waveform({ peaks, played, lit }: { peaks: number[]; played: number; lit
     <div ref={measure} className="animate-arrive absolute inset-0">
       {width ? (
         <>
-          <div className="absolute inset-0 opacity-40">
+          <div className="absolute inset-0 opacity-15">
             <Bars peaks={peaks} count={count} />
+          </div>
+          <div className="absolute inset-y-0 left-0 overflow-hidden opacity-40" style={{ width: `${fetched * 100}%` }}>
+            <div className="h-full" style={{ width }}>
+              <Bars peaks={peaks} count={count} />
+            </div>
           </div>
           <div
             className={cn("absolute inset-y-0 left-0 overflow-hidden", lit && "text-lamp drop-shadow-[0_0_3px_rgb(255_196_77/0.55)]")}
@@ -88,6 +97,8 @@ export function Scrubber({
   tone,
   size = "md",
   canSeek = true,
+  fetched,
+  loading = null,
   className,
 }: {
   /** The track being played, or undefined with nothing on the deck. */
@@ -101,6 +112,10 @@ export function Scrubber({
   size?: "sm" | "md" | "lg";
   /** False for one that only shows where the track is. */
   canSeek?: boolean;
+  /** How far into the track has been fetched, in seconds. Left out where that isn't known, and all of it is drawn alike. */
+  fetched?: number;
+  /** Fills a line along the foot of the waveform while the track isn't sounding yet. */
+  loading?: LoadStage | null;
   className?: string;
 }) {
   const trpc = useTRPC();
@@ -135,6 +150,9 @@ export function Scrubber({
     setMoved(null);
   };
   const shown = moved ?? time;
+  /** A point in the track as a share of it. */
+  const share = (seconds: number) => (duration ? Math.min(seconds / duration, 1) : 0);
+  const shareFetched = fetched === undefined ? undefined : share(fetched);
 
   return (
     <div
@@ -151,9 +169,11 @@ export function Scrubber({
           size === "lg" ? "order-1 col-span-2 h-20" : size === "sm" ? "h-5" : "h-9",
         )}
       >
-        {peaks ? <Waveform key={trackId} peaks={peaks} played={duration ? Math.min(shown / duration, 1) : 0} lit={tone === "lamp"} /> : null}
+        {peaks ? <Waveform key={trackId} peaks={peaks} played={share(shown)} fetched={shareFetched ?? 1} lit={tone === "lamp"} /> : null}
+        <LoadLine stage={loading} className="inset-x-0 bottom-0 h-0.5 rounded-full" />
         <Slider
           tone={tone}
+          fetched={shareFetched}
           aria-label="Seek"
           aria-valuetext={`${formatDuration(shown)} of ${formatDuration(duration)}`}
           disabled={trackId === undefined || !canSeek}
@@ -183,4 +203,10 @@ export function Scrubber({
       {size === "sm" ? null : <span className="w-9">{formatDuration(duration)}</span>}
     </div>
   );
+}
+
+/** The scrubber of this player's own track, which also shows it loading and how much of it has been fetched. */
+export function PlayerScrubber(props: Omit<ComponentProps<typeof Scrubber>, "fetched" | "loading">) {
+  const fetched = usePlayhead((state) => state.fetched);
+  return <Scrubber {...props} fetched={fetched} loading={usePlayerLoading()} />;
 }

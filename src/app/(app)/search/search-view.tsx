@@ -53,8 +53,8 @@ export function SearchView() {
   }
   const found = results.data;
   const nothing = found ? !found.artists.length && !found.albums.length && !found.tracks.length && !playlists.length : false;
-  // The last search's results stay up while the next loads, unless there were none: "nothing for daft" would be said before anyone had looked.
-  if (!found || (results.isPlaceholderData && nothing)) {
+  // The last search's results stay up while the next loads, unless there were none: "nothing for daft" would be said before anyone had looked. Playlists are looked through too.
+  if (!found || (nothing && (results.isPlaceholderData || allPlaylists.isLoading))) {
     return (
       <Page>
         <TrackTableSkeleton covers />

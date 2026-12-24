@@ -62,7 +62,7 @@ export function NewFolderView({ parentId: startParent }: { parentId: number | nu
           />
         </FormSection>
         <FormActions>
-          <Button type="submit" variant="brand" disabled={!name.trim() || create.isPending}>
+          <Button type="submit" variant="brand" disabled={!name.trim()} pending={create.isPending}>
             Create folder
           </Button>
           <Button variant="outline" asChild>

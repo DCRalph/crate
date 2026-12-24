@@ -112,6 +112,8 @@ export function watchCar() {
   if (!native) return;
 
   native.addListener("onLoad", ({ request, list }) => {
+    // A car plays what the phone plays, so it doesn't stay the remote of something at home.
+    usePlayer.getState().unlink();
     const server = activeServer();
     if (!server) return native.fill(request, [], "Add a server in Crate on your phone.");
     rowsOf(server, list).then(

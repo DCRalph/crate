@@ -6,6 +6,7 @@ import { PlayerBar } from "~/components/player/player-bar";
 import { QueueDock } from "~/components/player/queue-dock";
 import { ContentScroller } from "~/components/shell/content-scroller";
 import { CrumbProvider } from "~/components/shell/crumb";
+import { NavigationLine } from "~/components/shell/navigation-line";
 import { GroupTabs, Rail } from "~/components/shell/rail";
 import { requireUser } from "~/server/auth/session";
 
@@ -43,6 +44,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             </div>
             {/* Where Now playing is drawn, over the page, when it is open. */}
             <div id={nowPlayingLayer} className="contents" />
+            <Suspense>
+              <NavigationLine />
+            </Suspense>
             <div className="glass-bevel absolute inset-0 z-20" aria-hidden />
           </div>
         </div>

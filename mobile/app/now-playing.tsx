@@ -107,6 +107,7 @@ function Like({ track }: { track: Track }) {
  *    or takes it out.
  *  - Minimal: the cover, the name, the waveform and three keys, centred.
  *    Nothing fades on a phone: the keys are always there to touch.
+ * Linked to another device, a line at the top says which, with the way out.
  * It is a sheet on the glass, and pulling it down closes it.
  */
 export default function NowPlaying() {
@@ -120,12 +121,24 @@ export default function NowPlaying() {
   const playing = usePlayer((state) => state.playing);
   const loading = usePlayer((state) => state.loading);
   const mode = useSettings((state) => state.nowPlaying);
+  const link = usePlayer((state) => state.link);
 
   const bar = (
-    <View style={styles.bar}>
-      <Segments name="Layout" options={modes} value={mode} onChange={(nowPlaying) => useSettings.getState().change({ nowPlaying })} />
-      <GlassButton label="Close" icon={X} size={38} onPress={() => router.back()} />
-    </View>
+    <>
+      <View style={styles.bar}>
+        <Segments name="Layout" options={modes} value={mode} onChange={(nowPlaying) => useSettings.getState().change({ nowPlaying })} />
+        <GlassButton label="Close" icon={X} size={38} onPress={() => router.back()} />
+      </View>
+      {link ? (
+        <Inset style={styles.linked}>
+          <Lamp lit={playing} />
+          <Text numberOfLines={1} style={[label, { flex: 1, fontSize: 11, color: deck.chrome }]}>
+            Playing on {link.name}
+          </Text>
+          <Key small label="Unlink" name={`Unlink from ${link.name}`} onPress={usePlayer.getState().unlink} />
+        </Inset>
+      ) : null}
+    </>
   );
 
   if (!track) {
@@ -233,6 +246,7 @@ export default function NowPlaying() {
 
 const styles = StyleSheet.create({
   page: { flex: 1 },
+  linked: { flexDirection: "row", alignItems: "center", gap: 9, marginHorizontal: 16, marginTop: 10, marginBottom: 2, paddingLeft: 12, paddingRight: 7, paddingVertical: 7 },
   bar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingTop: 16, paddingBottom: 0 },
   // Room above the cover for its light, which the list would otherwise cut off.
   detailed: { paddingHorizontal: 20, paddingTop: 22 },

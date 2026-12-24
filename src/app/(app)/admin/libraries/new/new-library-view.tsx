@@ -95,13 +95,14 @@ export function NewLibraryView() {
           {testResult?.ok ? <p className="text-muted-foreground text-xs">{testResult.message}</p> : null}
         </FormSection>
         <FormActions>
-          <Button type="submit" variant="brand" disabled={!name.trim() || !ready || create.isPending}>
+          <Button type="submit" variant="brand" disabled={!name.trim() || !ready} pending={create.isPending}>
             Add and scan
           </Button>
           <Button
             type="button"
             variant="secondary"
-            disabled={!ready || test.isPending || create.isPending}
+            disabled={!ready || create.isPending}
+            pending={test.isPending}
             onClick={() => test.mutate({ source: toSourcePayload(source) })}
           >
             {test.isPending ? "Testing..." : "Test connection"}

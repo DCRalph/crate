@@ -191,7 +191,7 @@ function AnalyseButton({ id, label }: { id: number; label: string }) {
   return (
     <span className="flex items-center gap-3">
       {analyse.isError ? <span className="text-destructive text-[12.5px]">{analyse.error.message}</span> : null}
-      <Button variant="secondary" size="sm" disabled={analyse.isPending} onClick={() => analyse.mutate({ id })}>
+      <Button variant="secondary" size="sm" pending={analyse.isPending} onClick={() => analyse.mutate({ id })}>
         {analyse.isPending ? "Analysing" : label}
       </Button>
     </span>

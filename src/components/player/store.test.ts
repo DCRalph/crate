@@ -105,13 +105,13 @@ describe("queue", () => {
 
   test("a tile's late answer doesn't undo a later choice, and an empty one leaves the queue alone", async () => {
     let answer: (found: WebTrack[]) => void = () => undefined;
-    const late = playWhenLoaded(() => new Promise<WebTrack[]>((resolve) => (answer = resolve)));
+    const late = playWhenLoaded(() => new Promise<WebTrack[]>((resolve) => (answer = resolve)), "album:1");
     state().play(tracks, 0);
     answer([track(9)]);
     expect(await late).toBe("superseded");
     expect(current()).toBe(1);
 
-    expect(await playWhenLoaded(async () => [])).toBe("empty");
+    expect(await playWhenLoaded(async () => [], "album:1")).toBe("empty");
     expect(current()).toBe(1);
   });
 

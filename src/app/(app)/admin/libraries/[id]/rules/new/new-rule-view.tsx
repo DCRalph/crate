@@ -78,7 +78,7 @@ export function NewRuleView({ libraryId }: { libraryId: number }) {
 
         {create.error ? <p className="text-destructive text-sm">{create.error.message}</p> : null}
         <FormActions>
-          <Button type="submit" variant="brand" disabled={create.isPending}>
+          <Button type="submit" variant="brand" pending={create.isPending}>
             Add rule
           </Button>
           <Button variant="outline" asChild>

@@ -168,7 +168,8 @@ export function UserView({ id }: { id: string }) {
       >
         <Button
           variant="outline"
-          disabled={remove.isPending || data.isSelf}
+          disabled={data.isSelf}
+          pending={remove.isPending}
           onClick={async () => {
             const ok = await confirm({
               title: `Delete ${name}?`,
@@ -213,7 +214,7 @@ function NameForm({ id, name }: { id: string; name: string }) {
       <Field label="Display name" htmlFor="user-name" error={save.error?.message} hint="Shown in the app in place of their username.">
         <div className="flex gap-2">
           <Input id="user-name" autoComplete="off" maxLength={80} value={value} onChange={(event) => setValue(event.target.value)} />
-          <Button type="submit" variant="secondary" disabled={!value.trim() || value.trim() === name || save.isPending}>
+          <Button type="submit" variant="secondary" disabled={!value.trim() || value.trim() === name} pending={save.isPending}>
             Save
           </Button>
         </div>
@@ -255,7 +256,7 @@ function PasswordForm({ id, name }: { id: string; name: string }) {
           hint={done ? "Set. Copy it before you leave: it is not shown again." : "At least 12 characters. They can change it after signing in."}
         />
         <FormActions>
-          <Button type="submit" disabled={password.length < 12 || done || set.isPending}>
+          <Button type="submit" disabled={password.length < 12 || done} pending={set.isPending}>
             Set password
           </Button>
         </FormActions>
