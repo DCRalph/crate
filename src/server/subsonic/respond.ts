@@ -23,10 +23,16 @@ export const errorCodes = {
   70: "Not found.",
 } as const;
 
+/** The HTTP status that says the same as each error, for the one call that answers with it. */
+export const httpStatuses: Record<keyof typeof errorCodes, number> = { 0: 500, 10: 400, 40: 401, 41: 401, 42: 401, 43: 400, 44: 401, 50: 403, 70: 404 };
+
 export type Payload = Record<string, unknown>;
 
+// Characters XML 1.0 has no way to write. One in a tag would make a client reject the whole response.
+const unwritable = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
+
 const escapeXml = (text: string) =>
-  text.replace(/[<>&"']/g, (char) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&apos;" })[char]!);
+  text.replace(unwritable, "").replace(/[<>&"']/g, (char) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&apos;" })[char]!);
 
 /**
  * Subsonic's XML is its JSON with a fixed mapping: scalars become attributes,

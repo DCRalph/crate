@@ -6,7 +6,7 @@ import { findTrackFile } from "~/server/library/queries";
 import { logAccess } from "~/server/logs";
 import { clientIp } from "~/server/request-origin";
 import { openLibrarySource } from "~/server/storage";
-import { decideWebStream, parseWebStreamParams } from "./transcode";
+import { decideWebStream, parseWebStreamParams, transcodeFormats } from "./transcode";
 import { convertedResponse } from "./transcode-cache";
 
 /** The scope of whoever a media request is from (the website, or a paired device of the native app), or null. */
@@ -71,5 +71,6 @@ export async function webTrackResponse(request: Request, idParam: string, mode: 
   }
   const decision = decideWebStream(file, prefs, scope.maxBitRate);
   if (!decision.transcode) return source.fileResponse(request, file);
-  return convertedResponse(request, file, source, decision, offsetSeconds);
+  // A format made into files is sent whole and seeks by range, wherever the play is.
+  return convertedResponse(request, file, source, decision, { offsetSeconds: transcodeFormats[decision.format].toFile ? 0 : offsetSeconds });
 }

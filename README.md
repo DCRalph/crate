@@ -52,7 +52,12 @@ Sign in, add a library under Admin > Libraries (a folder path on the server), an
 - **On a phone's home screen.** The website can be added to the home screen and opens full screen, in the cabinet's colours, with what is playing and its keys on the lock screen, in Control Center and on headphones.
 - **Shuffle** sits beside Play on every album, playlist, artist, Liked and Most played.
 - **An iOS app** of its own, in [`mobile/`](mobile/README.md). It pairs with a server (several, if you have them) over the server's own API, not Subsonic, and shows under Music apps like any other device. Every track row has a … key (or a long press) for the queue, a playlist and its album. Playlists can be downloaded to the phone, and audio it downloads arrives encrypted for that one phone. What it streams and downloads is converted by the server to AAC at the quality chosen for Wi-Fi, mobile data and downloads, which the server keeps, so a track converted once is sent at once the next time. It plays without gaps or with a crossfade, and its queue is shared with your other devices through the server.
-- **Subsonic API** at `/rest`, version 1.16.1 with the OpenSubsonic `formPost`, `apiKeyAuthentication` and `transcodeOffset` extensions.
+- **Subsonic API** at `/rest`, version 1.16.1 with the OpenSubsonic `formPost`, `apiKeyAuthentication`, `transcodeOffset`, `transcoding`, `playbackReport`, `indexBasedQueue`, `songLyrics`, `sonicSimilarity` and `topSongsByArtistId` extensions. Apps can browse, search, stream, download originals (which resume), scrobble, like and rate, edit playlists and carry the play queue between devices.
+  - **Conversions.** An app names a format (`mp3`, `opus` or `ogg`, `aac`, `m4a` or `mp4`, `flac`) or posts what it can play and is told what to ask for. A conversion is finished before it is sent, so it has a length and can seek and resume. One that takes over 4 seconds (10 for an app that asks for the length) is streamed as it is made the first time. MP3 is 320 kbps unless the app says otherwise, and the others 192. AAC is repackaged rather than encoded again, and FLAC is never made from a lossy file.
+  - **Plays** count when an app scrobbles, or for apps that report where they are in a track, when it stops past half way or four minutes in.
+  - **Radio** (`getSimilarSongs`) plays what mixes with a track, then its genre and artists. `getSonicSimilarTracks` ranks tracks by tempo, key, energy and genre, and `findSonicPath` goes from one track to another through the ones between. An artist's top songs are your own most played.
+  - **Lyrics** come from a `.lrc` file beside the track, or its tags.
+  - Podcasts, internet radio, shares, bookmarks, jukebox, chat, video and user management aren't supported.
 
 ## How it is put together
 
@@ -64,7 +69,7 @@ Two APIs sit on one core, so access rules and logging apply to both without bein
 - `src/server/api/`: the tRPC API the website uses. `routers/admin/` is admin-only, enforced in `trpc.ts`, not by hiding the menu.
 - `src/server/list/` and `src/components/data-table/`: the two halves of every admin table. The table sends its search, sort, filters and page; `buildListQuery` turns them into a query using a column map that is also the allowlist.
 - `src/server/playlists/`: playlist writes shared by both APIs, the folders playlists sit in (`folders.ts`), and the folder rules (`plan-tree.ts` is the pure part, `folder-rules.ts` applies it). Who can listen is worked out in one place, `resolve-audience.ts`, from the tree that `loadAudiences` in `queries.ts` reads in two queries; `listPlaylists` uses it, so every way in agrees. Reads that work it out share one `snapshot`, and changes to it wait for rebuilds under way (`lockAudiences` in `folder-rules.ts`), which compare it before and after. `audience.ts` reads and saves the settings.
-- `src/server/media/`: file streaming with range requests, and transcoding through ffmpeg. `transcode-cache.ts` keeps the conversions the iOS app asks for (AAC in M4A, which ffmpeg can only finish as a whole file) under `DATA_DIR/transcodes`, up to `TRANSCODE_CACHE_MB` (4 GB unless set), least recently used out first.
+- `src/server/media/`: file streaming with range requests, and transcoding through ffmpeg. `client-decision.ts` picks what suits what an app says it can play. `transcode-cache.ts` keeps the conversions the iOS app asks for (AAC in M4A, which ffmpeg can only finish as a whole file), and those for Subsonic apps, under `DATA_DIR/transcodes`, up to `TRANSCODE_CACHE_MB` (4 GB unless set), least recently used out first.
 - `src/server/db/app-schema.ts`: the app's tables. `schema.ts` is better-auth's, written by hand to match the plugins in `src/lib/auth.ts`; change them together, then `bun db:generate`.
 - `src/app/(app)`: the signed-in pages. Each `page.tsx` is a server wrapper around a client view that fetches through tRPC. Anything that can be edited has a page of its own, built from the parts in `src/components/shell/form.tsx`. `src/components/player` is the play queue (a Zustand store) and the bar that holds the one audio element.
 
@@ -97,13 +102,14 @@ Sign-in works at the public address (`BETTER_AUTH_URL`) and, with nothing to con
 
 - Run it behind a reverse proxy that terminates TLS and sets `X-Forwarded-For`. Logged addresses come from the last entry of that header.
 - Subsonic's token login needs the server to know the password, so app passwords are stored encrypted with a key derived from `BETTER_AUTH_SECRET` (and hashed, for API key lookups). Changing the secret invalidates them all.
+- `/rest` answers any origin (CORS), since web-based Subsonic apps call it from their own. Every call there needs its own credentials and cookies are ignored, so a site can't use someone's sign-in.
 - Subsonic clients put credentials in the URL. The access log never stores query strings; make sure the proxy's log doesn't either.
 - Admin actions aren't available over the Subsonic API at all.
 - Repeated failed app sign-ins from one address and username are throttled (10 in 5 minutes) and recorded in the activity log.
 
 ## Not built yet
 
-Groups, share links, two-factor and passkeys, importing users and playlists from Navidrome, lyrics, identifying untagged files by their audio, a file watcher (scans are by hand or on `SCAN_INTERVAL_MINUTES`) and a Dockerfile. The iOS app has no search, no artists page, no browsable CarPlay app and no Android build yet, and the website picks up the queue the app shares between devices but does not save its own.
+Groups, share links, two-factor and passkeys, importing users and playlists from Navidrome, lyrics on the website and in the iOS app (Subsonic apps have them), identifying untagged files by their audio, a file watcher (scans are by hand or on `SCAN_INTERVAL_MINUTES`) and a Dockerfile. The iOS app has no search, no artists page, no browsable CarPlay app and no Android build yet, and the website picks up the queue the app shares between devices but does not save its own.
 
 ## Checks
 

@@ -11,8 +11,8 @@ import { fileResponse, transcodeResponse } from "./stream";
 import { transcodeArgs, transcodeFormats, type Conversion } from "./transcode";
 
 // Conversions made into files rather than streamed (`m4a`, see
-// `transcodeFormats`) are kept under DATA_DIR/transcodes, so a track asked
-// for again at the same quality (played twice, downloaded to a second phone)
+// `transcodeFormats`, and every format for Subsonic apps, which need its
+// length) are kept under DATA_DIR/transcodes, so a track asked for again at the same quality (played twice, downloaded to a second phone)
 // is sent straight from the disk, with ranges for seeking. The oldest are
 // removed once they take more than TRANSCODE_CACHE_MB. Safe to delete.
 
@@ -25,7 +25,7 @@ type Kept = { name: string; size: number; mtimeMs: number };
 
 /** The kept file's name. It names the file's size and time too, so a changed file is converted again. */
 export const keptName = (file: TrackFile, wanted: Conversion) =>
-  `${file.id}-${file.size}-${Math.round(file.mtimeMs)}-${wanted.bitRate ?? "lossless"}.${wanted.format}`;
+  `${file.id}-${file.size}-${Math.round(file.mtimeMs)}-${wanted.copy ? "copy" : (wanted.bitRate ?? "lossless")}.${wanted.format}`;
 
 /**
  * The kept files to remove, least recently used first, until what is left
@@ -136,19 +136,37 @@ export function conversionFailed(error: Error) {
 
 /**
  * A track converted to `wanted` for the website, the app or a Subsonic
- * client. A format made into files is sent from its kept file, which seeks
- * by range; any other is streamed from ffmpeg as it is made, from
- * `offsetSeconds` in.
+ * client. From `offsetSeconds` in it is streamed from ffmpeg as it is made. A
+ * whole track is sent from its kept file, which has a length and seeks by
+ * range, when the format is made into files or the client can wait for one:
+ * up to `waitMs`, for any other format. One that takes longer (an hour's mix)
+ * is streamed, and kept for next time.
  */
-export async function convertedResponse(request: Request, file: TrackFile, source: LibrarySource, wanted: Conversion, offsetSeconds?: number) {
+export async function convertedResponse(
+  request: Request,
+  file: TrackFile,
+  source: LibrarySource,
+  wanted: Conversion,
+  { offsetSeconds, waitMs = 0 }: { offsetSeconds?: number; waitMs?: number } = {},
+) {
   const format = transcodeFormats[wanted.format];
-  if (format.toFile) {
+  if (!offsetSeconds && format.toFile) {
     const kept = await keptTranscode(file, source, wanted).catch((error: unknown) => {
       console.error("[transcode] converting failed:", error);
       return error instanceof Error ? error : new Error(String(error));
     });
     return kept instanceof Error ? conversionFailed(kept) : fileResponse(request, kept, format.contentType);
   }
+  if (!offsetSeconds && waitMs) {
+    const kept = await Promise.race([
+      // One that fails is tried again as a stream, which says why.
+      keptTranscode(file, source, wanted).catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), waitMs).unref()),
+    ]);
+    if (kept) return fileResponse(request, kept, format.contentType);
+  }
+  // Answered without starting a conversion nobody would read.
+  if (request.method === "HEAD") return new Response(null, { headers: { "Content-Type": format.contentType, "Accept-Ranges": "none" } });
   const { input, preInputArgs } = await source.ffmpegInput(file.relPath);
   return transcodeResponse(request, input, { ...wanted, offsetSeconds, preInputArgs });
 }

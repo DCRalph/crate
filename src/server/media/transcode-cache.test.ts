@@ -36,7 +36,7 @@ test("a changed file, or another quality, is another conversion", () => {
 test("m4a is written to a file, with its index at the front", () => {
   const args = transcodeArgs("/music/a.flac", { format: "m4a", bitRate: 256, output: "/cache/a.part" });
   expect(args.join(" ")).toContain("-b:a 256k -c:a aac");
-  expect(args.join(" ")).toContain("-movflags +faststart -f ipod /cache/a.part");
+  expect(args.join(" ")).toContain("-f ipod -movflags +faststart /cache/a.part");
 });
 
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;

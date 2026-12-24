@@ -1,6 +1,7 @@
 import "server-only";
-import { and, asc, count, countDistinct, desc, eq, gte, inArray, isNotNull, lte, ne, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { and, asc, count, countDistinct, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 
+import { genreKey } from "~/lib/browse";
 import { compatibleKeys } from "~/lib/musical-key";
 import { playsSince, type PlayRange } from "~/lib/most-played";
 import { inScope, type Scope } from "~/server/access";
@@ -19,11 +20,14 @@ import {
   ruleItemAudience,
   track,
   trackArtist,
+  trackWaveform,
   type AnnotationType,
 } from "~/server/db/app-schema";
 import { user } from "~/server/db/schema";
 import { seenBy } from "~/lib/audience";
 import { audienceResolver, canListen, type AudienceResolver } from "~/server/playlists/resolve-audience";
+import type { Heard } from "./analysis/quality";
+import type { Sound } from "./sonic";
 import { trackBpm } from "./track-bpm";
 import { songsOf, type SongRow } from "./versions";
 
@@ -43,11 +47,16 @@ const creditedArtists = sql<{ id: number; name: string }[]>`(
   where credit.track_id = ${track.id}
 )`;
 
+/** Joins a track to its analysis, when that is of the file as it is now. */
+const analysisOf = and(eq(trackWaveform.trackId, track.id), eq(trackWaveform.size, track.size), eq(trackWaveform.mtimeMs, track.mtimeMs));
+
 const trackColumns = {
   id: track.id,
   title: track.title,
   albumId: track.albumId,
   albumName: album.name,
+  /** The album artist as shown. */
+  albumArtistName: album.artistCredit,
   /** The first credited artist. */
   artistId: track.artistId,
   /** The artist line as shown, joint credits and all. */
@@ -111,12 +120,16 @@ export async function findTrackFile(scope: Scope, id: number) {
       libraryPath: library.path,
       sourceType: library.sourceType,
       sourceConfig: library.sourceConfig,
+      heard: trackWaveform.quality,
     })
     .from(track)
     .innerJoin(library, eq(library.id, track.libraryId))
+    .leftJoin(trackWaveform, analysisOf)
     .where(and(eq(track.id, id), inScope(track.libraryId, scope)));
   return row;
 }
+
+export type TrackFile = NonNullable<Awaited<ReturnType<typeof findTrackFile>>>;
 
 const albumColumns = {
   id: album.id,
@@ -213,6 +226,65 @@ export async function playCounts(scope: Scope, trackIds: number[]) {
   return new Map(rows.map((row) => [row.trackId, row.plays]));
 }
 
+/** How often this person has played something, and when they last did. Null when they never have. */
+export type Plays = { plays: number | null; lastPlayedAt: Date | null };
+/** `heard` is what analysis heard in the file as it is now, null until it has. */
+export type TrackDetails = Plays & { heard: Heard | null };
+
+/** What Subsonic clients show of tracks beyond their rows, by track id. */
+export async function trackDetails(scope: Scope, trackIds: number[]): Promise<Map<number, TrackDetails>> {
+  if (!trackIds.length) return new Map();
+  const plays = db
+    .select({
+      trackId: playEvent.trackId,
+      plays: sql<number>`count(*)::int`.as("plays"),
+      lastPlayedAt: sql<Date>`max(${playEvent.at})`.mapWith(playEvent.at).as("last_played_at"),
+    })
+    .from(playEvent)
+    .where(and(eq(playEvent.userId, scope.user.id), inArray(playEvent.trackId, trackIds)))
+    .groupBy(playEvent.trackId)
+    .as("plays");
+  const rows = await db
+    .select({ id: track.id, plays: plays.plays, lastPlayedAt: plays.lastPlayedAt, heard: trackWaveform.quality })
+    .from(track)
+    .leftJoin(plays, eq(plays.trackId, track.id))
+    .leftJoin(trackWaveform, analysisOf)
+    .where(and(inArray(track.id, trackIds), inScope(track.libraryId, scope)));
+  return new Map(rows.map((row) => [row.id, row]));
+}
+
+/** What is known of how every track in scope sounds, for telling which are alike (`sonic.ts`). */
+export async function listSounds(scope: Scope): Promise<Sound[]> {
+  const energy = sql<number | null>`(select avg((section->>'energy')::real) from jsonb_path_query(${trackWaveform.structure}, '$.sections[*]') as section)`;
+  return db
+    .select({ id: track.id, bpm: trackBpm, key: track.tagKey, energy, genre: track.genre })
+    .from(track)
+    .leftJoin(trackWaveform, analysisOf)
+    .where(inScope(track.libraryId, scope));
+}
+
+/** Whether `client` already had a play of a track recorded for this person since `since`. */
+export async function playedSince(scope: Scope, trackId: number, client: string | null, since: Date) {
+  const [found] = await db
+    .select({ id: playEvent.id })
+    .from(playEvent)
+    .where(and(eq(playEvent.userId, scope.user.id), eq(playEvent.trackId, trackId), client === null ? isNull(playEvent.client) : eq(playEvent.client, client), gte(playEvent.at, since)))
+    .limit(1);
+  return !!found;
+}
+
+/** How many plays each of `albumIds` has had from this person, all its tracks together, and the last of them. Albums they never played are left out. */
+export async function albumPlays(scope: Scope, albumIds: number[]): Promise<Map<number, Plays>> {
+  if (!albumIds.length) return new Map();
+  const rows = await db
+    .select({ albumId: track.albumId, plays: sql<number>`count(*)::int`, lastPlayedAt: sql<Date>`max(${playEvent.at})`.mapWith(playEvent.at) })
+    .from(playEvent)
+    .innerJoin(track, eq(track.id, playEvent.trackId))
+    .where(and(eq(playEvent.userId, scope.user.id), inArray(track.albumId, albumIds), inScope(track.libraryId, scope)))
+    .groupBy(track.albumId);
+  return new Map(rows.map((row) => [row.albumId, row]));
+}
+
 /** What telling versions apart needs of each track in scope (see `versions.ts`). `where` narrows them. */
 export async function songRows(scope: Scope, where?: SQL): Promise<SongRow[]> {
   return db
@@ -247,6 +319,12 @@ export const albumsWith = (artistId: number) =>
 /** A filter for `listTracks`: every track an artist is credited on, alone or with others. */
 export const tracksWith = (artistId: number) =>
   inArray(track.id, db.select({ trackId: trackArtist.trackId }).from(trackArtist).where(eq(trackArtist.artistId, artistId)));
+
+/** The tracks by an artist (alone or with others) this person has played, most played first. */
+export async function listTopTracks(scope: Scope, artistId: number, limit: number) {
+  const plays = sql`(select count(*) from ${playEvent} where ${playEvent.userId} = ${scope.user.id} and ${playEvent.trackId} = ${track.id})`;
+  return listTracks(scope, { where: and(tracksWith(artistId), sql`${plays} > 0`), orderBy: [desc(plays), asc(track.id)], limit });
+}
 
 export type ArtistRow = Awaited<ReturnType<typeof listArtists>>[number];
 
@@ -397,15 +475,6 @@ function searchFor(query: string) {
   };
 }
 
-export async function listGenres(scope: Scope) {
-  return db
-    .select({ name: sql<string>`${track.genre}`, trackCount: count(), albumCount: countDistinct(track.albumId) })
-    .from(track)
-    .where(and(inScope(track.libraryId, scope), isNotNull(track.genre)))
-    .groupBy(track.genre)
-    .orderBy(asc(track.genre));
-}
-
 /** Each genre tag in scope with each album that uses it and how many of its tracks do, for `groupGenres` to fold into genres. */
 export async function genreUses(scope: Scope) {
   return db
@@ -423,6 +492,16 @@ export async function genreTags(scope: Scope) {
     .where(and(inScope(track.libraryId, scope), isNotNull(track.genre)));
   return rows.map((row) => row.genre);
 }
+
+/** A filter for `listTracks`: every track in one of `genres`, however its tag spells it (see `genreKey`). */
+export async function tracksInGenre(scope: Scope, ...genres: string[]) {
+  const keys = new Set(genres.map(genreKey));
+  const spellings = (await genreTags(scope)).filter((tag) => keys.has(genreKey(tag)));
+  return spellings.length ? inArray(track.genre, spellings) : sql`false`;
+}
+
+/** A filter for `listAlbums`: every album with a track that `where` matches. */
+export const albumsHolding = (where: SQL) => inArray(album.id, db.select({ id: track.albumId }).from(track).where(where));
 
 /** Every file type in scope, as lower-case suffixes ("flac"), in order. */
 export async function libraryFormats(scope: Scope) {
@@ -715,4 +794,30 @@ export async function listMixes(scope: Scope, trackId: number, limit = 200) {
     limit,
   });
   return { track: seed, tracks };
+}
+
+/**
+ * Tracks to carry on with after a track, album or artist, for a client's
+ * radio. After a track, what mixes with it comes first (`listMixes`). The
+ * rest, and everything after an album or artist, is a random pick of what
+ * shares a genre or an artist with it. Empty when it isn't in scope.
+ */
+export async function listSimilar(scope: Scope, from: { type: AnnotationType; id: number }, limit: number) {
+  const where = { track: eq(track.id, from.id), album: eq(track.albumId, from.id), artist: tracksWith(from.id) }[from.type];
+  const seeds = await listTracks(scope, { where });
+  if (!seeds.length) return [];
+
+  const mixes = from.type === "track" ? ((await listMixes(scope, from.id, limit))?.tracks ?? []) : [];
+  const genres = [...new Set(seeds.flatMap((row) => row.genre ?? []))];
+  const artistIds = from.type === "artist" ? [from.id] : [...new Set(seeds.flatMap((row) => row.artists.map((credited) => credited.id)))];
+  const found = [...mixes.map((row) => row.id), ...(from.type === "track" ? [from.id] : [])];
+  const related = await listTracks(scope, {
+    where: and(
+      or(await tracksInGenre(scope, ...genres), inArray(track.id, db.select({ id: trackArtist.trackId }).from(trackArtist).where(inArray(trackArtist.artistId, artistIds)))),
+      found.length ? notInArray(track.id, found) : undefined,
+    ),
+    orderBy: [sql`random()`],
+    limit: limit - mixes.length,
+  });
+  return [...mixes, ...related];
 }
