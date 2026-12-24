@@ -347,6 +347,34 @@ export async function waveformOf(trackId: number) {
   return peaks ? [...peaks] : null;
 }
 
+/** The longest track drawn beat by beat, in seconds. Anything longer is a recorded set, and slow to decode while someone waits. */
+const detailSeconds = 20 * 60;
+
+/**
+ * A track's loudness 50 times a second, as base64 of one byte each from 0 to
+ * 255: fine enough to see its beats, for the Mix view. Decoded when asked for
+ * and not kept, which takes about a second. Null when it can't be read.
+ */
+export async function waveformDetail(trackId: number, duration: number) {
+  const file = duration > detailSeconds ? undefined : await fileOf(trackId);
+  const [source, ffmpeg] = file ? await Promise.all([getLibrarySource(file.libraryId), findFfmpeg()]) : [];
+  if (!file || !source || !ffmpeg) return null;
+  const target = await source.ffmpegInput(file.relPath);
+  const meter = loudnessMeter();
+  const code = await new Promise<number | null>((resolve) => {
+    const decode = spawn(
+      ffmpeg.command,
+      ["-v", "error", ...(target.preInputArgs ?? []), "-i", target.input, "-map", "0:a:0", "-ac", "1", "-ar", String(waveformSampleRate), "-f", "s16le", "pipe:1"],
+      // A share that has stalled would hold the page's request for ever.
+      { stdio: ["ignore", "pipe", "ignore"], timeout: stallMs },
+    );
+    decode.stdout.on("data", (chunk: Uint8Array) => meter.add(chunk));
+    decode.on("error", () => resolve(null));
+    decode.on("close", resolve);
+  });
+  return code === 0 && meter.windows.length ? Buffer.from(toPeaks(meter.windows, meter.windows.length)).toString("base64") : null;
+}
+
 /** A track's structure as the music model heard it, or null when it hasn't listened (no model, or not analysed yet). Never decodes. */
 export async function structureOf(trackId: number) {
   const [saved] = await db.select({ structure: trackWaveform.structure }).from(trackWaveform).where(eq(trackWaveform.trackId, trackId));

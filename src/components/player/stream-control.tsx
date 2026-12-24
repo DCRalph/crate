@@ -7,7 +7,9 @@ import { Check, SlidersHorizontal } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "~/components/ui/select";
+import { Switch } from "~/components/ui/switch";
 import { cn } from "~/lib/utils";
+import { canMix } from "./mixer";
 import { capNote, normaliseOptions, qualityOptions, sentLabel, sentSummary, usePlayback } from "./playback";
 import { sleepChoices, usePlayer, type SleepChoice } from "./store";
 import { Volume } from "./volume";
@@ -27,7 +29,8 @@ export function StreamControl({ onNavigate, indicator = false, className }: { on
   const { cap, quality, track, sent } = usePlayback();
   const normalise = usePlayer((state) => state.normalise);
   const sleep = usePlayer((state) => state.sleep?.choice ?? null);
-  const { setQuality, setNormalise, setSleep } = usePlayer.getState();
+  const automix = usePlayer((state) => state.automix);
+  const { setQuality, setNormalise, setSleep, setAutomix } = usePlayer.getState();
   const [open, setOpen] = useState(false);
   const label = track && sent ? sentLabel(track, sent) : null;
 
@@ -56,6 +59,13 @@ export function StreamControl({ onNavigate, indicator = false, className }: { on
           {cap !== null ? <p className="text-muted-foreground px-2 text-xs">{capNote(cap)}</p> : null}
         </div>
         <RadioList legend="Even out volume" options={normaliseOptions} value={normalise} onChange={setNormalise} />
+        {/* The popover is only drawn once opened, so in a browser. */}
+        {canMix() ? (
+          <label className="flex items-center justify-between gap-3 px-2 text-sm">
+            Automix
+            <Switch checked={automix} onCheckedChange={setAutomix} />
+          </label>
+        ) : null}
         <label className="flex items-center justify-between gap-3 px-2 text-sm whitespace-nowrap">
           Sleep timer
           <Select value={String(sleep ?? "off")} onValueChange={(value) => setSleep(sleepChoices.find((choice) => String(choice) === value) ?? null)}>

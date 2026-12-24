@@ -34,7 +34,7 @@ import {
 } from "~/server/library/queries";
 import { trackBpm } from "~/server/library/track-bpm";
 import { copiesOf } from "~/server/library/versions";
-import { structureOf, waveformOf, waveformThumbs } from "~/server/library/waveform";
+import { structureOf, waveformDetail, waveformOf, waveformThumbs } from "~/server/library/waveform";
 import { buildListQuery, listResult, type ListColumnMap } from "~/server/list/build-list-query";
 import { createListInputSchema } from "~/server/list/list-input";
 import { recordPlay } from "~/server/logs";
@@ -254,6 +254,13 @@ export const libraryRouter = router({
     const [found] = await listTracks(ctx.scope, { where: eq(track.id, input.trackId) });
     if (!found) throw new TRPCError({ code: "NOT_FOUND", message: "Track not found." });
     return waveformOf(found.id);
+  }),
+
+  /** A track's loudness 50 times a second, as base64 of a byte each, to draw it beat by beat. Decoded now, so only ask for what is on screen. Null when it can't be read. */
+  waveformDetail: protectedProcedure.input(z.object({ trackId: z.number().int() })).query(async ({ ctx, input }) => {
+    const [found] = await listTracks(ctx.scope, { where: eq(track.id, input.trackId) });
+    if (!found) throw new TRPCError({ code: "NOT_FOUND", message: "Track not found." });
+    return waveformDetail(found.id, found.duration);
   }),
 
   /** A track's beat grid and sections as the music model hears them, for visualisers. Null when it hasn't listened. */
