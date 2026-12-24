@@ -204,7 +204,7 @@ export const toUser = (scope: Scope) => ({
   commentRole: false,
   podcastRole: false,
   streamRole: true,
-  jukeboxRole: false,
+  jukeboxRole: true,
   shareRole: false,
   videoConversionRole: false,
   folder: scope.libraryIds,

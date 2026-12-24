@@ -10,7 +10,7 @@ import { listTracks, visibleTrackIds } from "./queries";
 // The play queue a person last saved, one per user, so that playback can move
 // between their devices. The iOS app saves and reads it through tRPC and
 // Subsonic clients through their own calls; all of them share the one row.
-// The website does not use it yet.
+// The website's is saved for it as it reports what it plays (`decks` router).
 
 /**
  * The saved queue, with the tracks the person can still see in the order they
@@ -19,12 +19,18 @@ import { listTracks, visibleTrackIds } from "./queries";
  */
 export async function readPlayQueue(scope: Scope) {
   const [saved] = await db.select().from(playQueue).where(eq(playQueue.userId, scope.user.id));
-  if (!saved?.trackIds.length) return null;
-  const rows = new Map((await listTracks(scope, { where: inArray(track.id, saved.trackIds), limit: 10_000 })).map((row) => [row.id, row]));
-  const { trackIds, currentIndex, positionMs } = placeInQueue(saved, new Set(rows.keys()));
-  if (!trackIds.length) return null;
-  const tracks = trackIds.map((id) => rows.get(id)!);
+  if (!saved) return null;
+  const { tracks, currentIndex, positionMs } = await loadQueue(scope, saved);
+  if (!tracks.length) return null;
   return { tracks, currentId: currentIndex === null ? null : tracks[currentIndex]!.id, currentIndex, positionMs, changedBy: saved.changedBy, changedAt: saved.updatedAt };
+}
+
+/** The tracks of a queue the person can see, in its order, and the place in them that is playing (`placeInQueue`). */
+export async function loadQueue(scope: Scope, queue: Parameters<typeof placeInQueue>[0]) {
+  const found = queue.trackIds.length ? await listTracks(scope, { where: inArray(track.id, queue.trackIds), limit: 10_000 }) : [];
+  const rows = new Map(found.map((row) => [row.id, row]));
+  const { trackIds, currentIndex, positionMs } = placeInQueue(queue, new Set(rows.keys()));
+  return { tracks: trackIds.map((id) => rows.get(id)!), currentIndex, positionMs };
 }
 
 /**
@@ -34,7 +40,7 @@ export async function readPlayQueue(scope: Scope) {
  */
 export async function savePlayQueue(
   scope: Scope,
-  queue: { trackIds: number[]; currentId: number | null; currentIndex?: number; positionMs: number },
+  queue: { trackIds: number[]; currentId: number | null; currentIndex?: number | null; positionMs: number },
   client: string | null,
 ) {
   const placed = placeInQueue({ ...queue, currentIndex: queue.currentIndex ?? null }, new Set(await visibleTrackIds(scope, queue.trackIds)));

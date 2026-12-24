@@ -75,7 +75,9 @@ type PlayerState = {
   /** Replaces the queue and starts playing at `startAt`. Left out, that is the first track, or any track when shuffle is on. `from` names the page it came from. */
   play: (tracks: WebTrack[], startAt?: number, from?: string) => void;
   /** Takes on a queue exactly as another device left it, in its order, at `index`. Shuffle stays as it was, with this order as its lineup. */
-  carryOn: (tracks: WebTrack[], index: number) => void;
+  carryOn: (tracks: WebTrack[], index: number, playing?: boolean) => void;
+  /** Changes what is queued around the current track, which plays on. If it isn't among `tracks`, the one at `index` comes on. */
+  arrange: (tracks: WebTrack[], index: number) => void;
   /** Adds to the end of the queue. Starts playing if nothing was queued. */
   enqueue: (tracks: WebTrack[]) => void;
   /** Adds straight after the current track. Starts playing if nothing was queued. */
@@ -139,8 +141,17 @@ export const usePlayer = create<PlayerState>()(
         if (get().lineup === null) set({ queue: tracks, index: startAt ?? 0, ...common });
         else set({ lineup: tracks, queue: shuffledFrom(tracks, startAt ?? Math.floor(Math.random() * tracks.length)), index: 0, ...common });
       },
-      carryOn: (tracks, index) =>
-        set({ queue: tracks, index, lineup: get().lineup && tracks, playing: true, turn: get().turn + 1, from: null, queuedAt: Date.now() }),
+      carryOn: (tracks, index, playing = true) =>
+        set({ queue: tracks, index, lineup: get().lineup && tracks, playing, turn: get().turn + 1, from: null, queuedAt: Date.now() }),
+      arrange: (tracks, index) => {
+        const { queue, index: was, lineup, turn } = get();
+        const current = queue[was];
+        const kept = tracks[index]?.id === current?.id ? index : tracks.findIndex((track) => track.id === current?.id);
+        const common = { queue: tracks, lineup: lineup && tracks };
+        // The one that is on was taken out, so what is there instead comes on.
+        if (kept < 0) set({ ...common, index, turn: turn + 1 });
+        else set({ ...common, index: kept });
+      },
       enqueue: (tracks) => {
         const { queue, lineup, play } = get();
         if (!queue.length) play(tracks);

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createTRPCClient, httpBatchLink } from "@trpc/client";
+import { createTRPCClient, httpBatchLink, httpLink, splitLink } from "@trpc/client";
 import type { inferRouterOutputs } from "@trpc/server";
 import { createTRPCContext } from "@trpc/tanstack-react-query";
 import superjson from "superjson";
@@ -15,7 +15,7 @@ import { isFinal, type Failure } from "./failure";
  *   const trpc = useTRPC();
  *   const albums = useQuery(trpc.library.albums.queryOptions({ sort: "added" }));
  */
-export const { TRPCProvider, useTRPC } = createTRPCContext<AppRouter>();
+export const { TRPCProvider, useTRPC, useTRPCClient } = createTRPCContext<AppRouter>();
 
 /** What each procedure returns, for typing rows: `RouterOutputs["playlists"]["tree"]`. */
 export type RouterOutputs = inferRouterOutputs<AppRouter>;
@@ -50,7 +50,14 @@ export function TRPCReactProvider({ children }: { children: React.ReactNode }) {
     createTRPCClient<AppRouter>({
       // Queries go as GET, all of a moment's in one address. That address is kept well under what a server
       // reads (Node takes 16 KB of headers), so a long list's row extras go as several requests rather than none.
-      links: [httpBatchLink({ url: "/api/trpc", transformer: superjson, maxURLLength: 8000 })],
+      // Listening for news of the decks is a request held open, which nothing else should wait in a batch with.
+      links: [
+        splitLink({
+          condition: ({ path }) => path === "decks.listen",
+          true: httpLink({ url: "/api/trpc", transformer: superjson }),
+          false: httpBatchLink({ url: "/api/trpc", transformer: superjson, maxURLLength: 8000 }),
+        }),
+      ],
     }),
   );
   return (

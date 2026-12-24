@@ -31,11 +31,11 @@ const Bars = memo(function Bars({ peaks, count, color, opacity }: { peaks: numbe
 });
 
 /**
- * A track drawn as its waveform, one colour: the played part solid, the rest
- * faint. Touch or drag along it to move through the track; the move happens
+ * A track drawn as its waveform, one colour (or its played part in `lit`): the
+ * played part solid, the rest faint. Touch or drag along it to move through the track; the move happens
  * when the finger lifts. With no waveform to draw it is a plain line.
  */
-export function Waveform({ trackId, position, duration, color, onSeek, height = 40 }: { trackId: number | undefined; position: number; duration: number; color: string; onSeek: (seconds: number) => void; height?: number }) {
+export function Waveform({ trackId, position, duration, color, lit = color, onSeek, height = 40 }: { trackId: number | undefined; position: number; duration: number; color: string; lit?: string; onSeek: (seconds: number) => void; height?: number }) {
   const trpc = useTRPC();
   const waveform = useQuery(trpc.library.waveform.queryOptions({ trackId: trackId ?? 0 }, { enabled: trackId !== undefined, staleTime: Infinity, retry: false }));
   const [width, setWidth] = useState(0);
@@ -75,13 +75,13 @@ export function Waveform({ trackId, position, duration, color, onSeek, height = 
           </View>
           <View pointerEvents="none" style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${played * 100}%`, overflow: "hidden" }}>
             <View style={{ width, height: "100%" }}>
-              <Bars peaks={peaks} count={count} color={color} opacity={1} />
+              <Bars peaks={peaks} count={count} color={lit} opacity={1} />
             </View>
           </View>
         </>
       ) : (
-        <View pointerEvents="none" style={{ height: 3, borderRadius: 2, backgroundColor: color, opacity: 0.25 }}>
-          <View style={{ height: 3, borderRadius: 2, width: `${played * 100}%`, backgroundColor: color }} />
+        <View pointerEvents="none" style={{ height: 3, borderRadius: 2, backgroundColor: `${color}40` }}>
+          <View style={{ height: 3, borderRadius: 2, width: `${played * 100}%`, backgroundColor: lit }} />
         </View>
       )}
     </View>

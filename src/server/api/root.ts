@@ -1,5 +1,6 @@
 import { accountRouter } from "./routers/account";
 import { adminRouter } from "./routers/admin";
+import { decksRouter } from "./routers/decks";
 import { infoRouter } from "./routers/info";
 import { libraryRouter } from "./routers/library";
 import { playlistsRouter } from "./routers/playlists";
@@ -12,6 +13,7 @@ export const appRouter = router({
   library: libraryRouter,
   playlists: playlistsRouter,
   queue: queueRouter,
+  decks: decksRouter,
   info: infoRouter,
   versions: versionsRouter,
   account: accountRouter,
