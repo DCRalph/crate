@@ -6,12 +6,18 @@ import { toast } from "sonner";
 
 import type { LoadStage } from "~/components/ui/load-line";
 import { webStreamUrl, type StreamDecision } from "~/server/media/transcode";
+import type { WebTrack } from "~/server/api/routers/library";
 import { useTRPC } from "~/trpc/react";
 import { levelFor } from "~/lib/replay-gain";
+import { entersAt, type MixPlan } from "~/lib/automix/plan";
+import { flat } from "~/lib/automix/moves";
+import { easeSpeed, runMix, seeksExactly, useMixPlan, type Mix } from "./automix";
 import { linkedPosition, linkedSeek } from "./link";
+import { useDesk, type Slot } from "./mix-desk";
+import { openMixer, type Mixer } from "./mixer";
 import { usePlayback } from "./playback";
 import { restartAfter, takeStartAt, usePlayhead } from "./playhead";
-import { usePlayer } from "./store";
+import { upcomingTrack, usePlayer } from "./store";
 
 /** A play counts once the listener is this far in: half the track, or four minutes. */
 const playedAfter = (duration: number) => Math.min(duration / 2, 240);
@@ -22,7 +28,6 @@ const readyAhead = 30;
 /** How often a fade moves the volume, in milliseconds. */
 const fadeStep = 50;
 
-type Slot = 0 | 1;
 const other = (slot: Slot): Slot => (slot === 0 ? 1 : 0);
 
 /** How the audio element's clock maps onto the track it is playing. */
@@ -32,6 +37,11 @@ type Clock = {
   /** Where to move a file to once enough of it has loaded to seek. */
   seekOnLoad: number | null;
 };
+
+const atStart: Clock = { offset: 0, seekOnLoad: null };
+
+/** Seconds the sound of an AAC stream runs behind its clock: the silence every encoder starts with, which a bare stream has no way to say. */
+const aacDelay = 1024 / 44100;
 
 /** How far into the track the element is, in seconds. */
 const positionOf = (clock: Clock, audio: HTMLAudioElement) => clock.seekOnLoad ?? clock.offset + audio.currentTime;
@@ -66,15 +76,9 @@ function start(audio: HTMLAudioElement) {
 function loadStream(audio: HTMLAudioElement, trackId: number, sent: StreamDecision, at: number, play: "new" | "on"): Clock {
   audio.src = webStreamUrl(trackId, sent, at, play);
   if (usePlayer.getState().playing) start(audio);
-  return sent.transcode ? { offset: at, seekOnLoad: null } : { offset: 0, seekOnLoad: at > 0 ? at : null };
+  // The address says it to a tenth of a second.
+  return sent.transcode ? { offset: Math.round(at * 10) / 10, seekOnLoad: null } : { offset: 0, seekOnLoad: at > 0 ? at : null };
 }
-
-/**
- * iPhones and iPads stop Web Audio when the screen locks or the page goes to
- * the background, and with it any element routed through it. There the
- * player is never listened to, so it keeps playing as the system expects.
- */
-const audioStopsInBackground = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
 /** Stops an element and lets go of what it had loaded. */
 function unload(audio: HTMLAudioElement) {
@@ -96,6 +100,11 @@ function unload(audio: HTMLAudioElement) {
  * set, the outgoing track fading out on what is now the spare. Whatever else
  * is chosen instead simply loads on the live element, as it always did.
  *
+ * With Automix on, both run through a mixer (`mixer.ts`) and the next track is
+ * mixed in instead (`automix.ts`): it starts on the spare under the end of the
+ * current one, and the two change places part way through the mix, where the
+ * basslines swap. A seek, or anything else chosen, ends a mix there.
+ *
  * A file the browser turns out not to play is asked for again as a
  * conversion, once, and only a conversion that fails is reported. The queue
  * then goes on to the next track, and stops if that one fails as well.
@@ -116,6 +125,11 @@ export function usePlayerEngine() {
   const normalise = usePlayer((state) => state.normalise);
   const turn = usePlayer((state) => state.turn);
   const sleepAt = usePlayer((state) => state.sleep?.at ?? null);
+  const automix = usePlayer((state) => state.automix && state.link === null);
+  const follows = usePlayer((state) => (state.repeat === "one" || state.sleep?.choice === "track" ? undefined : upcomingTrack(state)));
+  /** The mix out of this play of the track was called off by hand. */
+  const calledOff = useDesk(({ dropped }) => dropped !== null && dropped.turn === turn && dropped.trackId === follows?.id);
+  const mixPlan = useMixPlan(track, follows, automix && !calledOff);
   const { next, previous, setPlaying, markUnplayable } = usePlayer.getState();
   const [time, setTime] = useState(0);
   // Kept in the playhead and nowhere else, so what shows a track loading never sees a moment between two answers.
@@ -124,7 +138,11 @@ export function usePlayerEngine() {
 
   /** Which element plays the current track. The other is the spare. */
   const live = useRef<Slot>(0);
-  const clock = useRef<Clock>({ offset: 0, seekOnLoad: null });
+  const goLive = (slot: Slot) => {
+    live.current = slot;
+    useDesk.setState({ live: slot });
+  };
+  const clocks = useRef<[Clock, Clock]>([atStart, atStart]);
   /** What the live element has loaded, to tell a new play from the same one loaded again. */
   const loaded = useRef<{ trackId: number; turn: number } | undefined>(undefined);
   /** The address the spare has got ready, if any. */
@@ -136,6 +154,15 @@ export function usePlayerEngine() {
   /** Each element's share of the volume: how much its track is turned down to match the rest, and where a fade has it. */
   const levels = useRef<[number, number]>([1, 1]);
   const gains = useRef<[number, number]>([1, 1]);
+  /** The channel strips both elements run through, once something has needed them. Kept: an element can't be taken back out. */
+  const mixer = useRef<Mixer | null>(null);
+  const opening = useRef<Promise<Mixer | null> | null>(null);
+  /** The mix that is under way or waiting for its moment, and the track it brings in. */
+  const mix = useRef<(Mix & { trackId: number }) | null>(null);
+  /** Stops the live element easing back to its own speed after a mix. */
+  const easing = useRef<(() => void) | null>(null);
+  /** False after a seek that may not have landed where the browser says. Beats can't be matched to that. */
+  const exact = useRef(true);
   const fades = useRef<[ReturnType<typeof setInterval> | undefined, ReturnType<typeof setInterval> | undefined]>([undefined, undefined]);
   /** Tracks in a row that couldn't be played. */
   const failures = useRef(0);
@@ -190,8 +217,7 @@ export function usePlayerEngine() {
 
   /** Where the track that follows the current one streams from, as the queue stands. Null when nothing follows. */
   const upcomingUrl = () => {
-    const { queue, index, repeat } = usePlayer.getState();
-    const upcoming = repeat === "one" ? queue[index] : (queue[index + 1] ?? (repeat === "all" ? queue[0] : undefined));
+    const upcoming = upcomingTrack(usePlayer.getState());
     return upcoming ? webStreamUrl(upcoming.id, decide(upcoming)) : null;
   };
   /** Gets the next track ready on the spare, unless it already is or the spare is still fading the last one out. */
@@ -202,6 +228,7 @@ export function usePlayerEngine() {
     const url = upcomingUrl();
     if (!url || url === ahead.current) return;
     ahead.current = url;
+    clocks.current[slot] = atStart;
     settle(slot, 1);
     spare.preload = "auto";
     spare.src = url;
@@ -213,12 +240,104 @@ export function usePlayerEngine() {
     return !!spare && canHandOver.current && !spare.error && ahead.current !== null && ahead.current === upcomingUrl();
   };
 
+  /** Both elements through a mixer, made on first use. Null where the browser won't have one, or not yet: it is asked for again on the next call. */
+  const mixing = () =>
+    (opening.current ??= (async () => {
+      const [a, b] = [first.current, second.current];
+      const opened = a && b ? await openMixer([a, b]) : null;
+      opened?.setVolume(usePlayer.getState().volume);
+      mixer.current = opened;
+      if (!opened) opening.current = null;
+      return opened;
+    })());
+
+  /** Ends any mix and what follows from one: whatever is on the spare goes, and the live track plays on by itself, flat and at its own speed. */
+  const endMix = () => {
+    easing.current?.();
+    easing.current = null;
+    mixPlan.forget();
+    if (!mix.current) return;
+    mix.current.stop();
+    mix.current = null;
+    useDesk.setState({ mix: null, without: null });
+    ahead.current = null;
+    retire(other(live.current));
+    const audio = element(live.current);
+    if (audio) audio.playbackRate = 1;
+    mixer.current?.set.forEach((turn) => turn(flat));
+  };
+
+  /** The mix out of the current track as it stands `now` seconds in, shown on the desk (`mix-desk.ts`). Not while one is under way, which is shown already. */
+  const showMix = (now: number) => {
+    const plan = automix && follows ? mixPlan.plan(now, exact.current) : null;
+    const shown = useDesk.getState();
+    const without = plan ? null : mixPlan.without;
+    if (track && follows && plan && (shown.mix?.plan !== plan || shown.mix.out !== live.current)) {
+      useDesk.setState({ mix: { plan, from: track, to: follows, out: live.current, swapped: false }, without });
+    } else if (!plan && (shown.mix || shown.without !== without)) useDesk.setState({ mix: null, without });
+    return plan;
+  };
+
+  /** Gets the next track ready on the spare and sets the mix into it going. It starts by itself when the current track gets there. */
+  const armMix = (plan: MixPlan, upcoming: WebTrack) => {
+    const { current: desk } = mixer;
+    const from = live.current;
+    const to = other(from);
+    const [out, into] = [element(from), element(to)];
+    if (!desk || !out || !into || !sent) return;
+    prepare();
+    if (!spareIsReady()) return;
+    const upcomingSent = decide(upcoming);
+    levels.current[to] = levelFor(upcoming, normalise);
+    applyVolume(to);
+    const deckAt = (slot: Slot, audio: HTMLAudioElement, as: StreamDecision) => ({
+      audio,
+      set: desk.set[slot],
+      position: () => positionOf(clocks.current[slot], audio) - (as.transcode && as.format === "aac" ? aacDelay : 0),
+    });
+    const source = ahead.current;
+    mix.current = {
+      trackId: upcoming.id,
+      ...runMix({
+        plan,
+        out: deckAt(from, out, sent),
+        into: deckAt(to, into, upcomingSent),
+        isWanted: () => {
+          const now = usePlayer.getState();
+          return now.automix && now.repeat !== "one" && now.sleep?.choice !== "track" && upcomingUrl() === source;
+        },
+        onSwap: next,
+        onDone: () => {
+          mix.current = null;
+          useDesk.setState({ mix: null, without: null });
+          retire(from);
+          desk.set[from](flat);
+          desk.set[to](flat);
+          easing.current = easeSpeed(into);
+        },
+        onFail: endMix,
+      }),
+    };
+  };
+
   /** Loads the current track on an element from `at` seconds in: the same play carrying on, unless `play` says it is a new one. */
   const load = (audio: HTMLAudioElement, at: number, play: "new" | "on" = "on") => {
     if (!track || !sent) return;
-    clock.current = loadStream(audio, track.id, sent, at, play);
+    clocks.current[live.current] = loadStream(audio, track.id, sent, at, play);
+    exact.current = at === 0 || sent.transcode || seeksExactly(track);
     usePlayhead.setState({ turn, loading: "asked", fetched: at });
     setTime(at);
+  };
+
+  /** Shows the current track where the element that has just become live has it. */
+  const takeOver = (audio: HTMLAudioElement) => {
+    const clock = clocks.current[live.current];
+    setTime(positionOf(clock, audio));
+    usePlayhead.setState({
+      turn,
+      loading: audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA ? "answered" : null,
+      fetched: fetchedTo(clock, audio, track?.duration ?? 0),
+    });
   };
 
   const trackId = track?.id;
@@ -230,6 +349,7 @@ export function usePlayerEngine() {
     if (!audio) return;
     if (!track || !sent) {
       loaded.current = undefined;
+      endMix();
       ahead.current = null;
       retire(other(from));
       unload(audio);
@@ -241,7 +361,10 @@ export function usePlayerEngine() {
     const samePlay = loaded.current?.trackId === track.id && loaded.current.turn === turn;
     if (!samePlay) plays.current++;
     loaded.current = { trackId: track.id, turn };
-    if (samePlay) return load(audio, audio.ended ? 0 : positionOf(clock.current, audio));
+    if (samePlay) {
+      endMix();
+      return load(audio, audio.ended ? 0 : positionOf(clocks.current[from], audio));
+    }
 
     const to = other(from);
     const spare = element(to);
@@ -249,6 +372,27 @@ export function usePlayerEngine() {
     fadeNext.current = 0;
     // A track played from a point on its row's waveform starts there, so it can't be the spare, which is at the start.
     const startAt = takeStartAt(track.id);
+    exact.current = true;
+    easing.current?.();
+    easing.current = null;
+    // Mid mix into this very track: it is running already, so it only takes over. The mix goes on to its end, or ends
+    // quickly when it was skipped to before its time.
+    if (mix.current?.isRunning() && mix.current.trackId === track.id && ahead.current === source && spare && startAt === 0) {
+      ahead.current = null;
+      goLive(to);
+      useDesk.setState(({ mix: shown }) => ({ mix: shown && { ...shown, swapped: true } }));
+      mixPlan.forget();
+      mix.current.hurry();
+      takeOver(spare);
+      return;
+    }
+    // One that hasn't started yet leaves the track it got ready where it is, to be handed over to below.
+    if (mix.current && !mix.current.isRunning()) {
+      mix.current.stop();
+      mix.current = null;
+      mixer.current?.set.forEach((turn) => turn(flat));
+    } else endMix();
+    mixPlan.forget();
     if (!spare || !canHandOver.current || spare.error || ahead.current !== source || startAt > 0) {
       // Not the track that was got ready (the queue changed, or something else was chosen), so it loads here and the
       // spare is dropped, along with a track still fading out on it.
@@ -260,8 +404,7 @@ export function usePlayerEngine() {
 
     // The handover: the spare has this track ready, so it becomes the live element.
     ahead.current = null;
-    live.current = to;
-    clock.current = { offset: 0, seekOnLoad: null };
+    goLive(to);
     levels.current[to] = levelFor(track, normalise);
     if (seconds > 0) {
       fade(to, 1, seconds);
@@ -270,22 +413,17 @@ export function usePlayerEngine() {
       retire(from);
       settle(to, 1);
     }
-    setTime(spare.currentTime);
-    usePlayhead.setState({
-      turn,
-      loading: spare.readyState < HTMLMediaElement.HAVE_FUTURE_DATA ? "answered" : null,
-      fetched: fetchedTo(clock.current, spare, track.duration),
-    });
+    takeOver(spare);
     if (!usePlayer.getState().playing) return;
     spare.play().catch((error: unknown) => {
       if (!(error instanceof DOMException && error.name === "NotAllowedError")) return;
       // This browser only lets script play the element the listener started. Go back to it, and stop handing over.
       canHandOver.current = false;
       retire(to);
-      live.current = from;
+      goLive(from);
       settle(from, 1);
       // Asked for as a new play: the spare may not have reached the server yet, and a play logged twice beats one missed.
-      clock.current = loadStream(audio, track.id, sent, 0, "new");
+      clocks.current[from] = loadStream(audio, track.id, sent, 0, "new");
     });
   });
   // `turn` as well as the address: choosing the track that is already playing (its row, Next onto a second copy) starts it over.
@@ -294,10 +432,18 @@ export function usePlayerEngine() {
   const onPlaying = useEffectEvent((isPlaying: boolean) => {
     const audio = element(live.current);
     if (!audio || linked) return;
-    if (isPlaying) return start(audio);
-    audio.pause();
-    // A pause cuts a crossfade short: the outgoing track stops with the rest, and the spare keeps quiet.
     const spare = other(live.current);
+    if (isPlaying) {
+      // The system can stop the mixer (another app took the sound), and with it everything routed through it.
+      if (mixer.current && mixer.current.context.state !== "running") void mixer.current.context.resume().catch(() => undefined);
+      // One that has run out stays quiet: playing it would start it over.
+      if (mix.current?.isRunning() && !element(spare)?.ended) void element(spare)?.play().catch(() => undefined);
+      return start(audio);
+    }
+    audio.pause();
+    // A mix is held where it is, and goes on from there.
+    if (mix.current) return element(spare)?.pause();
+    // A pause cuts a crossfade short: the outgoing track stops with the rest, and the spare keeps quiet.
     if (fades.current[spare] !== undefined) retire(spare);
     else element(spare)?.pause();
     settle(live.current, 1);
@@ -314,6 +460,12 @@ export function usePlayerEngine() {
     applyVolume(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `applyVolume` reads refs and the store, and is new every render.
   }, [volume, level, trackId, turn]);
+
+  // Automix needs the mixer from the first play it can have one: opening it as a mix starts would be heard.
+  const onMixing = useEffectEvent(() => void mixing());
+  useEffect(() => {
+    if (automix && playing) onMixing();
+  }, [automix, playing]);
 
   // The sleep timer, when it is set to a time. "End of track" is seen to where a track ends.
   useEffect(() => {
@@ -337,12 +489,15 @@ export function usePlayerEngine() {
     }
     const audio = element(live.current);
     if (!audio || !sent) return;
+    endMix();
+    if (!sent.transcode && track) exact.current = to === 0 || seeksExactly(track);
     // A converted stream can't be sought, so it is loaded again from there. Never from the very end, which would be an empty stream.
     if (sent.transcode) load(audio, Math.min(to, Math.max(duration - 2, 0)));
     // A file that hasn't loaded far enough to seek is moved when it has.
-    else if (audio.readyState === 0) clock.current = { offset: 0, seekOnLoad: to };
+    else if (audio.readyState === 0) clocks.current[live.current] = { offset: 0, seekOnLoad: to };
     else audio.currentTime = to;
     setTime(to);
+    showMix(to);
   };
   useEffect(() => {
     if (!linked) return;
@@ -364,7 +519,7 @@ export function usePlayerEngine() {
         if (link) return linkedPosition();
         const current = queue[index]?.id;
         const audio = live.current === 0 ? first.current : second.current;
-        if (audio && loaded.current?.trackId === current && loaded.current?.turn === turn) return positionOf(clock.current, audio);
+        if (audio && loaded.current?.trackId === current && loaded.current?.turn === turn) return positionOf(clocks.current[live.current], audio);
         // Chosen this moment and not loaded yet.
         const { startAt } = usePlayhead.getState();
         return startAt && startAt.trackId === current ? startAt.seconds : 0;
@@ -377,51 +532,38 @@ export function usePlayerEngine() {
   const position = () => {
     if (linked) return linkedPosition();
     const audio = element(live.current);
-    return audio ? positionOf(clock.current, audio) : 0;
+    return audio ? positionOf(clocks.current[live.current], audio) : 0;
   };
 
-  /**
-   * Both elements routed through an analyser, for visualisers to hear. Made on
-   * first use, which must follow a click or key, and kept: an element routed
-   * into Web Audio can't be taken back out. Null where the sound would stop
-   * in the background, or where the browser won't start audio yet (asked
-   * again on the next call).
-   */
-  const hearing = useRef<Promise<AnalyserNode | null> | null>(null);
-  /** What the analyser hears through, turned up as the volume goes down so the picture doesn't dim with it. */
-  const tap = useRef<GainNode | null>(null);
-  const tapVolume = () => {
-    if (tap.current) tap.current.gain.value = 1 / Math.max(0.05, usePlayer.getState().volume);
-  };
-  const hear = async () => {
-    const [a, b] = [first.current, second.current];
-    if (!a || !b || typeof AudioContext === "undefined" || audioStopsInBackground()) return null;
-    const context = new AudioContext();
-    // Routed through a context that isn't running, the elements would go silent.
-    await context.resume().catch(() => undefined);
-    if (context.state !== "running") {
-      void context.close();
-      return null;
-    }
-    const analyser = context.createAnalyser();
-    analyser.fftSize = 4096;
-    analyser.smoothingTimeConstant = 0.5;
-    tap.current = context.createGain();
-    tap.current.connect(analyser);
-    for (const audio of [a, b]) {
-      const source = context.createMediaElementSource(audio);
-      source.connect(context.destination);
-      source.connect(tap.current);
-    }
-    tapVolume();
-    return analyser;
-  };
-  const listen = () =>
-    (hearing.current ??= hear().then((analyser) => {
-      if (!analyser) hearing.current = null;
-      return analyser;
-    }));
-  useEffect(tapVolume, [volume]);
+  // The mix is worked out as soon as it can be, also before the track is played.
+  const onPlan = useEffectEvent(() => {
+    if (!mix.current) showMix(position());
+  });
+  useEffect(() => onPlan(), [trackId, turn, follows?.id, automix, calledOff, mixPlan.without]);
+
+  // What the Mix view reads once a frame, and its way to call a mix off.
+  const onLook = useEffectEvent(() => {
+    const spare = element(other(live.current));
+    return {
+      now: position(),
+      next: spare && mix.current?.isRunning() ? positionOf(clocks.current[other(live.current)], spare) : null,
+      speed: element(live.current)?.playbackRate ?? 1,
+      channels: mixer.current?.channels ?? null,
+    };
+  });
+  const onCallOff = useEffectEvent(() => {
+    if (!follows || useDesk.getState().mix?.swapped) return;
+    useDesk.setState({ dropped: { turn, trackId: follows.id } });
+    mix.current?.drop();
+  });
+  useEffect(() => {
+    useDesk.setState({ look: () => onLook(), callOff: () => onCallOff() });
+    return () => useDesk.setState({ look: null, callOff: null });
+  }, []);
+
+  /** The mixer's analyser, for visualisers to hear both decks. Must first be asked for after a click or key. */
+  const listen = () => mixing().then((opened) => opened?.analyser ?? null);
+  useEffect(() => mixer.current?.setVolume(volume), [volume]);
 
   /** Moves by so many seconds from where the track is now. */
   const seekBy = (seconds: number) => {
@@ -502,7 +644,7 @@ export function usePlayerEngine() {
   const deck = (slot: Slot): ComponentProps<"audio"> => {
     const isLive = () => !linked && slot === live.current;
     const follow = (audio: HTMLAudioElement) => {
-      if (isLive() && track && clock.current.seekOnLoad === null) usePlayhead.setState({ fetched: fetchedTo(clock.current, audio, track.duration) });
+      if (isLive() && track && clocks.current[slot].seekOnLoad === null) usePlayhead.setState({ fetched: fetchedTo(clocks.current[slot], audio, track.duration) });
     };
     return {
       ref: slot === 0 ? first : second,
@@ -510,7 +652,7 @@ export function usePlayerEngine() {
       onLoadStart: (event) => {
         if (!isLive()) return;
         setLoading("asked");
-        setTime(positionOf(clock.current, event.currentTarget));
+        setTime(positionOf(clocks.current[slot], event.currentTarget));
       },
       // Ran out of sound part way in, or was moved to a part that isn't here yet.
       onWaiting: (event) => isLive() && setLoading(event.currentTarget.readyState === 0 ? "asked" : "answered"),
@@ -530,22 +672,29 @@ export function usePlayerEngine() {
         failures.current = 0;
       },
       onLoadedMetadata: (event) => {
-        const { seekOnLoad } = clock.current;
+        const { seekOnLoad } = clocks.current[slot];
         if (!isLive()) return;
         if (usePlayhead.getState().loading) setLoading("answered");
         if (seekOnLoad === null) return;
-        clock.current = { offset: 0, seekOnLoad: null };
+        clocks.current[slot] = atStart;
         event.currentTarget.currentTime = seekOnLoad;
       },
       onTimeUpdate: (event) => {
         if (!isLive() || !track) return;
         const audio = event.currentTarget;
-        const now = positionOf(clock.current, audio);
+        const now = positionOf(clocks.current[slot], audio);
         setTime(now);
         follow(audio);
         if (recordedPlay.current !== plays.current && now > 0 && now >= playedAfter(track.duration)) {
           recordedPlay.current = plays.current;
           recordPlay.mutate({ trackId: track.id });
+        }
+        // A mix is under way, or waits for its moment. It moves the queue on itself.
+        if (mix.current) return;
+        const plan = showMix(now);
+        if (plan && follows && mixer.current) {
+          if (now > entersAt(plan) - readyAhead) armMix(plan, follows);
+          return;
         }
         // A file knows its own length better than its tags do. A converted stream has none, so the tags it is.
         const remaining = (Number.isFinite(audio.duration) ? audio.duration : track.duration) - now;
@@ -570,6 +719,8 @@ export function usePlayerEngine() {
           ended.setSleep(null);
           return setPlaying(false);
         }
+        // Mid mix, the mix sees that this one ran out, and moves the queue on.
+        if (mix.current) return;
         // The next track starts this instant if it is ready, without waiting for the queue to catch up.
         if (spareIsReady()) void element(other(slot))?.play().catch(() => undefined);
         // Repeating one track chooses it again, which starts it over as a new play.

@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 
+import { canMix } from "~/components/player/mixer";
 import { capNote, formatOptions, normaliseOptions, qualityOptions, sentSummary, usePlayback } from "~/components/player/playback";
 import { crossfades, usePlayer, type WebFormat } from "~/components/player/store";
 import { FormSection, SettingRow } from "~/components/shell/form";
@@ -17,6 +18,11 @@ const playableFormats = () =>
 
 const never = () => () => {};
 
+const automixOptions = [
+  { value: true, label: "On" },
+  { value: false, label: "Off" },
+];
+
 const crossfadeOptions = crossfades.map((seconds) => ({ value: seconds, label: seconds ? `${seconds} seconds` : "Off" }));
 
 /**
@@ -29,7 +35,9 @@ export function PlaybackView() {
   const { cap, quality, format, track, sent } = usePlayback();
   const normalise = usePlayer((state) => state.normalise);
   const crossfade = usePlayer((state) => state.crossfade);
-  const { setQuality, setFormat, setNormalise, setCrossfade } = usePlayer.getState();
+  const automix = usePlayer((state) => state.automix);
+  const { setQuality, setFormat, setNormalise, setCrossfade, setAutomix } = usePlayer.getState();
+  const mixable = useSyncExternalStore(never, canMix, () => true);
   // The server can't know the browser, so every format is offered until the page is running in one.
   const canPlay = useSyncExternalStore(never, playableFormats, () => everyFormat);
   const formats = formatOptions.map((option) =>
@@ -66,8 +74,18 @@ export function PlaybackView() {
           <Choice label="Even out volume" options={normaliseOptions} value={normalise} onChange={setNormalise} />
         </SettingRow>
         <SettingRow
+          label="Automix"
+          detail={
+            mixable
+              ? "Mixes each track into the next like a DJ: tempos matched, phrases lined up, basslines swapped with the EQ. Tracks too far apart in tempo are cut on the beat. Needs analysed tracks. An album played in order is left as it is."
+              : "Mixes each track into the next like a DJ. Not on iPhone and iPad, where it would stop the music when the screen locks."
+          }
+        >
+          <Choice label="Automix" options={mixable ? automixOptions : automixOptions.map((option) => ({ ...option, disabled: option.value }))} value={automix && mixable} onChange={setAutomix} />
+        </SettingRow>
+        <SettingRow
           label="Crossfade"
-          detail="Fades each track into the next over this long. Off plays them back to back with no gap, which is what an album mixed as one piece wants."
+          detail="Fades each track into the next over this long, or with Automix on, those it can't mix. Off plays them back to back with no gap, which is what an album mixed as one piece wants."
         >
           <Choice label="Crossfade" options={crossfadeOptions} value={crossfade} onChange={setCrossfade} />
         </SettingRow>

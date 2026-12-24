@@ -15,13 +15,15 @@ import type { Scene } from "~/lib/visualisers/engine";
 import { cn } from "~/lib/utils";
 import type { WebTrack } from "~/server/api/routers/library";
 import { useTRPC } from "~/trpc/react";
+import { MixView } from "./mix-view";
+import { canMix } from "./mixer";
 import { nowPlayingLayer } from "./now-playing-layer";
 import { sentLabel, usePlayback } from "./playback";
 import { PlayerScrubber } from "./scrubber";
 import { usePlayer } from "./store";
 import { Transport } from "./transport";
 
-const modes = ["detailed", "minimal", "visual"] as const;
+const modes = ["detailed", "minimal", "visual", "mix"] as const;
 type Mode = (typeof modes)[number];
 const modeKey = "crate-now-playing";
 const visualiserKey = "crate-visualiser";
@@ -94,8 +96,11 @@ export function useFromLabel(from: string | null) {
   return "The queue";
 }
 
+/** The ways that fill the screen on F. The others need the console beside them. */
+const fillsScreen = (mode: Mode) => mode === "minimal" || mode === "visual";
+
 /**
- * Now playing, over the glass: the track that is playing, large. Two ways to
+ * Now playing, over the glass: the track that is playing, large. Four ways to
  * see it, switched at the top and remembered:
  *  - Detailed: the cover lit amber in its own column; the name lettered big,
  *    the waveform in a tall window of glass to seek on, the keys, and
@@ -106,6 +111,9 @@ export function useFromLabel(from: string | null) {
  *  - Visual: a visualiser (src/lib/visualisers) fills it, drawn from the
  *    track's structure and the sound itself, with the name and keys along
  *    the bottom that step back as Minimal's do. F takes it to full screen.
+ *  - Mix: both decks beat by beat and the mixer between them, as Automix
+ *    works it (`mix-view.tsx`). Only where there is a mixer: not on an iPhone
+ *    or iPad, nor while the music plays on another device.
  * Escape, V or the close key put it away. Rendered by the console, which has
  * the clock and the seek, into the layer the shell sets out over the glass.
  */
@@ -127,7 +135,8 @@ export function NowPlayingView({
   onPrevious: () => void;
 } & Hearing) {
   const open = useNowPlayingView((state) => state.open);
-  const mode = useNowPlayingView((state) => state.mode);
+  const chosen = useNowPlayingView((state) => state.mode);
+  const linked = usePlayer((state) => state.link !== null);
   const { close, setMode } = useNowPlayingView.getState();
   const panel = useRef<HTMLDivElement>(null);
   // The layer only exists in the browser.
@@ -162,8 +171,8 @@ export function NowPlayingView({
     void (document.fullscreenElement ? document.exitFullscreen() : panel.current?.requestFullscreen())?.catch(() => {});
   };
   const choose = (next: Mode) => {
-    // Full screen belongs to Minimal and Visual; Detailed has no way out of it.
-    if (next === "detailed" && document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    // Full screen belongs to Minimal and Visual; the others have no way out of it.
+    if (!fillsScreen(next) && document.fullscreenElement) void document.exitFullscreen().catch(() => {});
     setMode(next);
   };
 
@@ -177,7 +186,7 @@ export function NowPlayingView({
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key === "Escape" && !document.fullscreenElement) close();
       // Held down, F would go in and straight back out.
-      if ((event.key === "f" || event.key === "F") && !event.repeat && useNowPlayingView.getState().mode !== "detailed") {
+      if ((event.key === "f" || event.key === "F") && !event.repeat && fillsScreen(useNowPlayingView.getState().mode)) {
         event.preventDefault();
         toggleFullscreen();
       }
@@ -187,11 +196,13 @@ export function NowPlayingView({
   });
 
   if (!open || !track || !layer) return null;
+  const mixes = !linked && canMix();
+  const mode = chosen === "mix" && !mixes ? "detailed" : chosen;
   const bar = (
     <div className="flex flex-wrap items-center gap-3 px-4 pt-3 sm:px-6 lg:px-8">
-      <h2 className={cn("t-label text-[12px]", mode !== "detailed" && "sr-only")}>Now playing</h2>
+      <h2 className={cn("t-label text-[12px]", fillsScreen(mode) && "sr-only")}>Now playing</h2>
       <div role="group" aria-label="Show" className="glass-inset flex rounded-md p-0.5">
-        {modes.map((option) => (
+        {modes.filter((option) => option !== "mix" || mixes).map((option) => (
           <button
             key={option}
             type="button"
@@ -208,7 +219,7 @@ export function NowPlayingView({
       </div>
       {mode === "visual" ? <VisualiserPicker /> : null}
       <span className="flex-1" />
-      {mode !== "detailed" && document.fullscreenEnabled ? (
+      {fillsScreen(mode) && document.fullscreenEnabled ? (
         <button
           type="button"
           aria-label="Full screen"
@@ -246,6 +257,8 @@ export function NowPlayingView({
         <Detailed track={track} time={time} duration={duration} playing={playing} onSeek={onSeek} onPrevious={onPrevious} bar={bar} />
       ) : mode === "minimal" ? (
         <Minimal track={track} time={time} duration={duration} playing={playing} onSeek={onSeek} onPrevious={onPrevious} bar={bar} />
+      ) : mode === "mix" ? (
+        <MixView track={track} time={time} playing={playing} bar={bar} />
       ) : (
         <Visual track={track} time={time} duration={duration} playing={playing} onSeek={onSeek} onPrevious={onPrevious} bar={bar} position={position} listen={listen} />
       )}

@@ -69,6 +69,8 @@ type PlayerState = {
   sleep: { choice: SleepChoice; at: number | null } | null;
   /** Seconds of crossfade between tracks. */
   crossfade: number;
+  /** Whether each track is mixed into the next as a DJ would (`automix.ts`). Where it can't be, the crossfade applies. */
+  automix: boolean;
   playing: boolean;
   /** 0 to 1. */
   volume: number;
@@ -104,6 +106,7 @@ type PlayerState = {
   /** Stops the music after so many minutes or at the end of this track. Null switches the timer off. */
   setSleep: (choice: SleepChoice | null) => void;
   setCrossfade: (seconds: number) => void;
+  setAutomix: (automix: boolean) => void;
   /** On to the next track. Past the last one it goes round again when repeating, and stops otherwise. */
   next: () => void;
   previous: () => void;
@@ -139,6 +142,7 @@ export const usePlayer = create<PlayerState>()(
       queuedAt: null,
       sleep: null,
       crossfade: 0,
+      automix: false,
       playing: false,
       volume: 1,
       volumeBeforeMute: 1,
@@ -210,6 +214,7 @@ export const usePlayer = create<PlayerState>()(
       },
       setSleep: (choice) => set({ sleep: choice === null ? null : { choice, at: choice === "track" ? null : Date.now() + choice * 60_000 } }),
       setCrossfade: (crossfade) => set({ crossfade }),
+      setAutomix: (automix) => set({ automix }),
       next: () => {
         const { queue, index, repeat, turn } = get();
         if (index < queue.length - 1) set({ index: index + 1, playing: true, turn: turn + 1 });
@@ -236,7 +241,7 @@ export const usePlayer = create<PlayerState>()(
     }),
     {
       name: "crate-player",
-      partialize: ({ link, queue, index, lineup, repeat, from, queuedAt, crossfade, volume, volumeBeforeMute, quality, format, normalise }) => ({
+      partialize: ({ link, queue, index, lineup, repeat, from, queuedAt, crossfade, automix, volume, volumeBeforeMute, quality, format, normalise }) => ({
         queue,
         index,
         lineup,
@@ -244,6 +249,7 @@ export const usePlayer = create<PlayerState>()(
         from,
         queuedAt,
         crossfade,
+        automix,
         volume,
         volumeBeforeMute,
         quality,
@@ -259,6 +265,10 @@ export const usePlayer = create<PlayerState>()(
 );
 
 export const useCurrentTrack = () => usePlayer((state) => state.queue[state.index]);
+
+/** The track that follows the current one by itself, as the queue stands. Undefined when nothing does. */
+export const upcomingTrack = ({ queue, index, repeat }: Pick<PlayerState, "queue" | "index" | "repeat">) =>
+  repeat === "one" ? queue[index] : (queue[index + 1] ?? (repeat === "all" ? queue[0] : undefined));
 
 /** Whether Next has anywhere to go: a later track, or the start again when repeating. */
 export const useCanSkip = () =>
