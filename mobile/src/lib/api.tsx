@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createTRPCClient, httpBatchLink, type TRPCClient } from "@trpc/client";
+import { createTRPCClient, httpBatchLink, httpLink, splitLink, type TRPCClient } from "@trpc/client";
 import type { inferRouterOutputs } from "@trpc/server";
 import { createTRPCContext } from "@trpc/tanstack-react-query";
 import superjson from "superjson";
@@ -34,8 +34,10 @@ export function clientFor(server: Server) {
   let client = clients.get(key);
   if (!client) {
     // Not the streaming link the website uses: a phone's fetch has no readable body to stream from.
+    const options = { url: `${server.url}/api/trpc`, transformer: superjson, headers: () => authHeaders(server) };
     client = createTRPCClient<AppRouter>({
-      links: [httpBatchLink({ url: `${server.url}/api/trpc`, transformer: superjson, headers: () => authHeaders(server) })],
+      // Listening for news of the decks is a request held open, which nothing else should wait in a batch with.
+      links: [splitLink({ condition: ({ path }) => path === "decks.listen", true: httpLink(options), false: httpBatchLink(options) })],
     });
     clients.set(key, client);
   }

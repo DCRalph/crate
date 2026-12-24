@@ -195,7 +195,7 @@ export default function Settings() {
             <Setting
               last
               title="Share the queue between devices"
-              note="The queue is saved to the server as you listen, and another device offers to carry on from it."
+              note="Your other devices see what this phone plays, can control it, and can carry on from it."
               aside={<Switch accessibilityLabel="Share the queue between devices" value={settings.syncQueue} onValueChange={(syncQueue) => settings.change({ syncQueue })} trackColor={track} />}
             />
           </Card>

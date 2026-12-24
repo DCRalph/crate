@@ -21,7 +21,7 @@ const volumeStep = 0.1;
  * The queue is a dialog only in name: the page behind it is still in use.
  * What needs the audio element or the deck's own state comes in as `actions`.
  */
-export function useDeckKeys(actions: { seekBy: (seconds: number) => void; back: () => void; toggleQueue: () => void }) {
+export function useDeckKeys(actions: { seekBy: (seconds: number) => void; back: () => void; toggleQueue: () => void; toggleDecks: () => void }) {
   /** Acts on a plain key. Says whether it was one of ours. */
   const press = useEffectEvent((key: string) => {
     const player = usePlayer.getState();
@@ -51,6 +51,8 @@ export function useDeckKeys(actions: { seekBy: (seconds: number) => void; back: 
         return document.querySelector<HTMLElement>("#player-bar [data-like]")?.click(), true;
       case "q":
         return actions.toggleQueue(), true;
+      case "o":
+        return actions.toggleDecks(), true;
       case "v":
         if (player.queue.length) useNowPlayingView.getState().toggle();
         return true;

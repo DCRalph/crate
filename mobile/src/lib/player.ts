@@ -32,6 +32,8 @@ type Player = {
   /** Seconds. */
   position: number;
   duration: number;
+  /** 0 to 1, on top of the phone's own volume. Only another device turns it down (`decks.ts`), and it is full again when the app next opens. */
+  volume: number;
   offer: Offer | null;
   play: (server: Server, tracks: Track[], startAt?: number, from?: string) => void;
   toggle: () => void;
@@ -44,6 +46,13 @@ type Player = {
   /** Adds tracks to the end of the queue, the same way. */
   enqueue: (server: Server, tracks: Track[]) => void;
   removeAt: (index: number) => void;
+  /** Takes on a queue as another device left it, `at` seconds in, playing or waiting for Play. */
+  takeOn: (server: Server, tracks: Track[], index: number, at: number, playing: boolean) => void;
+  /** Goes to a place in the queue, `at` seconds in, playing or waiting for Play. */
+  goTo: (index: number, at: number, playing: boolean) => void;
+  /** Changes what is queued around the current track, which plays on. If it isn't among `tracks`, the one at `index` takes its place. */
+  arrange: (tracks: Track[], index: number) => void;
+  setVolume: (volume: number) => void;
   setRepeat: (repeat: Repeat) => void;
   toggleShuffle: () => void;
   /** Brings back the queue the app had when it was last open, paused where it was. */
@@ -83,6 +92,8 @@ let counted = false;
 /** Where to move to once a freshly loaded track can be moved in. */
 let pendingSeek = 0;
 let failures = 0;
+/** When the track was last moved in. The deck gives its old place for a moment after. */
+let soughtAt = 0;
 let watching: ReturnType<typeof setInterval> | null = null;
 let fading: { timer: ReturnType<typeof setInterval>; out: AudioPlayer; into: AudioPlayer; level: number } | null = null;
 let afterHandover: ReturnType<typeof setTimeout> | null = null;
@@ -183,7 +194,7 @@ const shuffled = <T>(items: T[]) => {
  */
 export const usePlayer = create<Player>()((set, get) => {
   const serverOf = () => useServers.getState().servers.find((server) => server.id === get().serverId) ?? null;
-  const levelOf = (track: Track) => levelFor(track, useSettings.getState().normalise);
+  const levelOf = (track: Track) => levelFor(track, useSettings.getState().normalise) * get().volume;
   const spare = () => (live === 0 ? 1 : 0);
 
   /** The queue position that follows the current one by itself: the next, or back to the first when repeating all. */
@@ -456,6 +467,18 @@ export const usePlayer = create<Player>()((set, get) => {
     void load(at);
   };
 
+  /** Stops the sound and leaves the queue waiting for Play where it stands, like one brought back at launch. */
+  const lay = () => {
+    settle();
+    turn++;
+    loaded = false;
+    ready = null;
+    decks?.[0].pause();
+    decks?.[1].pause();
+    set({ loading: false, playing: false });
+    changed();
+  };
+
   /** After the queue was edited around the current track: what follows may be different now. */
   const edited = () => {
     stopWatching();
@@ -475,6 +498,7 @@ export const usePlayer = create<Player>()((set, get) => {
     loading: false,
     position: 0,
     duration: 0,
+    volume: 1,
     offer: null,
     play: (server, tracks, startAt = 0, from) => {
       if (tracks.length) begin(server, tracks, startAt, from ?? null);
@@ -525,6 +549,7 @@ export const usePlayer = create<Player>()((set, get) => {
     },
     seek: (seconds) => {
       stopWatching();
+      soughtAt = Date.now();
       if (loaded) void decks?.[live]?.seekTo(seconds);
       set({ position: seconds });
     },
@@ -557,15 +582,38 @@ export const usePlayer = create<Player>()((set, get) => {
       const now = Math.min(index, rest.length - 1);
       set({ queue: rest, index: now, unshuffled: without, position: 0, duration: rest[now]?.duration ?? 0 });
       if (get().playing) return void load();
-      // Paused, or never loaded: it waits for Play, like a queue brought back at launch.
-      settle();
-      turn++;
-      loaded = false;
-      ready = null;
-      decks?.[0].pause();
-      decks?.[1].pause();
-      set({ loading: false, playing: false });
-      changed();
+      lay();
+    },
+    takeOn: (server, tracks, index, at, playing) => {
+      if (playing) return begin(server, tracks, index, null, at);
+      set({ queue: tracks, index, serverId: server.id, from: null, unshuffled: null, offer: null, position: at, duration: tracks[index]?.duration ?? 0 });
+      lay();
+    },
+    goTo: (index, at, playing) => {
+      const track = get().queue[index];
+      if (!track) return;
+      set({ index });
+      if (playing) return void load(at);
+      set({ position: at, duration: track.duration });
+      lay();
+    },
+    arrange: (tracks, index) => {
+      const { queue, index: was, playing } = get();
+      const current = queue[was];
+      const kept = tracks[index]?.id === current?.id ? index : tracks.findIndex((track) => track.id === current?.id);
+      set({ queue: tracks, unshuffled: null });
+      if (kept < 0) return get().goTo(index, 0, playing);
+      set({ index: kept });
+      edited();
+    },
+    setVolume: (volume) => {
+      stopFading();
+      set({ volume });
+      const { queue, index } = get();
+      const current = queue[index];
+      const next = ready ? queue[ready.index] : undefined;
+      if (decks && current) decks[live].volume = levelOf(current);
+      if (decks && next) decks[spare()].volume = levelOf(next);
     },
     setRepeat: (repeat) => {
       set({ repeat });
@@ -644,5 +692,12 @@ export const usePlayer = create<Player>()((set, get) => {
     },
   };
 });
+
+/** Where the track is this moment, in seconds. The store's own `position` is up to half a second behind. */
+export function positionNow() {
+  const { position, playing, loading } = usePlayer.getState();
+  const isExact = decks && loaded && playing && !loading && !pendingSeek && Date.now() - soughtAt > 700;
+  return isExact ? decks![live].currentTime : position;
+}
 
 export const useCurrentTrack = () => usePlayer((state) => state.queue[state.index]);

@@ -87,6 +87,7 @@ export function Scrubber({
   onSeek,
   tone,
   size = "md",
+  canSeek = true,
   className,
 }: {
   /** The track being played, or undefined with nothing on the deck. */
@@ -96,8 +97,10 @@ export function Scrubber({
   onSeek: (seconds: number) => void;
   /** Amber for the console: the played part of the waveform is lit, and so is the plain slider. Left out on print, where ink reads better. */
   tone?: "lamp";
-  /** "lg" is the tall waveform of Now playing, with the times under it. */
-  size?: "md" | "lg";
+  /** "lg" is the tall waveform of Now playing, with the times under it. "sm" is the waveform of a deck on the rack, with no times. */
+  size?: "sm" | "md" | "lg";
+  /** False for one that only shows where the track is. */
+  canSeek?: boolean;
   className?: string;
 }) {
   const trpc = useTRPC();
@@ -141,11 +144,11 @@ export function Scrubber({
         className,
       )}
     >
-      <span className="w-9 text-right">{formatDuration(shown)}</span>
+      {size === "sm" ? null : <span className="w-9 text-right">{formatDuration(shown)}</span>}
       <div
         className={cn(
           "has-focus-visible:ring-ring/50 text-foreground relative flex min-w-0 flex-1 items-center rounded-sm has-focus-visible:ring-[3px]",
-          size === "lg" ? "order-1 col-span-2 h-20" : "h-9",
+          size === "lg" ? "order-1 col-span-2 h-20" : size === "sm" ? "h-5" : "h-9",
         )}
       >
         {peaks ? <Waveform key={trackId} peaks={peaks} played={duration ? Math.min(shown / duration, 1) : 0} lit={tone === "lamp"} /> : null}
@@ -153,13 +156,13 @@ export function Scrubber({
           tone={tone}
           aria-label="Seek"
           aria-valuetext={`${formatDuration(shown)} of ${formatDuration(duration)}`}
-          disabled={trackId === undefined}
+          disabled={trackId === undefined || !canSeek}
           min={0}
           max={Math.max(duration, 1)}
           step={1}
           value={[Math.min(shown, duration)]}
           // Over a waveform the slider is only there to be used, not seen.
-          className={cn(peaks && "absolute inset-0 h-full cursor-pointer opacity-0")}
+          className={cn(peaks && "absolute inset-0 h-full cursor-pointer opacity-0", peaks && !canSeek && "pointer-events-none data-[disabled]:opacity-0")}
           onPointerDown={() => {
             pointerDown.current = true;
           }}
@@ -177,7 +180,7 @@ export function Scrubber({
           }}
         />
       </div>
-      <span className="w-9">{formatDuration(duration)}</span>
+      {size === "sm" ? null : <span className="w-9">{formatDuration(duration)}</span>}
     </div>
   );
 }

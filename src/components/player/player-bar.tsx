@@ -9,10 +9,12 @@ import { LikeButton } from "~/components/library/like-button";
 import { Button } from "~/components/ui/button";
 import { cn } from "~/lib/utils";
 import { usePlayerEngine } from "./engine";
+import { useDeckLink } from "./decks";
+import { DecksKey, DecksSheet } from "./decks-dock";
 import { useDeckKeys } from "./keys";
 import { NowPlaying } from "./now-playing";
 import { NowPlayingKey, NowPlayingView, useNowPlayingView } from "./now-playing-view";
-import { toggleQueue, useQueueDock, useWide } from "./queue-dock";
+import { toggleDock, useDock, useWide } from "./queue-dock";
 import { Scrubber } from "./scrubber";
 import { useSelection } from "./selection";
 import { ShortcutsDialog } from "./shortcuts";
@@ -23,7 +25,8 @@ import { Volume } from "./volume";
 /**
  * The console across the bottom of the cabinet: what is playing, the transport's chrome keys, the track as a waveform lit in its
  * own window of glass to seek on, and the way into the queue (docked beside
- * the page on a wide screen, a sheet otherwise) and the
+ * the page on a wide screen, a sheet otherwise), the rack of the person's
+ * other devices (in the same place) and the
  * playback settings. The sound itself is `usePlayerEngine`, whose two audio
  * elements are rendered here; the keys are `useDeckKeys`.
  *
@@ -34,12 +37,25 @@ export function PlayerBar() {
   const { deck, track, playing, time, duration, loading, seek, seekBy, back, position, listen } = usePlayerEngine();
   const [sheetOpen, setSheetOpen] = useState(false);
   const queueButton = useRef<HTMLButtonElement>(null);
-  const docked = useQueueDock((state) => state.open);
+  const [decksSheetOpen, setDecksSheetOpen] = useState(false);
+  const docked = useDock((state) => state.side);
   const wide = useWide();
   /** Wide screens dock the queue beside the page; narrower ones open it in the sheet. */
-  const queueOpen = wide ? docked : sheetOpen;
-  const flipQueue = () => toggleQueue(() => setSheetOpen((open) => !open));
-  useDeckKeys({ seekBy, back, toggleQueue: flipQueue });
+  const queueOpen = wide ? docked === "queue" : sheetOpen;
+  const decksOpen = wide ? docked === "decks" : decksSheetOpen;
+  // One of the two at a time, in the sheets as in the dock.
+  const flipQueue = () =>
+    toggleDock("queue", () => {
+      setDecksSheetOpen(false);
+      setSheetOpen((open) => !open);
+    });
+  const flipDecks = () =>
+    toggleDock("decks", () => {
+      setSheetOpen(false);
+      setDecksSheetOpen((open) => !open);
+    });
+  useDeckLink();
+  useDeckKeys({ seekBy, back, toggleQueue: flipQueue, toggleDecks: flipDecks });
   const transport = { playing, disabled: !track, onPrevious: back };
 
   return (
@@ -105,6 +121,7 @@ export function PlayerBar() {
 
       <div className="flex items-center justify-end gap-1">
         <StreamControl indicator className="max-md:hidden" />
+        <DecksKey open={decksOpen} onClick={flipDecks} />
         <Button
           ref={queueButton}
           variant="ghost"
@@ -142,6 +159,7 @@ export function PlayerBar() {
         // The settings page would open behind the sheet, so following the link to it closes the sheet.
         settings={<StreamControl onNavigate={() => setSheetOpen(false)} />}
       />
+      <DecksSheet open={decksSheetOpen} onOpenChange={setDecksSheetOpen} />
       <ShortcutsDialog />
       <NowPlayingView track={track} time={time} duration={duration} playing={playing} onSeek={seek} onPrevious={back} position={position} listen={listen} />
     </footer>

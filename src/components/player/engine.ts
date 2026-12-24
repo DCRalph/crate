@@ -8,14 +8,11 @@ import { webStreamUrl, type StreamDecision } from "~/server/media/transcode";
 import { useTRPC } from "~/trpc/react";
 import { levelFor } from "~/lib/replay-gain";
 import { usePlayback } from "./playback";
-import { takeStartAt, usePlayhead } from "./playhead";
+import { restartAfter, takeStartAt, usePlayhead } from "./playhead";
 import { usePlayer } from "./store";
 
 /** A play counts once the listener is this far in: half the track, or four minutes. */
 const playedAfter = (duration: number) => Math.min(duration / 2, 240);
-
-/** Previous goes back a track only this early in one, in seconds. Later than that it starts the track over. */
-const restartAfter = 3;
 
 /** How long before a track ends the next one is got ready on the spare element, in seconds. */
 const readyAhead = 30;
@@ -41,7 +38,9 @@ const positionOf = (clock: Clock, audio: HTMLAudioElement) => clock.seekOnLoad ?
 function start(audio: HTMLAudioElement) {
   audio.play().catch((error: unknown) => {
     // Being cut short by the next load or a pause also fails, and isn't a refusal.
-    if (error instanceof DOMException && error.name === "NotAllowedError") usePlayer.getState().setPlaying(false);
+    if (!(error instanceof DOMException && error.name === "NotAllowedError")) return;
+    usePlayer.getState().setPlaying(false);
+    usePlayhead.setState({ blocked: true });
   });
 }
 
@@ -200,7 +199,9 @@ export function usePlayerEngine() {
   /** Loads the current track's stream on the live element from `at` seconds in. */
   /** Loads the current track on an element from `at` seconds in: the same play carrying on, unless `play` says it is a new one. */
   const load = (audio: HTMLAudioElement, at: number, play: "new" | "on" = "on") => {
-    if (track && sent) clock.current = loadStream(audio, track.id, sent, at, play);
+    if (!track || !sent) return;
+    clock.current = loadStream(audio, track.id, sent, at, play);
+    setTime(at);
   };
 
   const trackId = track?.id;
@@ -319,14 +320,25 @@ export function usePlayerEngine() {
   };
   // Where the track is, and the way to move it, for what draws the track outside the console (its row's waveform).
   // The way to move it is one that never changes, so publishing it doesn't wake every row.
-  useEffect(() => usePlayhead.setState({ trackId: track?.id ?? null, time }), [track?.id, time]);
+  useEffect(() => usePlayhead.setState({ trackId: track?.id ?? null, time, waiting }), [track?.id, time, waiting]);
   const latestSeek = useRef(seek);
   useLayoutEffect(() => {
     latestSeek.current = seek;
   });
   useEffect(() => {
-    usePlayhead.setState({ seek: (seconds) => latestSeek.current(seconds) });
-    return () => usePlayhead.setState({ seek: null });
+    usePlayhead.setState({
+      seek: (seconds) => latestSeek.current(seconds),
+      position: () => {
+        const { queue, index, turn } = usePlayer.getState();
+        const current = queue[index]?.id;
+        const audio = live.current === 0 ? first.current : second.current;
+        if (audio && loaded.current?.trackId === current && loaded.current?.turn === turn) return positionOf(clock.current, audio);
+        // Chosen this moment and not loaded yet.
+        const { startAt } = usePlayhead.getState();
+        return startAt && startAt.trackId === current ? startAt.seconds : 0;
+      },
+    });
+    return () => usePlayhead.setState({ seek: null, position: () => 0 });
   }, []);
 
   /** Exactly how far into the current track it is, read from the element: for drawing in step with the sound, once a frame. */
@@ -471,6 +483,7 @@ export function usePlayerEngine() {
       onPlaying: () => {
         if (!isLive()) return;
         setWaiting(false);
+        usePlayhead.setState({ blocked: false });
         failures.current = 0;
       },
       onLoadedMetadata: (event) => {

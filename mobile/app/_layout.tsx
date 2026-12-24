@@ -12,6 +12,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Deck } from "@/components/deck";
 import { ServerProvider } from "@/lib/api";
 import { watchCar } from "@/lib/car";
+import { watchDecks } from "@/lib/decks";
 import { useDownloads } from "@/lib/downloads";
 import { watchNetwork } from "@/lib/network";
 import { usePlayer } from "@/lib/player";
@@ -56,6 +57,7 @@ export default function RootLayout() {
       .then(() => {
         // The queue from last time, paused where it was.
         usePlayer.getState().restore();
+        watchDecks();
         sync();
       });
     // And again each time the app is come back to.
@@ -91,6 +93,7 @@ export default function RootLayout() {
         <Stack.Screen name="playlist/new" options={{ presentation: "modal" }} />
         <Stack.Screen name="playlist/add" options={{ presentation: "modal" }} />
         <Stack.Screen name="now-playing" options={{ presentation: "modal" }} />
+        <Stack.Screen name="decks" options={{ presentation: "modal" }} />
         <Stack.Screen name="search" />
         <Stack.Screen name="most-played" />
         <Stack.Screen name="settings/index" />

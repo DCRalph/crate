@@ -1,12 +1,13 @@
 import { useEffect } from "react";
 import { useRouter, useSegments } from "expo-router";
-import { Pause, Play, SkipForward } from "lucide-react-native";
+import { MonitorSpeaker, Pause, Play, SkipForward } from "lucide-react-native";
 import { Pressable, StyleSheet, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useLiveElsewhere } from "@/lib/decks";
 import { useCurrentTrack, usePlayer } from "@/lib/player";
-import { lamp, space } from "@/lib/theme";
+import { deck, lamp, space } from "@/lib/theme";
 import { deckHeight, deckOffset, floatSpring } from "./bottom";
 import { Glass } from "./glass";
 import { BottomFade } from "./screen-header";
@@ -22,7 +23,9 @@ const coverSize = 42;
  * plays, as what is playing is everywhere, then its title strip, the coral Play key and the
  * Next key, with the lamp's line of progress under them. Touching the cover
  * or the strip opens Now playing. It sits back a little while a track is on
- * its way.
+ * its way. The sign before the keys opens the decks of the person's other
+ * devices, amber while one of them plays. With nothing on this phone, the
+ * capsule is about that one instead.
  */
 export function Deck() {
   const router = useRouter();
@@ -32,6 +35,7 @@ export function Deck() {
   const playing = usePlayer((state) => state.playing);
   const loading = usePlayer((state) => state.loading);
   const played = usePlayer((state) => (state.duration ? Math.min(state.position / state.duration, 1) : 0));
+  const elsewhere = useLiveElsewhere();
   const hasNext = usePlayer((state) => state.index < state.queue.length - 1);
 
   const onTabs = section === "(tabs)";
@@ -43,25 +47,39 @@ export function Deck() {
   const lifted = useAnimatedStyle(() => ({ transform: [{ translateY: -lift.value }] }));
 
   // Settings and the servers are about the phone, not the music.
-  if (!track || section === "settings" || section === "servers") return null;
+  if (section === "settings" || section === "servers" || (!track && !elsewhere?.track)) return null;
+  const openDecks = () => router.push("/decks");
 
   return (
     <>
       {onTabs ? null : <BottomFade height={offset + deckHeight + space.xl} />}
       <Animated.View pointerEvents="box-none" style={[styles.wrap, lifted]}>
         <Glass night interactive style={styles.capsule}>
-          <Pressable accessibilityRole="button" accessibilityLabel={`Now playing: ${track.title}, ${track.artistName}`} onPress={() => router.push("/now-playing")} style={[styles.open, { opacity: loading ? 0.6 : 1 }]}>
-            <View style={[styles.ring, playing && styles.lit]}>
-              <Cover type="album" id={track.albumId} size={160} style={styles.cover} />
-            </View>
-            <Strip title={track.title} band={track.artistName} style={styles.strip} />
-          </Pressable>
-          <Key tone="brand" icon={playing ? Pause : Play} fill name={playing ? "Pause" : "Play"} onPress={usePlayer.getState().toggle} style={styles.key} />
-          <Key icon={SkipForward} fill name="Next" disabled={!hasNext} onPress={usePlayer.getState().next} style={styles.key} />
-          {/* Kept to the flat of the capsule, clear of its round ends. */}
-          <View pointerEvents="none" style={styles.track}>
-            <View style={[styles.played, { width: `${played * 100}%` }]} />
-          </View>
+          {track ? (
+            <>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Now playing: ${track.title}, ${track.artistName}`} onPress={() => router.push("/now-playing")} style={[styles.open, { opacity: loading ? 0.6 : 1 }]}>
+                <View style={[styles.ring, playing && styles.lit]}>
+                  <Cover type="album" id={track.albumId} size={160} style={styles.cover} />
+                </View>
+                <Strip title={track.title} band={track.artistName} style={styles.strip} />
+              </Pressable>
+              <Key tone="ghost" icon={MonitorSpeaker} name={elsewhere ? "Decks, another device is playing" : "Decks"} color={elsewhere ? lamp : deck.chrome2} iconSize={19} onPress={openDecks} style={styles.sign} />
+              <Key tone="brand" icon={playing ? Pause : Play} fill name={playing ? "Pause" : "Play"} onPress={usePlayer.getState().toggle} style={styles.key} />
+              <Key icon={SkipForward} fill name="Next" disabled={!hasNext} onPress={usePlayer.getState().next} style={styles.key} />
+              {/* Kept to the flat of the capsule, clear of its round ends. */}
+              <View pointerEvents="none" style={styles.track}>
+                <View style={[styles.played, { width: `${played * 100}%` }]} />
+              </View>
+            </>
+          ) : elsewhere?.track ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={`${elsewhere.track.title} is playing on ${elsewhere.name}`} onPress={openDecks} style={[styles.open, { paddingRight: 9 }]}>
+              <View style={[styles.ring, styles.lit]}>
+                <Cover type="album" id={elsewhere.track.albumId} size={160} style={styles.cover} />
+              </View>
+              <Strip title={elsewhere.track.title} band={`On ${elsewhere.name}`} style={styles.strip} />
+              <MonitorSpeaker size={19} color={lamp} />
+            </Pressable>
+          ) : null}
         </Glass>
       </Animated.View>
     </>
@@ -77,6 +95,7 @@ const styles = StyleSheet.create({
   cover: { width: coverSize - 2, borderRadius: (coverSize - 2) / 2 },
   strip: { flex: 1, minWidth: 0, borderRadius: 3, overflow: "hidden" },
   key: { width: 42, height: 38, paddingHorizontal: 0 },
+  sign: { width: 28, height: 38, paddingHorizontal: 0 },
   track: { position: "absolute", left: 64, right: 28, bottom: 3, height: 2, borderRadius: 1, backgroundColor: "rgba(227,235,232,0.16)" },
   played: { height: 2, borderRadius: 1, backgroundColor: lamp },
 });

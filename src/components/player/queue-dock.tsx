@@ -15,9 +15,17 @@ import { startTrackAt } from "./playhead";
 import { QueueList } from "./queue-list";
 import { useCurrentTrack, usePlayer } from "./store";
 
-/** Whether the queue is docked beside the page on a wide screen. Kept in this browser; rehydrated by `QueueDock` after mount. */
-export const useQueueDock = create<{ open: boolean; toggle: () => void }>()(
-  persist((set, get) => ({ open: false, toggle: () => set({ open: !get().open }) }), { name: "crate-queue-dock", skipHydration: true }),
+type Side = "queue" | "decks";
+
+/** What is docked beside the page on a wide screen: the queue, the rack of decks, or nothing. Kept in this browser; rehydrated by `QueueDock` after mount. */
+export const useDock = create<{ side: Side | null; flip: (side: Side) => void }>()(
+  persist((set, get) => ({ side: null, flip: (side) => set({ side: get().side === side ? null : side }) }), {
+    name: "crate-queue-dock",
+    skipHydration: true,
+    version: 1,
+    // Before there were decks it only said whether the queue was open.
+    migrate: (saved) => ({ side: (saved as { open?: boolean } | undefined)?.open ? ("queue" as const) : null }),
+  }),
 );
 
 /** Wide enough for the dock beside the page. Narrower screens keep the queue in its sheet. */
@@ -36,9 +44,9 @@ export const useWide = () =>
     () => false,
   );
 
-/** What Q and the queue key do: dock or undock the queue where there is room for it, and otherwise open or close the sheet. */
-export function toggleQueue(toggleSheet: () => void) {
-  if (window.matchMedia(wideQuery).matches) useQueueDock.getState().toggle();
+/** What the queue and decks keys do: dock or undock theirs where there is room for it, and otherwise open or close its sheet. */
+export function toggleDock(side: Side, toggleSheet: () => void) {
+  if (window.matchMedia(wideQuery).matches) useDock.getState().flip(side);
   else toggleSheet();
 }
 
@@ -49,8 +57,8 @@ export function toggleQueue(toggleSheet: () => void) {
  * docked.
  */
 export function QueueDock() {
-  useEffect(() => void useQueueDock.persist.rehydrate(), []);
-  const open = useQueueDock((state) => state.open);
+  useEffect(() => void useDock.persist.rehydrate(), []);
+  const open = useDock((state) => state.side === "queue");
   const wide = useWide();
   if (!open || !wide) return null;
   return (

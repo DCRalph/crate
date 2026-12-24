@@ -8,7 +8,7 @@ import { album, annotation, artist, library, playlist, track } from "~/server/db
 import { artistKey } from "~/server/library/artists";
 import { coverFile } from "~/server/library/cover";
 import { readLyrics } from "~/server/library/lyrics";
-import { readPlayQueue, savePlayQueue } from "~/server/library/play-queue";
+import { loadQueue, readPlayQueue, savePlayQueue } from "~/server/library/play-queue";
 import {
   albumPlays,
   albumsHolding,
@@ -45,12 +45,14 @@ import { clientInfo, conversionFromParams, decideForClient } from "~/server/medi
 import { fileResponse } from "~/server/media/stream";
 import { decideStream } from "~/server/media/transcode";
 import { convertedResponse } from "~/server/media/transcode-cache";
-import { heardEnough, notePlaying, noteStopped, noteStream, nowPlaying, playStates } from "~/server/now-playing";
+import { nowOf, playingDecks } from "~/server/decks";
+import { heardEnough, notePlaying, noteQueue, noteStopped, noteStream, nowPlaying, playStates } from "~/server/now-playing";
 import { AudienceError, setAudience } from "~/server/playlists/audience";
 import { namedByFolder, withoutFolderName } from "~/server/playlists/folders";
 import { assertTracksEditable, createPlaylist, deletePlaylist, PlaylistError, updatePlaylist } from "~/server/playlists/mutations";
 import { refreshBeforeReading } from "~/server/playlists/smart";
 import { openLibrarySource } from "~/server/storage";
+import { jukeboxActions, runJukebox } from "./jukebox";
 import { SubsonicError, type Payload } from "./respond";
 import {
   idOf,
@@ -105,6 +107,13 @@ type Handler = (ctx: Context) => Promise<Payload | Response>;
 
 /** Who is playing, for the shared list of what everyone's apps are on (`now-playing.ts`). */
 const playerOf = ({ scope, client }: Context) => ({ userId: scope.user.id, username: scope.user.username, client });
+
+/** Saves an app's queue as the person's, and keeps it as the app's own for picking up from it. */
+async function keepQueue(ctx: Context, queue: Parameters<typeof noteQueue>[1]) {
+  noteQueue(playerOf(ctx), queue);
+  await savePlayQueue(ctx.scope, queue, ctx.client);
+  return {};
+}
 
 /** Rows as Subsonic songs, with this person's plays and what analysis heard of each. */
 async function songs(scope: Scope, rows: TrackRow[]) {
@@ -503,7 +512,13 @@ export const handlers: Record<string, Handler> = {
   },
 
   getNowPlaying: async ({ scope }) => {
-    const playing = nowPlaying();
+    // What people's apps say they are on, and what Crate's own players are playing.
+    const own = playingDecks().flatMap((deck) => {
+      const { trackIds, index, positionMs, durationMs } = nowOf(deck);
+      const trackId = trackIds[index];
+      return trackId === undefined ? [] : { trackId, username: deck.username, client: deck.name, at: Date.now() - positionMs, timeline: { state: "playing" as const, positionMs, rate: 1, durationMs } };
+    });
+    const playing = [...nowPlaying(), ...own];
     // Listed through the caller's scope, so nobody sees a track they can't reach.
     const rows = new Map(
       (playing.length ? await listTracks(scope, { where: inArray(track.id, playing.map((entry) => entry.trackId)) }) : []).map((row) => [row.id, row]),
@@ -694,14 +709,15 @@ export const handlers: Record<string, Handler> = {
     };
   },
 
-  savePlayQueue: async ({ scope, params, client }) => {
+  savePlayQueue: async (ctx) => {
+    const { params } = ctx;
     const current = params.get("current");
-    await savePlayQueue(
-      scope,
-      { trackIds: params.all("id").map((value) => idOf(value, "track")), currentId: current ? idOf(current, "track") : null, positionMs: params.int("position") ?? 0 },
-      client,
-    );
-    return {};
+    return keepQueue(ctx, {
+      trackIds: params.all("id").map((value) => idOf(value, "track")),
+      currentId: current ? idOf(current, "track") : null,
+      currentIndex: null,
+      positionMs: params.int("position") ?? 0,
+    });
   },
 
   // OpenSubsonic's `indexBasedQueue`: the same saved queue, by place rather than by song.
@@ -719,15 +735,31 @@ export const handlers: Record<string, Handler> = {
       },
     };
   },
-  savePlayQueueByIndex: async ({ scope, params, client }) => {
+  savePlayQueueByIndex: async (ctx) => {
+    const { params } = ctx;
     const trackIds = params.all("id").map((value) => idOf(value, "track"));
     const currentIndex = params.int("currentIndex");
     // Without songs it clears the queue, which has no place in it to name.
     if (trackIds.length ? currentIndex === undefined || currentIndex < 0 || currentIndex >= trackIds.length : currentIndex !== undefined) {
       throw new SubsonicError(10, "currentIndex must be a place in the queue.");
     }
-    await savePlayQueue(scope, { trackIds, currentId: null, currentIndex, positionMs: Math.max(0, params.int("position") ?? 0) }, client);
-    return {};
+    return keepQueue(ctx, { trackIds, currentId: null, currentIndex: currentIndex ?? null, positionMs: Math.max(0, params.int("position") ?? 0) });
+  },
+
+  /** The jukebox plays through whichever of the person's own Crate players is open (`jukebox.ts`). */
+  jukeboxControl: async ({ scope, params }) => {
+    const action = jukeboxActions.find((known) => known === params.required("action"));
+    if (!action) throw new SubsonicError(0, `action must be one of ${jukeboxActions.join(", ")}.`);
+    const gain = params.get("gain");
+    const { trackIds, status } = await runJukebox(scope, action, {
+      trackIds: params.all("id").map((value) => idOf(value, "track")),
+      index: params.int("index"),
+      offsetSeconds: params.int("offset") ?? 0,
+      gain: gain === undefined ? undefined : Number(gain),
+    });
+    if (action !== "get") return { jukeboxStatus: status };
+    const { tracks } = await loadQueue(scope, { trackIds, currentId: null, currentIndex: null, positionMs: 0 });
+    return { jukeboxPlaylist: { ...status, entry: await songs(scope, tracks) } };
   },
 
   getScanStatus: async ({ scope }) => {
