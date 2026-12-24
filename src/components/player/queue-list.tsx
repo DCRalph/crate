@@ -8,6 +8,7 @@ import { Button } from "~/components/ui/button";
 import { formatDuration } from "~/lib/format";
 import { cn } from "~/lib/utils";
 import type { WebTrack } from "~/server/api/routers/library";
+import { RowLamp } from "./row-lamp";
 import { usePlayer } from "./store";
 
 const keys = new WeakMap<WebTrack, number>();
@@ -81,7 +82,7 @@ export const QueueList = memo(function QueueList({ upNext = false }: { upNext?: 
               setOver(null);
             }}
             className={cn(
-              "group hover:bg-accent/50 has-focus-visible:bg-accent/50 flex items-center transition-colors",
+              "group hover:bg-accent/50 has-focus-visible:bg-accent/50 relative flex items-center transition-colors",
               upNext ? "h-11 gap-2 border-b pr-1.5 pl-3" : "scroll-mt-1 gap-1.5 rounded-md pr-1 pl-1",
               dragging === i && "opacity-40",
               // A line on the edge the row will land against.
@@ -96,7 +97,7 @@ export const QueueList = memo(function QueueList({ upNext = false }: { upNext?: 
             ) : (
               <>
                 <GripVertical aria-hidden className="text-muted-foreground size-3.5 shrink-0 cursor-grab opacity-0 group-hover:opacity-100 pointer-coarse:hidden" />
-                <span className="lamp" data-lit={i === index && playing} />
+                <RowLamp current={i === index && playing} />
               </>
             )}
             <button

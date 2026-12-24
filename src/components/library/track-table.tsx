@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { MoreHorizontal, Pause, Play, Search } from "lucide-react";
 
 import { startTrackAt } from "~/components/player/playhead";
+import { RowLamp } from "~/components/player/row-lamp";
 import { rowNumber, useNumbered } from "~/components/player/selection";
 import { useCurrentTrack, usePlayer } from "~/components/player/store";
 import { RowsSkeleton } from "~/components/shell/skeletons";
@@ -220,7 +221,7 @@ export function TrackTable<T extends WebTrack>({
                       data-state={isChosen ? "selected" : undefined}
                       aria-selected={isChosen}
                       className={cn(
-                        "group select-none",
+                        "group relative select-none",
                         isCurrent && "bg-muted hover:bg-muted font-semibold",
                         // A coral edge, so a chosen row is told from the playing one, which is also shaded.
                         isChosen && "shadow-[inset_3px_0_0_var(--brand)]",
@@ -235,8 +236,7 @@ export function TrackTable<T extends WebTrack>({
                           onClick={start}
                           className="focus-visible:ring-ring/60 inline-flex h-6 items-center gap-2 rounded-sm outline-none focus-visible:ring-[3px]"
                         >
-                          {/* Keyed, so the lamp pops once as it lights. */}
-                          <span key={String(isCurrent)} className={cn("lamp", isCurrent && "animate-pop")} data-lit={isCurrent} aria-hidden />
+                          <RowLamp current={isCurrent} />
                           <span className={cn("t-num w-5 text-left text-[15px] group-hover:hidden", isCurrent ? "text-foreground" : "text-muted-foreground")}>
                             {rowNumber(index)}
                           </span>

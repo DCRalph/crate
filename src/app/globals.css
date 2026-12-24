@@ -158,6 +158,17 @@
     --player-height: 4rem;
   }
 }
+/* A line taller while linked to another device, to say so. Under any of the heights above. */
+:root:has(#player-bar[data-linked]) {
+  --link-height: 1.625rem;
+  --player-height: 6.875rem;
+  @media (max-width: 47.99rem) {
+    --player-height: 5.375rem;
+  }
+  @media (min-width: 48rem) and (max-height: 29.99rem) {
+    --player-height: 5.625rem;
+  }
+}
 
 .dark,
 .night,
@@ -323,6 +334,39 @@
 }
 
 @layer components {
+  /* The line that fills while something loads (`LoadLine`): slower and slower towards most of the way, then to the end and
+     gone. It shows only after a moment, so a wait nobody would notice isn't pointed out. */
+  .load-line {
+    display: block;
+    background: currentColor;
+    transform-origin: left;
+    opacity: 0;
+    transition:
+      transform 0.18s ease-out,
+      opacity 0.25s ease-out 0.12s;
+    &[data-stage="asked"] {
+      transform: scaleX(0.7);
+      opacity: 1;
+      transition:
+        transform 9s cubic-bezier(0.1, 0.7, 0.25, 1),
+        opacity 0.1s 0.12s;
+    }
+    &[data-stage="answered"] {
+      transform: scaleX(0.92);
+      opacity: 1;
+      transition:
+        transform 2.5s cubic-bezier(0.1, 0.7, 0.25, 1),
+        opacity 0.1s 0.12s;
+    }
+    /* Named by stage to be as specific as the rules above, which would otherwise win over it. */
+    @starting-style {
+      &[data-stage] {
+        transform: scaleX(0);
+        opacity: 0;
+      }
+    }
+  }
+
   /* Page and section titles, lettered like a selection number. */
   .font-title {
     font-family: var(--font-display), ui-sans-serif, system-ui, sans-serif;
@@ -397,6 +441,11 @@
     background: var(--lamp);
     border-color: var(--lamp);
     opacity: 1;
+  }
+  /* Its track is on and still loading: not live yet, so it only glimmers. */
+  &[data-lit="warming"] {
+    background: color-mix(in srgb, var(--lamp) 45%, transparent);
+    opacity: 0.8;
   }
   /* On print an amber dot needs an ink edge to be seen. */
   .print &[data-lit="true"] {

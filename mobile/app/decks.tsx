@@ -26,7 +26,7 @@ export default function Decks() {
   const insets = useSafeAreaInsets();
   const { decks, at } = useRack();
   const shares = useSettings((state) => state.syncQueue);
-  const volume = usePlayer((state) => state.volume);
+  const volume = usePlayer((state) => (state.link ? 1 : state.volume));
   return (
     <GroundContext value="glass">
       <View style={styles.page}>
@@ -59,9 +59,9 @@ export default function Decks() {
 }
 
 /** How far into its track a deck is now, in seconds: where it was at `at`, moved on while it plays. */
-function useDeckTime({ positionMs, durationMs, playing }: RackDeck, at: number) {
+function useDeckTime({ positionMs, durationMs, playing, controls }: RackDeck, at: number) {
   const [now, setNow] = useState(at);
-  const moves = playing && positionMs !== null;
+  const moves = playing && positionMs !== null && !controls?.loading;
   useEffect(() => {
     if (!moves) return;
     const tick = () => setNow(Date.now());
@@ -76,14 +76,16 @@ const icons = { browser: Laptop, phone: Smartphone, app: AudioLines };
 
 /**
  * One device's deck. Play here moves its music to this phone at the same
- * second and stops it there; Play there does the reverse. A Subsonic app
+ * second and stops it there; Play there does the reverse. Link leaves the
+ * music there and makes everything done on this phone happen on that device. A Subsonic app
  * can't be told anything, so its deck can only be picked up from, as can a
  * phone whose app has gone to sleep.
  */
 function Deck({ deck, at }: { deck: RackDeck; at: number }) {
   const trpc = useTRPC();
   const server = useActiveServer();
-  const { controls, track, playing, name } = deck;
+  const { controls, track, playing, name, linkedTo } = deck;
+  const linked = usePlayer((state) => state.link?.id === deck.id);
   const time = useDeckTime(deck, at);
   const here = useCurrentTrack();
   const failed = (error: { message: string }) => Alert.alert("That didn't work", error.message);
@@ -91,7 +93,11 @@ function Deck({ deck, at }: { deck: RackDeck; at: number }) {
   const pickUp = useMutation(
     trpc.decks.pickUp.mutationOptions({
       onError: failed,
-      onSuccess: ({ tracks, index, positionMs }) => server && usePlayer.getState().takeOn(server, tracks, index, positionMs / 1000, true),
+      onSuccess: ({ tracks, index, positionMs }) => {
+        // Its music comes here, so this phone stops being its remote.
+        if (linked) usePlayer.getState().unlink();
+        if (server) usePlayer.getState().takeOn(server, tracks, index, positionMs / 1000, true);
+      },
     }),
   );
   const tell = (command: Parameters<typeof send.mutate>[0]["command"]) => send.mutate({ id: deck.id, command });
@@ -101,6 +107,12 @@ function Deck({ deck, at }: { deck: RackDeck; at: number }) {
       { id: deck.id, command: { type: "load", trackIds: queue.map((item) => item.id), index, positionMs: Math.round(positionNow() * 1000), playing: true } },
       { onSuccess: () => usePlayer.getState().playing && usePlayer.getState().toggle() },
     );
+  };
+  const link = () => {
+    if (!server) return;
+    const player = usePlayer.getState();
+    // What plays there is left alone. With nothing playing there, what is on here goes along.
+    player.linkTo({ id: deck.id, name, serverId: server.id }, !!here && player.serverId === server.id && !playing && (player.playing || !track));
   };
   const Icon = /iPhone|iPad|Android/.test(name) ? Smartphone : icons[deck.kind];
 
@@ -135,8 +147,9 @@ function Deck({ deck, at }: { deck: RackDeck; at: number }) {
         </View>
       ) : null}
       <View style={[styles.row, { justifyContent: "flex-end" }]}>
-        {controls && track ? null : <Text style={[styles.word, { flex: 1 }]}>{track ? (deck.kind === "phone" ? "Asleep" : deck.positionMs === null ? "Track only" : "Position only") : "Nothing on the deck"}</Text>}
-        {controls && here ? <Key small label="Play there" name={`Play ${here.title} on ${name}`} disabled={send.isPending} onPress={playThere} /> : null}
+        {controls && track ? null : <Text style={[styles.word, { flex: 1 }]}>{linkedTo ? `Linked to ${linkedTo.name ?? "this phone"}` : track ? (deck.kind === "phone" ? "Asleep" : deck.positionMs === null ? "Track only" : "Position only") : "Nothing on the deck"}</Text>}
+        {controls ? <Key small label={linked ? "Unlink" : "Link"} name={linked ? `Unlink from ${name}` : `Link to ${name}`} onPress={linked ? usePlayer.getState().unlink : link} /> : null}
+        {controls && here && !linked ? <Key small label="Play there" name={`Play ${here.title} on ${name}`} disabled={send.isPending} onPress={playThere} /> : null}
         {track ? <Key small label={deck.kind === "app" ? "Pick up" : "Play here"} name={`${track.title} from ${name}, on this phone`} disabled={pickUp.isPending} onPress={() => pickUp.mutate({ id: deck.id })} /> : null}
       </View>
       {controls?.blocked ? <Text style={styles.word}>That browser wants a click on its own page before it will play.</Text> : null}

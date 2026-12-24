@@ -42,7 +42,16 @@ const shuffledFrom = (tracks: WebTrack[], first: number) =>
 
 const placeOf = (tracks: WebTrack[], track: WebTrack | undefined) => (track ? tracks.findIndex((item) => item.id === track.id) : -1);
 
+/** What a browser had on when it was linked to another device, to put back afterwards. */
+type Own = Pick<PlayerState, "queue" | "index" | "lineup" | "from" | "queuedAt" | "repeat" | "volume" | "volumeBeforeMute">;
+
 type PlayerState = {
+  /**
+   * The device this one is linked to (`link.ts`), and what was on here before,
+   * `seconds` in. All the rest of the store is then what that device has on,
+   * and changing it changes it there. Null when the music plays here.
+   */
+  link: { id: string; name: string; own: Own; seconds: number } | null;
   /** What plays, in the order it plays. */
   queue: WebTrack[];
   /** Position of the current track in `queue`. */
@@ -120,6 +129,7 @@ type PlayerState = {
 export const usePlayer = create<PlayerState>()(
   persist(
     (set, get) => ({
+      link: null,
       queue: [],
       index: 0,
       lineup: null,
@@ -226,7 +236,7 @@ export const usePlayer = create<PlayerState>()(
     }),
     {
       name: "crate-player",
-      partialize: ({ queue, index, lineup, repeat, from, queuedAt, crossfade, volume, volumeBeforeMute, quality, format, normalise }) => ({
+      partialize: ({ link, queue, index, lineup, repeat, from, queuedAt, crossfade, volume, volumeBeforeMute, quality, format, normalise }) => ({
         queue,
         index,
         lineup,
@@ -239,6 +249,8 @@ export const usePlayer = create<PlayerState>()(
         quality,
         format,
         normalise,
+        // While linked, all of that is the other device's. This browser keeps its own.
+        ...link?.own,
       }),
       // Rehydrated by PlayerBar after mount, so the server and first client render agree.
       skipHydration: true,
@@ -252,6 +264,22 @@ export const useCurrentTrack = () => usePlayer((state) => state.queue[state.inde
 export const useCanSkip = () =>
   usePlayer((state) => state.index < state.queue.length - 1 || (state.repeat !== "off" && state.queue.length > 0));
 
+/** What is being fetched from the server to be played (`from` names the list) or queued (null), for whatever shows that it is on its way. */
+export const useAsked = create<{ asked: { from: string | null; turn: number } | null }>()(() => ({ asked: null }));
+
+let asks = 0;
+
+/** Runs what fetches tracks, showing until it is done that they are on their way. */
+export async function askForTracks<T>(fetch: () => Promise<T>, from: string | null = null) {
+  const ask = ++asks;
+  useAsked.setState({ asked: { from, turn: usePlayer.getState().turn } });
+  try {
+    return await fetch();
+  } finally {
+    if (ask === asks) useAsked.setState({ asked: null });
+  }
+}
+
 let requests = 0;
 
 /**
@@ -260,14 +288,17 @@ let requests = 0;
  * was pressed, or anything else was chosen to play, while it was on its way.
  * An empty answer leaves the queue alone. Says which of those happened.
  */
-export async function playWhenLoaded(load: () => Promise<WebTrack[]>, from?: string): Promise<"played" | "empty" | "superseded"> {
+export async function playWhenLoaded(load: () => Promise<WebTrack[]>, from: string): Promise<"played" | "empty" | "superseded"> {
   const request = ++requests;
   const { turn } = usePlayer.getState();
-  const tracks = await load();
-  if (request !== requests || usePlayer.getState().turn !== turn) return "superseded";
-  if (!tracks.length) return "empty";
-  usePlayer.getState().play(tracks, undefined, from);
-  return "played";
+  // Played before the asking is over, so there is no moment in between with nothing on its way.
+  return askForTracks(async () => {
+    const tracks = await load();
+    if (request !== requests || usePlayer.getState().turn !== turn) return "superseded";
+    if (!tracks.length) return "empty";
+    usePlayer.getState().play(tracks, undefined, from);
+    return "played";
+  }, from);
 }
 
 /**
@@ -284,5 +315,5 @@ export function usePlayingFrom(from: string) {
 
 /** Forgets the queue, in this tab and in what the browser keeps, for when the person signs out. Their preferences stay. */
 export function forgetQueue() {
-  usePlayer.setState({ queue: [], index: 0, lineup: usePlayer.getState().lineup && [], playing: false, from: null, queuedAt: null, sleep: null });
+  usePlayer.setState({ link: null, queue: [], index: 0, lineup: usePlayer.getState().lineup && [], playing: false, from: null, queuedAt: null, sleep: null });
 }

@@ -100,7 +100,7 @@ export function NewPlaylistView({ folderId: startFolder }: { folderId: number | 
           </FormSection>
         ) : null}
         <FormActions>
-          <Button type="submit" variant="brand" disabled={!name.trim() || create.isPending || (smart && !!check.error)}>
+          <Button type="submit" variant="brand" disabled={!name.trim() || (smart && !!check.error)} pending={create.isPending}>
             Create playlist
           </Button>
           <Button variant="outline" asChild>

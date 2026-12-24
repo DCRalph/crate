@@ -100,7 +100,7 @@ export function FolderView({ id }: { id: number }) {
               <Input id="folder-name" value={shownName} onChange={(event) => setName(event.target.value)} maxLength={120} />
             </Field>
             <FormActions>
-              <Button type="submit" disabled={!shownName.trim() || shownName === folder.name || update.isPending}>
+              <Button type="submit" disabled={!shownName.trim() || shownName === folder.name} pending={update.isPending}>
                 Save name
               </Button>
             </FormActions>

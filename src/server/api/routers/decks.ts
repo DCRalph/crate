@@ -15,6 +15,7 @@ const deckId = z.string().min(1).max(64);
 const place = z.number().int().min(0);
 const trackIds = z.array(z.number().int()).max(10_000);
 const volume = z.number().min(0).max(1);
+const repeat = z.enum(["off", "all", "one"]);
 
 const command = z.discriminatedUnion("type", [
   z.object({ type: z.literal("play") }),
@@ -23,6 +24,10 @@ const command = z.discriminatedUnion("type", [
   z.object({ type: z.literal("previous") }),
   z.object({ type: z.literal("seek"), positionMs: place }),
   z.object({ type: z.literal("volume"), volume }),
+  z.object({ type: z.literal("repeat"), repeat }),
+  z.object({ type: z.literal("jump"), index: place, positionMs: place, playing: z.boolean() }),
+  z.object({ type: z.literal("queue"), trackIds, index: place }),
+  z.object({ type: z.literal("clear") }),
   z.object({ type: z.literal("load"), trackIds, index: place, positionMs: place, playing: z.boolean() }),
 ]) satisfies z.ZodType<DeckCommand>;
 
@@ -41,7 +46,7 @@ const appsOf = (scope: Scope) => nowPlaying().filter((entry) => entry.userId ===
 async function rackFor(scope: Scope, viewerId: string) {
   const decks = decksOf(scope.user.id);
   const viewer = decks.find((deck) => deck.id === viewerId);
-  const shown = shownTo(decks, { id: viewerId, browser: viewer?.browser ?? null }).map((deck) => ({ deck, now: nowOf(deck) }));
+  const shown = shownTo(decks, { id: viewerId, browser: viewer?.browser ?? null, linkedTo: viewer?.linkedTo ?? null }).map((deck) => ({ deck, now: nowOf(deck) }));
   const apps = appsOf(scope);
   const wanted = [...shown.flatMap(({ now }) => now.trackIds[now.index] ?? []), ...apps.map((entry) => entry.trackId)];
   const rows = new Map((wanted.length ? await listTracks(scope, { where: inArray(track.id, wanted) }) : []).map((row) => [row.id, toWebTrack(scope, row)]));
@@ -56,8 +61,11 @@ async function rackFor(scope: Scope, viewerId: string) {
         playing: now.playing,
         positionMs: now.positionMs,
         durationMs: now.durationMs || (on?.duration ?? 0) * 1000,
-        // What it can be told, unless it is asleep.
-        controls: deck.asleep ? null : { volume: now.volume, canSkip: now.canSkip, blocked: now.blocked },
+        // What it can be told, unless it is asleep or only controls another itself.
+        controls:
+          deck.asleep || deck.linkedTo ? null : { volume: now.volume, canSkip: now.canSkip, blocked: now.blocked, repeat: now.repeat, loading: now.loading, index: now.index, queue: deck.queue },
+        // Which other it controls. No name when that is the player asking.
+        linkedTo: deck.linkedTo && { name: deck.linkedTo === viewerId ? null : (decks.find(({ id }) => id === deck.linkedTo)?.name ?? "another device") },
       };
     }),
     ...apps.flatMap(({ client, trackId, at, timeline }) => {
@@ -66,7 +74,7 @@ async function rackFor(scope: Scope, viewerId: string) {
       const durationMs = on.duration * 1000;
       // Apps don't all say when they stop, so one whose track has run out isn't taken to be playing.
       const playing = timeline?.state !== "paused" && (timeline?.positionMs ?? Date.now() - at) < durationMs;
-      return { id: appDeck(client), name: client ?? "Music app", kind: "app" as const, track: on, playing, positionMs: timeline?.positionMs ?? null, durationMs, controls: null };
+      return { id: appDeck(client), name: client ?? "Music app", kind: "app" as const, track: on, playing, positionMs: timeline?.positionMs ?? null, durationMs, controls: null, linkedTo: null };
     }),
   ];
 }
@@ -116,16 +124,20 @@ export const decksRouter = router({
         used: z.boolean(),
         /** Which browser a tab is in. The iOS app has none. */
         browser: z.string().max(64).nullable(),
+        // An iOS app from before these doesn't send them.
+        loading: z.boolean().default(false),
+        repeat: repeat.default("off"),
+        linkedTo: deckId.nullable().default(null),
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const { id, done, used, browser, ...now } = input;
+      const { id, done, used, browser, linkedTo, ...now } = input;
       const { user } = ctx.scope;
       const before = decksOf(user.id).find((deck) => deck.id === id)?.now;
       const identity = ctx.caller.viaApp
         ? ({ name: ctx.caller.client, kind: "phone", browser: null } as const)
         : ({ name: browserName(ctx.headers.get("user-agent")), kind: "browser", browser } as const);
-      const deck = reportDeck({ id, userId: user.id, username: user.username, used, ...identity }, now, done);
+      const deck = reportDeck({ id, userId: user.id, username: user.username, used, linkedTo, ...identity }, now, done);
       if (!deck) return { known: false };
       await saveQueueOf(ctx.scope, deck, before);
       return { known: true };
@@ -141,9 +153,20 @@ export const decksRouter = router({
     return { ...news, rack, orders: ready };
   }),
 
-  /** Asks something of another of the person's players. */
+  /** Asks something of another of the person's players. Answers with the version of the rack that shows it done, and which queue that player then has. */
   send: protectedProcedure.input(z.object({ id: deckId, command })).mutation(async ({ ctx, input }) => {
-    if (!(await reachDeck(ctx.scope.user.id, input.id, input.command))) throw new TRPCError({ code: "NOT_FOUND", message: "That device isn't there any more." });
+    const asked = await reachDeck(ctx.scope.user.id, input.id, input.command);
+    if (!asked) throw new TRPCError({ code: "NOT_FOUND", message: "That device isn't there any more." });
+    return asked;
+  }),
+
+  /** The whole queue another of the person's players has on, for one linked to it. `queue` says which it is, as on the rack. */
+  queue: protectedProcedure.input(z.object({ id: deckId })).query(async ({ ctx, input }) => {
+    const deck = decksOf(ctx.scope.user.id).find(({ id }) => id === input.id);
+    if (!deck) throw new TRPCError({ code: "NOT_FOUND", message: "That device isn't there any more." });
+    const { queue, now } = deck;
+    const { tracks } = await loadQueue(ctx.scope, { trackIds: now.trackIds, currentId: null, currentIndex: now.index, positionMs: 0 });
+    return { queue, tracks: tracks.map((row) => toWebTrack(ctx.scope, row)) };
   }),
 
   /**

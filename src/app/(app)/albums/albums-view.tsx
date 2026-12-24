@@ -111,7 +111,7 @@ export function AlbumsView({ isAdmin }: { isAdmin: boolean }) {
           <AlbumGrid albums={items} />
           {albums.hasNextPage ? (
             <div className="mt-8 flex justify-center">
-              <Button variant="outline" disabled={albums.isFetchingNextPage} onClick={() => albums.fetchNextPage()}>
+              <Button variant="outline" pending={albums.isFetchingNextPage} onClick={() => albums.fetchNextPage()}>
                 Show more
               </Button>
             </div>

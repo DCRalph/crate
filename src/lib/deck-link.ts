@@ -13,6 +13,8 @@ type News = Outputs["listen"];
 export type DeckOrder = News["orders"][number]["order"];
 /** Another device's deck, as the rack shows it. */
 export type RackDeck = News["rack"][number];
+/** The rest of the rack, as of a version of it and `at` by this device's clock. */
+export type RackNews = { rack: RackDeck[]; version: number; at: number };
 /** What a player says about itself. */
 export type DeckState = Omit<Inputs["report"], "id" | "done" | "trackIds">;
 
@@ -22,6 +24,8 @@ export const longestQueue = 10_000;
 const heartbeatMs = 20_000;
 /** Changes this close together go as one report, in milliseconds. */
 const gatherMs = 120;
+/** The longest wait before trying a server that can't be reached again, in milliseconds: how soon a deck is back after a restart. */
+const retryMs = 5_000;
 
 /** What the server is told of a queue: all of it, or for a very long one the part around the track that is on. `from` is where that part starts. */
 export function reportedQueue(length: number, index: number) {
@@ -41,7 +45,7 @@ type Link = {
   /** Does what another device asked. */
   act: (order: DeckOrder) => void;
   /** The rest of the rack, each time it changes. Null once the server can't be reached. */
-  onRack: (news: { rack: RackDeck[]; at: number; savedAt: Date | null } | null) => void;
+  onRack: (news: (RackNews & { savedAt: Date | null }) | null) => void;
 };
 
 /**
@@ -104,17 +108,20 @@ export function linkDeck({ id, report, listen, read, act, onRack }: Link) {
           lastDone.set(id, done);
           act(order);
         }
-        onRack({ rack: news.rack, at: Date.now(), savedAt: news.savedAt });
+        // A page loaded again keeps its deck and has forgotten what it did. All that was left to do is done now.
+        const isBehind = news.known && done < news.sent;
+        if (isBehind) lastDone.set(id, (done = news.sent));
+        onRack({ rack: news.rack, version: news.version, at: Date.now(), savedAt: news.savedAt });
         if (!news.known) {
           done = 0;
           toldQueue = undefined;
         }
         // Straight away rather than on a timer, which a browser slows down in a tab that isn't showing.
-        if (orders.length || !news.known) await tell();
+        if (orders.length || isBehind || !news.known) await tell();
       } catch {
         if (stopped.signal.aborted) return;
         if (++failures === 2) onRack(null);
-        await new Promise((resolve) => setTimeout(resolve, Math.min(30_000, 500 * 2 ** failures)));
+        await new Promise((resolve) => setTimeout(resolve, Math.min(retryMs, 500 * 2 ** failures)));
       }
     }
   };

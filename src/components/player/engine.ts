@@ -4,9 +4,11 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type Comp
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
+import type { LoadStage } from "~/components/ui/load-line";
 import { webStreamUrl, type StreamDecision } from "~/server/media/transcode";
 import { useTRPC } from "~/trpc/react";
 import { levelFor } from "~/lib/replay-gain";
+import { linkedPosition, linkedSeek } from "./link";
 import { usePlayback } from "./playback";
 import { restartAfter, takeStartAt, usePlayhead } from "./playhead";
 import { usePlayer } from "./store";
@@ -33,6 +35,17 @@ type Clock = {
 
 /** How far into the track the element is, in seconds. */
 const positionOf = (clock: Clock, audio: HTMLAudioElement) => clock.seekOnLoad ?? clock.offset + audio.currentTime;
+
+/** How far into the track is fetched without a gap from where the element is, in seconds. All of it once the stream has ended. */
+function fetchedTo(clock: Clock, audio: HTMLAudioElement, duration: number) {
+  for (let i = 0; i < audio.buffered.length; i++) {
+    // A range can start a touch after the sound does, at the first whole frame.
+    if (audio.currentTime < audio.buffered.start(i) - 0.5 || audio.currentTime > audio.buffered.end(i)) continue;
+    const end = audio.buffered.end(i);
+    return audio.duration - end < 0.5 ? duration : clock.offset + end;
+  }
+  return positionOf(clock, audio);
+}
 
 /** Starts the element. Browsers refuse without a click, straight after a page reload say, and the player then shows paused. */
 function start(audio: HTMLAudioElement) {
@@ -87,7 +100,9 @@ function unload(audio: HTMLAudioElement) {
  * conversion, once, and only a conversion that fails is reported. The queue
  * then goes on to the next track, and stops if that one fails as well.
  * Nothing is fetched until something is played, so opening the app with a
- * saved queue costs the server nothing.
+ * saved queue costs the server nothing. While this browser is linked to
+ * another device (`link.ts`) nothing is loaded: the clock and the seek are
+ * that device's.
  */
 export function usePlayerEngine() {
   const trpc = useTRPC();
@@ -95,6 +110,7 @@ export function usePlayerEngine() {
   const second = useRef<HTMLAudioElement>(null);
   const element = (slot: Slot) => (slot === 0 ? first.current : second.current);
   const { track, sent, decide } = usePlayback();
+  const linked = usePlayer((state) => state.link !== null);
   const playing = usePlayer((state) => state.playing);
   const volume = usePlayer((state) => state.volume);
   const normalise = usePlayer((state) => state.normalise);
@@ -102,8 +118,9 @@ export function usePlayerEngine() {
   const sleepAt = usePlayer((state) => state.sleep?.at ?? null);
   const { next, previous, setPlaying, markUnplayable } = usePlayer.getState();
   const [time, setTime] = useState(0);
-  /** Sound has been asked for and hasn't started: a stream still loading or converting, or one that stalled. */
-  const [waiting, setWaiting] = useState(false);
+  // Kept in the playhead and nowhere else, so what shows a track loading never sees a moment between two answers.
+  const loading = usePlayhead((state) => state.loading);
+  const setLoading = (stage: LoadStage | null) => usePlayhead.setState({ loading: stage });
 
   /** Which element plays the current track. The other is the spare. */
   const live = useRef<Slot>(0);
@@ -196,11 +213,11 @@ export function usePlayerEngine() {
     return !!spare && canHandOver.current && !spare.error && ahead.current !== null && ahead.current === upcomingUrl();
   };
 
-  /** Loads the current track's stream on the live element from `at` seconds in. */
   /** Loads the current track on an element from `at` seconds in: the same play carrying on, unless `play` says it is a new one. */
   const load = (audio: HTMLAudioElement, at: number, play: "new" | "on" = "on") => {
     if (!track || !sent) return;
     clock.current = loadStream(audio, track.id, sent, at, play);
+    usePlayhead.setState({ turn, loading: "asked", fetched: at });
     setTime(at);
   };
 
@@ -216,6 +233,7 @@ export function usePlayerEngine() {
       ahead.current = null;
       retire(other(from));
       unload(audio);
+      if (!linked) usePlayhead.setState({ turn, loading: null, fetched: 0 });
       return;
     }
     // The same track from another address, without having been chosen again, is a change of quality or format, or a
@@ -253,7 +271,11 @@ export function usePlayerEngine() {
       settle(to, 1);
     }
     setTime(spare.currentTime);
-    setWaiting(spare.readyState < HTMLMediaElement.HAVE_FUTURE_DATA);
+    usePlayhead.setState({
+      turn,
+      loading: spare.readyState < HTMLMediaElement.HAVE_FUTURE_DATA ? "answered" : null,
+      fetched: fetchedTo(clock.current, spare, track.duration),
+    });
     if (!usePlayer.getState().playing) return;
     spare.play().catch((error: unknown) => {
       if (!(error instanceof DOMException && error.name === "NotAllowedError")) return;
@@ -271,7 +293,7 @@ export function usePlayerEngine() {
 
   const onPlaying = useEffectEvent((isPlaying: boolean) => {
     const audio = element(live.current);
-    if (!audio) return;
+    if (!audio || linked) return;
     if (isPlaying) return start(audio);
     audio.pause();
     // A pause cuts a crossfade short: the outgoing track stops with the rest, and the spare keeps quiet.
@@ -308,9 +330,13 @@ export function usePlayerEngine() {
 
   const duration = track?.duration ?? 0;
   const seek = (seconds: number) => {
+    const to = Math.max(0, seconds);
+    if (linked) {
+      linkedSeek(to);
+      return setTime(to);
+    }
     const audio = element(live.current);
     if (!audio || !sent) return;
-    const to = Math.max(0, seconds);
     // A converted stream can't be sought, so it is loaded again from there. Never from the very end, which would be an empty stream.
     if (sent.transcode) load(audio, Math.min(to, Math.max(duration - 2, 0)));
     // A file that hasn't loaded far enough to seek is moved when it has.
@@ -318,9 +344,14 @@ export function usePlayerEngine() {
     else audio.currentTime = to;
     setTime(to);
   };
+  useEffect(() => {
+    if (!linked) return;
+    const timer = setInterval(() => setTime(linkedPosition()), 250);
+    return () => clearInterval(timer);
+  }, [linked]);
   // Where the track is, and the way to move it, for what draws the track outside the console (its row's waveform).
   // The way to move it is one that never changes, so publishing it doesn't wake every row.
-  useEffect(() => usePlayhead.setState({ trackId: track?.id ?? null, time, waiting }), [track?.id, time, waiting]);
+  useEffect(() => usePlayhead.setState({ trackId: track?.id ?? null, time }), [track?.id, time]);
   const latestSeek = useRef(seek);
   useLayoutEffect(() => {
     latestSeek.current = seek;
@@ -329,7 +360,8 @@ export function usePlayerEngine() {
     usePlayhead.setState({
       seek: (seconds) => latestSeek.current(seconds),
       position: () => {
-        const { queue, index, turn } = usePlayer.getState();
+        const { link, queue, index, turn } = usePlayer.getState();
+        if (link) return linkedPosition();
         const current = queue[index]?.id;
         const audio = live.current === 0 ? first.current : second.current;
         if (audio && loaded.current?.trackId === current && loaded.current?.turn === turn) return positionOf(clock.current, audio);
@@ -343,6 +375,7 @@ export function usePlayerEngine() {
 
   /** Exactly how far into the current track it is, read from the element: for drawing in step with the sound, once a frame. */
   const position = () => {
+    if (linked) return linkedPosition();
     const audio = element(live.current);
     return audio ? positionOf(clock.current, audio) : 0;
   };
@@ -392,13 +425,11 @@ export function usePlayerEngine() {
 
   /** Moves by so many seconds from where the track is now. */
   const seekBy = (seconds: number) => {
-    const audio = element(live.current);
-    if (audio && track) seek(Math.min(positionOf(clock.current, audio) + seconds, Math.max(duration - 1, 0)));
+    if (track) seek(Math.min(position() + seconds, Math.max(duration - 1, 0)));
   };
   /** Previous, the way every player does it: back a track from the start of one, otherwise back to the start of this one. */
   const back = () => {
-    const audio = element(live.current);
-    if (audio && usePlayer.getState().index > 0 && positionOf(clock.current, audio) <= restartAfter) return previous();
+    if (usePlayer.getState().index > 0 && position() <= restartAfter) return previous();
     seek(0);
     setPlaying(true);
   };
@@ -469,26 +500,40 @@ export function usePlayerEngine() {
 
   /** One of the two elements' props. Only the live element is listened to; the spare loads and fades in silence. */
   const deck = (slot: Slot): ComponentProps<"audio"> => {
-    const isLive = () => slot === live.current;
+    const isLive = () => !linked && slot === live.current;
+    const follow = (audio: HTMLAudioElement) => {
+      if (isLive() && track && clock.current.seekOnLoad === null) usePlayhead.setState({ fetched: fetchedTo(clock.current, audio, track.duration) });
+    };
     return {
       ref: slot === 0 ? first : second,
       preload: "none",
       onLoadStart: (event) => {
         if (!isLive()) return;
-        setWaiting(true);
+        setLoading("asked");
         setTime(positionOf(clock.current, event.currentTarget));
       },
-      onWaiting: () => isLive() && setWaiting(true),
-      onCanPlay: () => isLive() && setWaiting(false),
+      // Ran out of sound part way in, or was moved to a part that isn't here yet.
+      onWaiting: (event) => isLive() && setLoading(event.currentTarget.readyState === 0 ? "asked" : "answered"),
+      onProgress: (event) => {
+        const audio = event.currentTarget;
+        follow(audio);
+        // A stall straight after a seek isn't always announced, so it is looked for while more is arriving.
+        if (isLive() && !audio.paused && !audio.ended && audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA && !usePlayhead.getState().loading) setLoading("answered");
+      },
+      onCanPlay: (event) => {
+        if (isLive() && event.currentTarget.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) setLoading(null);
+        follow(event.currentTarget);
+      },
       onPlaying: () => {
         if (!isLive()) return;
-        setWaiting(false);
-        usePlayhead.setState({ blocked: false });
+        usePlayhead.setState({ loading: null, blocked: false });
         failures.current = 0;
       },
       onLoadedMetadata: (event) => {
         const { seekOnLoad } = clock.current;
-        if (!isLive() || seekOnLoad === null) return;
+        if (!isLive()) return;
+        if (usePlayhead.getState().loading) setLoading("answered");
+        if (seekOnLoad === null) return;
         clock.current = { offset: 0, seekOnLoad: null };
         event.currentTarget.currentTime = seekOnLoad;
       },
@@ -497,6 +542,7 @@ export function usePlayerEngine() {
         const audio = event.currentTarget;
         const now = positionOf(clock.current, audio);
         setTime(now);
+        follow(audio);
         if (recordedPlay.current !== plays.current && now > 0 && now >= playedAfter(track.duration)) {
           recordedPlay.current = plays.current;
           recordPlay.mutate({ trackId: track.id });
@@ -547,7 +593,7 @@ export function usePlayerEngine() {
           markUnplayable(track.id);
           return;
         }
-        setWaiting(false);
+        setLoading(null);
         toast.error(`Couldn't play ${track.title}.`);
         // One bad file shouldn't stop the music, so the queue goes on. Two in a row means something bigger is wrong.
         const { index, queue } = usePlayer.getState();
@@ -557,5 +603,5 @@ export function usePlayerEngine() {
     };
   };
 
-  return { deck, track, sent, playing, time, duration, loading: playing && waiting, seek, seekBy, back, position, listen };
+  return { deck, track, sent, playing, time, duration, loading: playing && loading !== null, seek, seekBy, back, position, listen };
 }

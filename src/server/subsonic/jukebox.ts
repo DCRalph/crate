@@ -17,7 +17,7 @@ type Asked = { trackIds: number[]; index: number | undefined; offsetSeconds: num
 export function jukeboxDeck(decks: Deck[]): Deck | undefined {
   const rank = (deck: Deck) => [Number(deck.now.playing), deck.sentAt, Number(deck.used), deck.at];
   return decks
-    .filter((deck) => !deck.asleep)
+    .filter((deck) => !deck.asleep && !deck.linkedTo)
     .sort((a, b) => {
       const [x, y] = [rank(a), rank(b)];
       const differs = x.findIndex((value, i) => value !== y[i]);

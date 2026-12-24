@@ -7,16 +7,21 @@ import { ListMusic } from "lucide-react";
 import { Cover } from "~/components/library/cover";
 import { LikeButton } from "~/components/library/like-button";
 import { Button } from "~/components/ui/button";
+import { LoadLine } from "~/components/ui/load-line";
 import { cn } from "~/lib/utils";
 import { usePlayerEngine } from "./engine";
 import { useDeckLink } from "./decks";
 import { DecksKey, DecksSheet } from "./decks-dock";
 import { useDeckKeys } from "./keys";
+import { unlink } from "./link";
+import { usePlayerLoading } from "./loading";
 import { NowPlaying } from "./now-playing";
 import { NowPlayingKey, NowPlayingView, useNowPlayingView } from "./now-playing-view";
+import { usePlayhead } from "./playhead";
 import { toggleDock, useDock, useWide } from "./queue-dock";
-import { Scrubber } from "./scrubber";
+import { PlayerScrubber } from "./scrubber";
 import { useSelection } from "./selection";
+import { usePlayer } from "./store";
 import { ShortcutsDialog } from "./shortcuts";
 import { StreamControl } from "./stream-control";
 import { Transport } from "./transport";
@@ -32,12 +37,16 @@ import { Volume } from "./volume";
  *
  * Phones get a slimmer bar (title, play, next); tapping it opens the Now
  * playing sheet, which has the scrubber, the full transport and the queue.
+ *
+ * Linked to another device the console is a line taller, which says where
+ * the music plays.
  */
 export function PlayerBar() {
   const { deck, track, playing, time, duration, loading, seek, seekBy, back, position, listen } = usePlayerEngine();
   const [sheetOpen, setSheetOpen] = useState(false);
   const queueButton = useRef<HTMLButtonElement>(null);
   const [decksSheetOpen, setDecksSheetOpen] = useState(false);
+  const link = usePlayer((state) => state.link);
   const docked = useDock((state) => state.side);
   const wide = useWide();
   /** Wide screens dock the queue beside the page; narrower ones open it in the sheet. */
@@ -60,15 +69,17 @@ export function PlayerBar() {
 
   return (
     // Always the night cabinet, so the lamps read the same at any hour.
-    <footer id="player-bar" className="night console relative z-50 flex h-(--player-height) shrink-0 items-center gap-2.5 px-3 sm:gap-3.5 md:col-span-2">
+    <footer
+      id="player-bar"
+      data-linked={link ? "" : undefined}
+      className="night console relative z-50 flex h-(--player-height) shrink-0 items-center gap-2.5 px-3 data-linked:pt-(--link-height) sm:gap-3.5 md:col-span-2"
+    >
+      {link ? <LinkedLine name={link.name} playing={playing} className="bg-glass absolute inset-x-0 top-0 h-(--link-height) px-3" /> : null}
       <audio {...deck(0)} />
       <audio {...deck(1)} />
 
       {/* Phones: a hairline of progress along the top instead of the scrubber. */}
-      <div
-        className="bg-lamp absolute top-0 left-0 h-0.5 w-full origin-left md:hidden"
-        style={{ transform: `scaleX(${duration ? Math.min(time / duration, 1) : 0})` }}
-      />
+      <PhoneProgress time={time} duration={duration} />
 
       <TypedSelection />
 
@@ -116,7 +127,7 @@ export function PlayerBar() {
       <Transport {...transport} className="max-md:[&>[data-wide]]:hidden" />
       {/* The waveform, lit amber in a window of glass set into the console. */}
       <div className="glass-inset flex h-12 min-w-0 flex-1 items-center rounded-md px-2.5 max-md:hidden">
-        <Scrubber trackId={track?.id} time={time} duration={duration} onSeek={seek} tone="lamp" />
+        <PlayerScrubber trackId={track?.id} time={time} duration={duration} onSeek={seek} tone="lamp" />
       </div>
 
       <div className="flex items-center justify-end gap-1">
@@ -152,7 +163,8 @@ export function PlayerBar() {
         returnFocusTo={queueButton}
         controls={
           <>
-            <Scrubber trackId={track?.id} time={time} duration={duration} onSeek={seek} />
+            {link ? <LinkedLine name={link.name} playing={playing} /> : null}
+            <PlayerScrubber trackId={track?.id} time={time} duration={duration} onSeek={seek} />
             <Transport {...transport} large />
           </>
         }
@@ -163,6 +175,38 @@ export function PlayerBar() {
       <ShortcutsDialog />
       <NowPlayingView track={track} time={time} duration={duration} playing={playing} onSeek={seek} onPrevious={back} position={position} listen={listen} />
     </footer>
+  );
+}
+
+/** While this browser is linked to another device: which one, its lamp lit while it plays, and the way out. Across the top of the console, and in a phone's Now playing sheet, which covers that. */
+function LinkedLine({ name, playing, className }: { name: string; playing: boolean; className?: string }) {
+  return (
+    <div role="status" className={cn("flex items-center gap-2", className)}>
+      <span className="lamp" data-lit={playing} aria-hidden />
+      <span className="t-label min-w-0 truncate text-[10.5px]">Playing on {name}</span>
+      <button
+        type="button"
+        aria-label={`Unlink from ${name}`}
+        onClick={unlink}
+        className="text-muted-foreground hover:text-foreground focus-visible:text-foreground ml-auto text-xs underline underline-offset-3 outline-none"
+      >
+        Unlink
+      </button>
+    </div>
+  );
+}
+
+/** The hairline on a phone: played in amber over what has been fetched, and a line filling while a track loads. */
+function PhoneProgress({ time, duration }: { time: number; duration: number }) {
+  const fetched = usePlayhead((state) => state.fetched);
+  const loading = usePlayerLoading();
+  const upTo = (seconds: number) => ({ transform: `scaleX(${duration ? Math.min(seconds / duration, 1) : 0})` });
+  return (
+    <div className="absolute inset-x-0 top-0 h-0.5 md:hidden">
+      <div className="bg-foreground/25 absolute inset-0 origin-left" style={upTo(fetched)} />
+      <div className="bg-lamp absolute inset-0 origin-left" style={upTo(time)} />
+      <LoadLine stage={loading} className="inset-0" />
+    </div>
   );
 }
 

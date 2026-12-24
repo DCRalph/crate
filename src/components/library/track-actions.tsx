@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Blend, Disc3, Download, Info, ListEnd, ListPlus, ListStart, MicVocal, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
-import { usePlayer } from "~/components/player/store";
+import { askForTracks, usePlayer } from "~/components/player/store";
 import { ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger } from "~/components/ui/context-menu";
 import { DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger } from "~/components/ui/dropdown-menu";
 import { count } from "~/lib/format";
@@ -65,7 +65,7 @@ export function AddToPlaylistItems({ kit, tracks, label }: { kit: MenuKit; track
   const editable = playlists.data?.filter((playlist) => playlist.isMine && !playlist.readOnly && !playlist.rules) ?? [];
   /** Runs once the tracks are in hand, and says so if they can't be fetched or there are none. */
   const withTracks = async (then: (found: WebTrack[]) => void) => {
-    const found = await tracks().catch(() => null);
+    const found = await askForTracks(tracks).catch(() => null);
     if (!found) return void toast.error(`Couldn't get ${label}.`);
     if (!found.length) return void toast(`Nothing to add from ${label}.`);
     then(found);
@@ -109,7 +109,7 @@ export function AddToPlaylistItems({ kit, tracks, label }: { kit: MenuKit; track
 /** Play next, add to queue and add to playlist, for anything that is a list of tracks: one track, a selection, an album, a playlist. */
 export function QueueActions({ kit, tracks, label }: { kit: MenuKit; tracks: Tracks; label: string }) {
   const queue = async (how: "playNext" | "enqueue", said: string) => {
-    const found = await tracks().catch(() => null);
+    const found = await askForTracks(tracks).catch(() => null);
     if (!found) return void toast.error(`Couldn't get ${label}.`);
     if (!found.length) return void toast(`${label} has no tracks.`);
     usePlayer.getState()[how](found);

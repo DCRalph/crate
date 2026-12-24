@@ -20,6 +20,7 @@ import {
 } from "~/components/ui/dropdown-menu";
 import { Input } from "~/components/ui/input";
 import { Popover, PopoverAnchor } from "~/components/ui/popover";
+import { Skeleton } from "~/components/ui/skeleton";
 import { authClient } from "~/lib/auth-client";
 import { parseSearchKind, searchHref } from "~/lib/search";
 import { site } from "~/lib/site";
@@ -291,6 +292,13 @@ function RailPlaylists({ className }: { className?: string }) {
 
   return (
     <div className={cn("no-scrollbar mt-4 min-h-0 flex-1 overflow-y-auto border-t pb-2 short:min-h-fit short:flex-none short:overflow-visible", className)}>
+      {tree.isPending ? (
+        <div className="mt-5 flex flex-col gap-3 px-2.5" aria-hidden>
+          {[60, 45, 70, 50].map((width) => (
+            <Skeleton key={width} className="h-3.5" style={{ width: `${width}%` }} />
+          ))}
+        </div>
+      ) : null}
       {tree.data && pinned.length ? (
         <section>
           <h2 className="t-label text-muted-foreground mt-4 mb-1.5 px-2.5 text-[10.5px] tracking-[0.08em]">Pinned</h2>

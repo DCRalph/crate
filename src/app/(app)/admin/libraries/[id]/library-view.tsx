@@ -124,23 +124,23 @@ export function LibraryView({ id }: { id: number }) {
           <FormActions>
             {/* Another library's scan blocks this one's buttons too, so it can be stopped from here as well. */}
             {data.scan ? (
-              <Button variant="outline" size="sm" disabled={data.scan.stopping || stop.isPending} onClick={() => stop.mutate()}>
+              <Button variant="outline" size="sm" disabled={data.scan.stopping} pending={stop.isPending} onClick={() => stop.mutate()}>
                 {data.scan.stopping ? "Stopping" : data.scan.libraryId === id ? "Stop" : `Stop ${data.scan.libraryName || "scan"}`}
               </Button>
             ) : null}
-            <Button variant="secondary" size="sm" disabled={scanning || scan.isPending} onClick={() => scan.mutate({ id })}>
+            <Button variant="secondary" size="sm" disabled={scanning || scan.isPending} pending={scan.isPending && !scan.variables.full} onClick={() => scan.mutate({ id })}>
               Scan now
             </Button>
             {/* A normal scan skips files that haven't changed; this reads all of them again. */}
-            <Button variant="outline" size="sm" disabled={scanning || scan.isPending} onClick={() => scan.mutate({ id, full: true })}>
+            <Button variant="outline" size="sm" disabled={scanning || scan.isPending} pending={scan.isPending && !!scan.variables.full} onClick={() => scan.mutate({ id, full: true })}>
               Rescan every file
             </Button>
             {/* Only the analysis, of every track still without it, failed ones included. */}
-            <Button variant="outline" size="sm" disabled={scanning || analyse.isPending || !data.trackCount} onClick={() => analyse.mutate({ id })}>
+            <Button variant="outline" size="sm" disabled={scanning || !data.trackCount} pending={analyse.isPending} onClick={() => analyse.mutate({ id })}>
               Analyse tracks
             </Button>
             {isNetworkMount ? (
-              <Button variant="outline" size="sm" disabled={scanning || reconnect.isPending} onClick={() => reconnect.mutate({ id })}>
+              <Button variant="outline" size="sm" disabled={scanning} pending={reconnect.isPending} onClick={() => reconnect.mutate({ id })}>
                 {reconnect.isPending ? "Reconnecting..." : "Reconnect share"}
               </Button>
             ) : null}
@@ -233,7 +233,8 @@ export function LibraryView({ id }: { id: number }) {
       <FormSection title="Remove" description={removes}>
         <Button
           variant="outline"
-          disabled={scanning || remove.isPending}
+          disabled={scanning}
+          pending={remove.isPending}
           onClick={async () => {
             const ok = await confirm({
               title: `Remove ${data.name}?`,
@@ -313,13 +314,14 @@ function Details({ library, disabled }: { library: Library; disabled: boolean })
         />
         {testResult?.ok ? <p className="text-muted-foreground text-xs">{testResult.message}</p> : null}
         <FormActions>
-          <Button type="submit" disabled={!name.trim() || !ready || !changed || save.isPending || (sourceChanged && disabled)}>
+          <Button type="submit" disabled={!name.trim() || !ready || !changed || (sourceChanged && disabled)} pending={save.isPending}>
             Save
           </Button>
           <Button
             type="button"
             variant="secondary"
-            disabled={!ready || test.isPending || save.isPending}
+            disabled={!ready || save.isPending}
+            pending={test.isPending}
             onClick={() => test.mutate({ source: toSourcePayload(source), libraryId: library.id })}
           >
             {test.isPending ? "Testing..." : "Test connection"}

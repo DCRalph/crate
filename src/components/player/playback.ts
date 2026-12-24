@@ -35,7 +35,8 @@ function browserPlays(suffix: string) {
  * Original, where nothing should be lost, it becomes FLAC. The player bar and every settings control read this one hook, so
  * what the bar plays and what the settings say can't drift apart. `decide`
  * answers the same question for any other track, which is how the next one
- * is got ready before it is current.
+ * is got ready before it is current. Nothing is sent here while this browser
+ * is linked to another device, which plays by its own preferences.
  */
 export function usePlayback() {
   const trpc = useTRPC();
@@ -51,7 +52,8 @@ export function usePlayback() {
   const convertTo = quality === null && browserPlays("flac") ? "flac" : format;
   const decide = (of: WebTrack) =>
     decideWebStream(of, { maxBitRate: quality, format: convertTo, convert: unplayable.has(of.id) || !browserPlays(of.suffix) }, cap);
-  const sent = track ? decide(track) : null;
+  const linked = usePlayer((state) => state.link !== null);
+  const sent = track && !linked ? decide(track) : null;
   return { cap, quality, format, track, sent, decide };
 }
 

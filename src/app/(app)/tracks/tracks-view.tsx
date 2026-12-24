@@ -19,6 +19,7 @@ import { TrackMenu } from "~/components/library/track-table";
 import { VersionsMark } from "~/components/library/versions";
 import { LocalTime } from "~/components/local-time";
 import { startTrackAt } from "~/components/player/playhead";
+import { RowLamp } from "~/components/player/row-lamp";
 import { rowNumber, useNumbered } from "~/components/player/selection";
 import { useCurrentTrack, usePlayer } from "~/components/player/store";
 import { Page } from "~/components/shell/page";
@@ -71,8 +72,7 @@ function PlayCell({ row, onPlay }: { row: Row; onPlay: (index: number) => void }
       onClick={() => (isCurrent ? usePlayer.getState().setPlaying(!playing) : onPlay(row.index))}
       className="group/play focus-visible:ring-ring/60 inline-flex h-6 items-center gap-2 rounded-sm outline-none focus-visible:ring-[3px]"
     >
-      {/* Keyed, so the lamp pops once as it lights. */}
-      <span key={String(isCurrent)} className={cn("lamp", isCurrent && "animate-pop")} data-lit={isCurrent} aria-hidden />
+      <RowLamp current={isCurrent} />
       <span className={cn("t-num w-6 text-left text-[15px] group-hover/play:hidden", isCurrent ? "text-foreground" : "text-muted-foreground")}>
         {rowNumber(row.index)}
       </span>

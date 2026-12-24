@@ -136,7 +136,7 @@ export function CoverPicker({ playlist }: { playlist: Playlist }) {
                 if (file) void upload(file);
               }}
             />
-            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => fileInput.current?.click()}>
+            <Button type="button" variant="outline" size="sm" disabled={busy} pending={uploading} onClick={() => fileInput.current?.click()}>
               <Upload />
               {playlist.coverUpload ? "Replace picture" : "Upload a picture"}
             </Button>

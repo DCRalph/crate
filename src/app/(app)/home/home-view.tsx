@@ -35,7 +35,8 @@ export function HomeView({ isAdmin }: { isAdmin: boolean }) {
       </Page>
     );
   }
-  if (!home.data) {
+  // The pinned row comes first and takes the first letter, so nothing is lettered until it is known.
+  if (!home.data || playlists.isPending) {
     return (
       <Page className="flex flex-col gap-9">
         {["Jump back in", "Recently added"].map((title) => (

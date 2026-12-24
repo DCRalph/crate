@@ -40,6 +40,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           theme="light"
           position="bottom-right"
           offset={{ bottom: "calc(var(--player-height) + 1rem)" }}
+          mobileOffset={{ bottom: "calc(var(--player-height) + 0.75rem)" }}
           style={{ "--normal-bg": "var(--strip)", "--normal-text": "var(--ink)", "--normal-border": "var(--strip-line)" } as React.CSSProperties}
           toastOptions={{ style: { fontFamily: "inherit", borderRadius: "6px" } }}
         />

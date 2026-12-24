@@ -131,7 +131,7 @@ const DataTableRow = memo(function DataTableRow<TRow>({
       // For whatever wraps the table to tell which row something happened on, a right-click say.
       data-row-id={id}
       data-state={selected ? "selected" : undefined}
-      className={cn("border-border", clickable && "cursor-pointer")}
+      className={cn("border-border relative", clickable && "cursor-pointer")}
       onClick={clickable ? () => handlers.current.onRowClick?.(row) : undefined}
       // A double click on a control in the row is two clicks on that control.
       onDoubleClick={(event) => {

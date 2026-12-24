@@ -75,16 +75,16 @@ export function LibrariesView() {
         <>
           {/* A scan carries on with the page closed; this is the way to end one early. */}
           {running ? (
-            <Button variant="outline" size="sm" disabled={running.stopping || stop.isPending} onClick={() => stop.mutate()}>
+            <Button variant="outline" size="sm" disabled={running.stopping} pending={stop.isPending} onClick={() => stop.mutate()}>
               <Square />
               {running.stopping ? "Stopping" : "Stop"}
             </Button>
           ) : null}
-          <Button variant="secondary" size="sm" disabled={!!libraries.data?.scan || !rows.length || scan.isPending} onClick={() => scan.mutate({})}>
+          <Button variant="secondary" size="sm" disabled={!!libraries.data?.scan || !rows.length} pending={scan.isPending} onClick={() => scan.mutate({})}>
             <RefreshCw />
             Scan all
           </Button>
-          <Button variant="secondary" size="sm" disabled={!!libraries.data?.scan || !rows.length || analyse.isPending} onClick={() => analyse.mutate({})}>
+          <Button variant="secondary" size="sm" disabled={!!libraries.data?.scan || !rows.length} pending={analyse.isPending} onClick={() => analyse.mutate({})}>
             <AudioWaveform />
             Analyse all
           </Button>

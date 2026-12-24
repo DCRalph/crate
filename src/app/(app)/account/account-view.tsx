@@ -69,7 +69,7 @@ function ProfileForm({ profile }: { profile: RouterOutputs["account"]["profile"]
         <Field label="Display name" htmlFor="account-name" error={save.error?.message} hint="Shown in the app in place of your username.">
           <div className="flex gap-2 sm:max-w-sm">
             <Input id="account-name" autoComplete="name" maxLength={80} value={name} onChange={(event) => setName(event.target.value)} />
-            <Button type="submit" variant="secondary" disabled={!name.trim() || name.trim() === profile.name || save.isPending}>
+            <Button type="submit" variant="secondary" disabled={!name.trim() || name.trim() === profile.name} pending={save.isPending}>
               Save
             </Button>
           </div>

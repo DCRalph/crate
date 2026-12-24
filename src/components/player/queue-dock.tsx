@@ -82,8 +82,10 @@ function CarryOn() {
   const queue = usePlayer((state) => state.queue);
   const index = usePlayer((state) => state.index);
   const queuedAt = usePlayer((state) => state.queuedAt);
+  const linked = usePlayer((state) => state.link !== null);
   const offer = carryOnOffer(saved.data, { queue, index, queuedAt });
-  if (!offer) return null;
+  // The queue here is then the other device's already.
+  if (!offer || linked) return null;
   const track = offer.tracks[offer.index];
   const device = offer.device ?? "another device";
   const carryOn = () => {

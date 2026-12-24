@@ -17,7 +17,7 @@ import type { WebTrack } from "~/server/api/routers/library";
 import { useTRPC } from "~/trpc/react";
 import { nowPlayingLayer } from "./now-playing-layer";
 import { sentLabel, usePlayback } from "./playback";
-import { Scrubber } from "./scrubber";
+import { PlayerScrubber } from "./scrubber";
 import { usePlayer } from "./store";
 import { Transport } from "./transport";
 
@@ -314,7 +314,7 @@ function Detailed({ track, time, duration, playing, onSeek, onPrevious, bar }: V
             <LikeButton key={track.id} track={track} />
           </div>
           <div className="glass-inset mt-5 rounded-lg px-3 py-3">
-            <Scrubber trackId={track.id} time={time} duration={duration} onSeek={onSeek} tone="lamp" size="lg" />
+            <PlayerScrubber trackId={track.id} time={time} duration={duration} onSeek={onSeek} tone="lamp" size="lg" />
           </div>
           <Transport playing={playing} disabled={false} large onPrevious={onPrevious} className="mt-5 justify-start" />
           <dl className="mt-6 grid grid-cols-[7rem_minmax(0,1fr)] text-[13.5px]">
@@ -440,7 +440,7 @@ function Minimal({ track, time, duration, playing, onSeek, onPrevious, bar }: Vi
           </h1>
           <p className="text-muted-foreground mt-1.5 text-[16px]">{track.artistName}</p>
           <div className="mt-5 w-[min(28rem,90%)] short:mt-3 short:w-full">
-            <Scrubber trackId={track.id} time={time} duration={duration} onSeek={onSeek} tone="lamp" />
+            <PlayerScrubber trackId={track.id} time={time} duration={duration} onSeek={onSeek} tone="lamp" />
           </div>
           <div className={cn("mt-3 short:mt-1", controls)}>
             <Transport playing={playing} disabled={false} large onPrevious={onPrevious} className="[&>[data-wide][aria-pressed]]:hidden" />
@@ -502,7 +502,7 @@ function Visual({ track, time, playing, onSeek, onPrevious, bar, position, liste
 
   /** One frame of the scene. False once there is nothing more to draw: paused. */
   const paint = useEffectEvent((scene: Scene<Record<string, number>>, dt: number) => {
-    scene.draw(lab.frame(position(), playing ? dt : 0, analyser.current), values);
+    scene.draw(lab.frame(position(), playing ? dt : 0, usePlayer.getState().link ? null : analyser.current), values);
     return playing;
   });
 
@@ -561,7 +561,7 @@ function Visual({ track, time, playing, onSeek, onPrevious, bar, position, liste
           </h1>
           <p className="text-muted-foreground mt-1 truncate text-[15px]">{track.artistName}</p>
           <div className="mt-3 max-w-xl">
-            <Scrubber trackId={track.id} time={time} duration={track.duration} onSeek={onSeek} tone="lamp" />
+            <PlayerScrubber trackId={track.id} time={time} duration={track.duration} onSeek={onSeek} tone="lamp" />
           </div>
         </div>
         <Transport playing={playing} disabled={false} large onPrevious={onPrevious} className="max-md:hidden [&>[data-wide][aria-pressed]]:hidden" />

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Pause, Play } from "lucide-react";
 
+import { RowLamp } from "~/components/player/row-lamp";
 import { useCurrentTrack, usePlayer } from "~/components/player/store";
 import { LoadError } from "~/components/shell/states";
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
@@ -73,14 +74,14 @@ export function VersionRows({ tracks, current, from }: { tracks: VersionTrack[];
         {tracks.map((track, index) => {
           const isPlaying = playingTrack?.id === track.id;
           return (
-            <li key={track.id} className="group grid grid-cols-[auto_minmax(0,1fr)_auto_auto_auto_auto] items-center gap-x-3 border-b py-1.5 pl-1 last:border-b-0">
+            <li key={track.id} className="group relative grid grid-cols-[auto_minmax(0,1fr)_auto_auto_auto_auto] items-center gap-x-3 border-b py-1.5 pl-1 last:border-b-0">
               <button
                 type="button"
                 aria-label={isPlaying && playing ? `Pause ${track.title}` : `Play ${track.title}`}
                 onClick={() => (isPlaying ? usePlayer.getState().setPlaying(!playing) : usePlayer.getState().play(tracks, index, from))}
                 className="focus-visible:ring-ring/60 inline-flex h-6 items-center gap-1.5 rounded-sm outline-none focus-visible:ring-[3px]"
               >
-                <span key={String(isPlaying)} className={cn("lamp", isPlaying && "animate-pop")} data-lit={isPlaying} aria-hidden />
+                <RowLamp current={isPlaying} />
                 {isPlaying && playing ? <Pause className="size-3.5 fill-current" /> : <Play className="size-3.5 fill-current" />}
               </button>
               <span className="min-w-0">

@@ -14,6 +14,7 @@ import type { RackDeck } from "~/lib/deck-link";
 import { cn } from "~/lib/utils";
 import { useTRPC } from "~/trpc/react";
 import { useRack } from "./decks";
+import { linkTo, unlink } from "./link";
 import { startTrackAt, usePlayhead } from "./playhead";
 import { useDock, useWide } from "./queue-dock";
 import { Scrubber } from "./scrubber";
@@ -108,9 +109,9 @@ function Rack({ onClose }: { onClose?: () => void }) {
 }
 
 /** How far into its track a deck is now, in seconds: where it was at `at`, moved on while it plays. */
-function useDeckTime({ positionMs, durationMs, playing }: RackDeck, at: number) {
+function useDeckTime({ positionMs, durationMs, playing, controls }: RackDeck, at: number) {
   const [now, setNow] = useState(at);
-  const moves = playing && positionMs !== null;
+  const moves = playing && positionMs !== null && !controls?.loading;
   useEffect(() => {
     if (!moves) return;
     const tick = () => setNow(Date.now());
@@ -128,13 +129,15 @@ const icons = { browser: Laptop, phone: Smartphone, app: AudioLines };
  * One device's deck, a small console of its own: what it has on, its
  * waveform to seek on, its keys and its volume, all acting on that device.
  * Play here moves its music to this browser at the same second and stops it
- * there; Play there does the reverse. A Subsonic app can't be told anything,
+ * there; Play there does the reverse. Link leaves the music there and makes
+ * everything done in this browser happen on that device (`link.ts`). A Subsonic app can't be told anything,
  * so its deck only shows where it is and can be picked up from, as can a
  * phone whose app has gone to sleep.
  */
 function Deck({ deck, at }: { deck: RackDeck; at: number }) {
   const trpc = useTRPC();
-  const { controls, track, playing, name } = deck;
+  const { controls, track, playing, name, linkedTo } = deck;
+  const linked = usePlayer((state) => state.link?.id === deck.id);
   const time = useDeckTime(deck, at);
   const here = useCurrentTrack();
   const failed = (error: { message: string }) => toast.error(error.message);
@@ -144,6 +147,8 @@ function Deck({ deck, at }: { deck: RackDeck; at: number }) {
       onError: failed,
       onSuccess: ({ tracks, index, positionMs }) => {
         const first = tracks[index];
+        // Its music comes here, so this browser stops being its remote.
+        if (linked) unlink();
         if (first) startTrackAt(first.id, positionMs / 1000);
         usePlayer.getState().carryOn(tracks, index);
         if (deck.kind === "app" && playing) toast(`${name} plays on until you stop it there.`);
@@ -159,6 +164,8 @@ function Deck({ deck, at }: { deck: RackDeck; at: number }) {
     const trackIds = queue.slice(from, from + 10_000).map((item) => item.id);
     send.mutate({ id: deck.id, command: { type: "load", trackIds, index: index - from, positionMs, playing: true } }, { onSuccess: () => usePlayer.getState().setPlaying(false) });
   };
+  // What plays there is left alone. With nothing playing there, what is on here goes along.
+  const link = () => linkTo(deck, !!here && !playing && (usePlayer.getState().playing || !track));
   const Icon = /iPhone|iPad|Android/.test(name) ? Smartphone : icons[deck.kind];
 
   return (
@@ -166,17 +173,6 @@ function Deck({ deck, at }: { deck: RackDeck; at: number }) {
       <div className="mb-2 flex h-4 items-center gap-1.5">
         <Icon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
         <h3 className="t-label min-w-0 flex-1 truncate text-[10.5px] leading-4">{name}</h3>
-        {controls && here && track ? (
-          <button
-            type="button"
-            aria-label={`Play ${here.title} on ${name}`}
-            disabled={send.isPending}
-            onClick={playThere}
-            className="text-muted-foreground hover:text-foreground focus-visible:text-foreground text-xs underline underline-offset-3 outline-none"
-          >
-            Play there
-          </button>
-        ) : null}
         <span className="lamp" data-lit={playing} />
       </div>
 
@@ -207,35 +203,43 @@ function Deck({ deck, at }: { deck: RackDeck; at: number }) {
         </>
       ) : null}
 
-      <div className="flex items-center gap-2">
-        {controls && track ? (
-          <>
-            <div className="flex shrink-0 items-center gap-1">
-              <Button size="icon-sm" aria-label={`Previous on ${name}`} onClick={() => tell({ type: "previous" })}>
-                <SkipBack className="size-3.5 fill-current" />
-              </Button>
-              <Button variant="brand" size="icon-sm" className="w-9" aria-label={`${playing ? "Pause" : "Play"} ${name}`} onClick={() => tell({ type: playing ? "pause" : "play" })}>
-                {playing ? <Pause className="size-3.5 fill-current" /> : <Play className="size-3.5 fill-current" />}
-              </Button>
-              <Button size="icon-sm" aria-label={`Next on ${name}`} disabled={!controls.canSkip} onClick={() => tell({ type: "next" })}>
-                <SkipForward className="size-3.5 fill-current" />
-              </Button>
-            </div>
-            <Fader name={name} volume={controls.volume} onChange={(volume) => tell({ type: "volume", volume })} />
-          </>
-        ) : (
-          <span className="text-muted-foreground flex-1 text-xs">{track ? (deck.kind === "phone" ? "Asleep" : deck.positionMs === null ? "Track only" : "Position only") : "Nothing on the deck"}</span>
-        )}
-        {track ? (
-          <Button size="sm" disabled={pickUp.isPending} aria-label={`${deck.kind === "app" ? "Pick up" : "Play here"}: ${track.title} from ${name}`} onClick={() => pickUp.mutate({ id: deck.id })}>
-            {deck.kind === "app" ? "Pick up" : "Play here"}
+      {controls && track ? (
+        <div className="mb-2 flex items-center gap-1">
+          <Button size="icon-sm" aria-label={`Previous on ${name}`} onClick={() => tell({ type: "previous" })}>
+            <SkipBack className="size-3.5 fill-current" />
           </Button>
-        ) : here ? (
-          <Button size="sm" disabled={send.isPending} aria-label={`Play ${here.title} on ${name}`} onClick={playThere}>
-            Play there
+          <Button variant="brand" size="icon-sm" className="w-9" aria-label={`${playing ? "Pause" : "Play"} ${name}`} onClick={() => tell({ type: playing ? "pause" : "play" })}>
+            {playing ? <Pause className="size-3.5 fill-current" /> : <Play className="size-3.5 fill-current" />}
           </Button>
-        ) : null}
-      </div>
+          <Button size="icon-sm" aria-label={`Next on ${name}`} disabled={!controls.canSkip} onClick={() => tell({ type: "next" })}>
+            <SkipForward className="size-3.5 fill-current" />
+          </Button>
+          <Fader name={name} volume={controls.volume} onChange={(volume) => tell({ type: "volume", volume })} />
+        </div>
+      ) : (
+        <p className="text-muted-foreground mb-2 text-xs last:mb-0">
+          {linkedTo ? `Linked to ${linkedTo.name ?? "this browser"}` : track ? (deck.kind === "phone" ? "Asleep" : deck.positionMs === null ? "Track only" : "Position only") : "Nothing on the deck"}
+        </p>
+      )}
+      {controls || track ? (
+        <div className="flex gap-1.5 [&>button]:flex-1">
+          {controls ? (
+            <Button size="sm" aria-pressed={linked} aria-label={linked ? `Unlink from ${name}` : `Link to ${name}`} title={linked ? undefined : `Play everything on ${name} from here`} onClick={linked ? unlink : link}>
+              {linked ? "Unlink" : "Link"}
+            </Button>
+          ) : null}
+          {controls && here && !linked ? (
+            <Button size="sm" pending={send.isPending} aria-label={`Play ${here.title} on ${name}`} onClick={playThere}>
+              Play there
+            </Button>
+          ) : null}
+          {track ? (
+            <Button size="sm" pending={pickUp.isPending} aria-label={`${deck.kind === "app" ? "Pick up" : "Play here"}: ${track.title} from ${name}`} onClick={() => pickUp.mutate({ id: deck.id })}>
+              {deck.kind === "app" ? "Pick up" : "Play here"}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       {controls?.blocked ? <p className="text-muted-foreground mt-2 text-xs">That browser wants a click on its own page before it will play.</p> : null}
     </section>
   );

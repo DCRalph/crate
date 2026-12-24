@@ -148,6 +148,11 @@ export function BrowseView({ isAdmin }: { isAdmin: boolean }) {
           </SectionHeading>
           <AlbumGrid albums={added.data.items} letter={addedLetter} row />
         </section>
+      ) : added.isPending ? (
+        <section>
+          <SectionHeading title="Recently added" />
+          <AlbumGridSkeleton count={6} row />
+        </section>
       ) : null}
     </Page>
   );

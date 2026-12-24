@@ -98,7 +98,7 @@ export function EditPlaylistView({ id }: { id: number }) {
           }
         >
           <FormActions>
-            <Button variant="brand" disabled={copy.isPending} onClick={() => copy.mutate({ id })}>
+            <Button variant="brand" pending={copy.isPending} onClick={() => copy.mutate({ id })}>
               Make a copy
             </Button>
             <Button variant="outline" asChild>
@@ -155,12 +155,12 @@ export function EditPlaylistView({ id }: { id: number }) {
 
       <FormSection title="Copy or delete" description="A copy starts with the same tracks. Deleting removes the playlist; the tracks stay in the library.">
         <FormActions>
-          <Button variant="outline" disabled={copy.isPending} onClick={() => copy.mutate({ id })}>
+          <Button variant="outline" pending={copy.isPending} onClick={() => copy.mutate({ id })}>
             Make a copy
           </Button>
           <Button
             variant="outline"
-            disabled={remove.isPending}
+            pending={remove.isPending}
             onClick={async () => {
               const ok = await confirm({
                 title: `Delete ${data.name}?`,
@@ -209,7 +209,7 @@ function Details({ playlist }: { playlist: Playlist }) {
           <Textarea id="playlist-comment" value={comment} onChange={(event) => setComment(event.target.value)} maxLength={500} rows={2} />
         </Field>
         <FormActions>
-          <Button type="submit" disabled={!name.trim() || !changed || save.isPending}>
+          <Button type="submit" disabled={!name.trim() || !changed} pending={save.isPending}>
             Save
           </Button>
           <Button variant="outline" asChild>
@@ -251,7 +251,7 @@ function Rules({ id, saved }: { id: number; saved: SmartRules }) {
         <SmartRulesFields key={resets} id="smart" playlistId={id} value={rules} onChange={setRules} />
         <SmartRulesStatus check={check} />
         <FormActions>
-          <Button type="submit" disabled={!changed || !!check.error || save.isPending}>
+          <Button type="submit" disabled={!changed || !!check.error} pending={save.isPending}>
             Save rules
           </Button>
           {changed ? (
