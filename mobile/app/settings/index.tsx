@@ -15,6 +15,7 @@ import { useTRPC } from "@/lib/api";
 import { cloudAvailable, cloudBuiltIn } from "@/lib/cloud";
 import { outdated, useDownloads } from "@/lib/downloads";
 import { count, formatBytes } from "@/lib/format";
+import { canMix } from "@/lib/mixer";
 import { usePlayer } from "@/lib/player";
 import { unpair, useActiveServer, useServers } from "@/lib/servers";
 import { accents, appearances, crossfades, downloadCounts, nowPlayingModes, qualityName, useSettings, type Accent } from "@/lib/settings";
@@ -183,13 +184,20 @@ export default function Settings() {
         <View>
           <SectionHeading title="Playback" />
           <Card style={{ paddingHorizontal: 14 }}>
+            {canMix ? (
+              <Setting
+                title="Automix"
+                note="Mixes each track into the next on the beat, meeting in tempo and keeping both in pitch. Each track is fetched whole before it plays. An album played in order is left alone."
+                aside={<Switch accessibilityLabel="Automix" value={settings.automix} onValueChange={(automix) => settings.change({ automix })} trackColor={track} />}
+              />
+            ) : null}
             <Setting title="Crossfade" note="Off, one track starts as the last one ends, with no gap.">
               <Choice name="Crossfade" options={crossfadeChoices} value={settings.crossfade} onChange={(crossfade) => settings.change({ crossfade })} />
             </Setting>
             <Setting title="Even out volume" note="Turns loud tracks down to match the rest, from the ReplayGain in the files. An album keeps its own quiet and loud tracks.">
               <Choice name="Even out volume" options={normaliseChoices} value={settings.normalise} onChange={(normalise) => settings.change({ normalise })} />
             </Setting>
-            <Setting title="Now playing" note="Detailed has the waveform and the queue. Minimal is the cover and the keys.">
+            <Setting title="Now playing" note="Detailed has the queue, Minimal only the cover and the keys. Visual moves with the music, and Mix shows both decks and the mixer.">
               <Choice name="Now playing" options={nowPlayingChoices} value={settings.nowPlaying} onChange={(nowPlaying) => settings.change({ nowPlaying })} />
             </Setting>
             <Setting

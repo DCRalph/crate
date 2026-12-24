@@ -28,8 +28,8 @@ export const crossfades = [0, 3, 6, 9] as const;
 /** Tracks downloaded at the same time. */
 export const downloadCounts = [2, 4, 6] as const;
 export const appearances = ["auto", "day", "night"] as const;
-/** How Now playing is laid out: everything (with the queue), or the cover, the name and the keys alone. */
-export const nowPlayingModes = ["detailed", "minimal"] as const;
+/** How Now playing is laid out: everything (with the queue), the cover, the name and the keys alone, a visualiser, or both decks and the mixer. */
+export const nowPlayingModes = ["detailed", "minimal", "visual", "mix"] as const;
 /** The colour of the band: title strips, the Play key, switches. Each is light enough to carry ink. */
 export const accents = {
   coral: { band: "#ef5b34", bandDown: "#c94522" },
@@ -48,6 +48,8 @@ export type Preferences = {
   /** Evens out loudness from the ReplayGain in the files. */
   normalise: Normalise;
   crossfade: (typeof crossfades)[number];
+  /** Mixes each track into the next on the beat, the way a DJ would. Tracks are then fetched whole before they play. */
+  automix: boolean;
   /** The queue is saved to the server as it changes, so another device can carry on from it. */
   syncQueue: boolean;
   /** Used for tracks downloaded from now on; what is already on the phone stays as it arrived. */
@@ -63,6 +65,8 @@ export type Preferences = {
   appearance: (typeof appearances)[number];
   accent: Accent;
   nowPlaying: (typeof nowPlayingModes)[number];
+  /** The visualiser Now playing shows, by its id. */
+  visualiser: string;
 };
 // Wi-Fi gets the file as it is; mobile data and downloads are converted, to spare the data plan and the phone's room.
 const defaults: Preferences = {
@@ -70,6 +74,7 @@ const defaults: Preferences = {
   streamQualityMobile: 192,
   normalise: "off",
   crossfade: 0,
+  automix: false,
   syncQueue: true,
   downloadQuality: 256,
   sealStreams: true,
@@ -79,6 +84,7 @@ const defaults: Preferences = {
   appearance: "auto",
   accent: "coral",
   nowPlaying: "detailed",
+  visualiser: "ribbons",
 };
 
 type Settings = Preferences & {
@@ -107,12 +113,14 @@ function parse(saved: string | null): Partial<Preferences> & { cloudSync?: boole
     ...(oneOf(qualities, found.streamQualityMobile) ? { streamQualityMobile: found.streamQualityMobile } : {}),
     ...(oneOf(["off", "track", "album"], found.normalise) ? { normalise: found.normalise } : {}),
     ...(oneOf(crossfades, found.crossfade) ? { crossfade: found.crossfade } : {}),
+    ...(typeof found.automix === "boolean" ? { automix: found.automix } : {}),
     ...(typeof found.syncQueue === "boolean" ? { syncQueue: found.syncQueue } : {}),
     ...(oneOf(qualities, found.downloadQuality) ? { downloadQuality: found.downloadQuality } : {}),
     ...(oneOf(downloadCounts, found.downloadsAtOnce) ? { downloadsAtOnce: found.downloadsAtOnce } : {}),
     ...(oneOf(appearances, found.appearance) ? { appearance: found.appearance } : {}),
     ...(oneOf(accentNames, found.accent) ? { accent: found.accent } : {}),
     ...(oneOf(nowPlayingModes, found.nowPlaying) ? { nowPlaying: found.nowPlaying } : {}),
+    ...(typeof found.visualiser === "string" ? { visualiser: found.visualiser } : {}),
     ...(typeof found.sealStreams === "boolean" ? { sealStreams: found.sealStreams } : {}),
     ...(found.downloadOver === "wifi" || found.downloadOver === "any" ? { downloadOver: found.downloadOver } : {}),
     ...(typeof found.syncDownloads === "boolean" ? { syncDownloads: found.syncDownloads } : {}),

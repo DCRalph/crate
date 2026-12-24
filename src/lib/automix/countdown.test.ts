@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { countdown } from "./countdown";
 import type { MixPlan } from "./plan";
 
-const plan: MixPlan = { kind: "blend", start: 100, swap: 116, end: 124, cue: 16, rate: 1, beat: 0.5, harmonic: true, drums: true };
+const plan: MixPlan = { kind: "blend", start: 100, swap: 116, end: 124, cue: 16, rate: 1, speed: 1, glide: 90, beat: 0.5, harmonic: true, drums: true };
 
 test("counts the beats to the start, the swap and the end in turn", () => {
   expect(countdown(plan, 90)).toEqual({ until: "start", beats: 20, light: 12 });

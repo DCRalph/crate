@@ -5,31 +5,21 @@ import { useQuery } from "@tanstack/react-query";
 
 import { Cover } from "~/components/library/cover";
 import { Button } from "~/components/ui/button";
-import { countdown, phraseLights } from "~/lib/automix/countdown";
-import { flat, kill, movesAt, type Channel } from "~/lib/automix/moves";
-import { phraseStarts } from "~/lib/automix/plan";
+import { phraseLights } from "~/lib/automix/countdown";
+import { cuesOf } from "~/lib/automix/cues";
+import { deskReader, laneCues, laneTrack, noMix, nothingShown, type Slot, type Strip } from "~/lib/automix/desk";
+import { drawLanes, type Lane, type LaneColours } from "~/lib/automix/lanes";
+import { kill } from "~/lib/automix/moves";
 import { formatDuration } from "~/lib/format";
 import type { WebTrack } from "~/server/api/routers/library";
 import { cn } from "~/lib/utils";
 import { useTRPC } from "~/trpc/react";
-import { useDesk, type NoMix, type Slot } from "./mix-desk";
-import { drawLanes, type Lane, type LaneColours, type LaneTrack } from "./mix-lanes";
+import { useDesk } from "./mix-desk";
+import { MovesAhead } from "./moves-ahead";
 import { upcomingTrack, usePlayer } from "./store";
 
 /** The least time between two drawings, in milliseconds. A fast display has no need of more. */
 const frameMs = 12;
-/** How long a knob stays lit after it last moved, at most, in milliseconds. */
-const litMs = 400;
-/** A deck with nothing to be heard on it. */
-const silent: Channel = { ...flat, fader: 0 };
-const knobs = ["high", "mid", "low", "filter", "fader"] as const satisfies (keyof Channel)[];
-
-const noMix: Record<NoMix, string> = {
-  album: "Next on the same album, so it plays straight on.",
-  loading: "Working out the mix.",
-  unheard: "Not both analysed yet, so they can't be mixed.",
-  room: "No place left to mix from here.",
-};
 
 /** What a deck's lane is drawn from: its beats and sections, and its waveform, coarse until the fine one has been decoded. */
 function useLane(track: WebTrack | undefined) {
@@ -42,27 +32,9 @@ function useLane(track: WebTrack | undefined) {
   const duration = track?.duration;
   return useMemo(() => {
     if (duration === undefined) return null;
-    const lane: LaneTrack = {
-      peaks: fine ? Uint8Array.from(atob(fine), (char) => char.charCodeAt(0)) : (coarse ?? null),
-      duration,
-      beats: structure?.beats ?? [],
-      bars: new Set(structure?.bars),
-      phrases: new Set(structure ? phraseStarts(structure) : []),
-      sections: structure?.sections ?? [],
-    };
-    return { lane, bpm: structure?.bpm ?? null };
+    return { lane: laneTrack(duration, structure, coarse, fine), bpm: structure?.bpm ?? null };
   }, [structure, coarse, fine, duration]);
 }
-
-type Strip = Record<(typeof knobs)[number], { value: number; lit: boolean }>;
-/** What of the desk is drawn by React: only what has changed enough to see. */
-type Shown = { strips: [Strip, Strip]; count: ReturnType<typeof countdown> | null };
-
-const round = (value: number, step: number) => Math.round(value / step) * step;
-const stripOf = (channel: Channel, before: Channel | undefined) =>
-  Object.fromEntries(
-    knobs.map((knob) => [knob, { value: round(channel[knob], knob === "filter" || knob === "fader" ? 0.01 : 0.25), lit: !!before && Math.abs(channel[knob] - before[knob]) > 1e-4 }]),
-  ) as Strip;
 
 /**
  * Now playing's Mix: the two decks one over the other on their beats, and the
@@ -89,9 +61,11 @@ export function MixView({ track, time, playing, bar }: { track: WebTrack; time: 
 
   const canvas = useRef<HTMLCanvasElement>(null);
   const colours = useRef<LaneColours | null>(null);
-  /** Where the knobs were a moment ago, and a moment before that, to light the ones that are moving. */
-  const before = useRef<{ at: number; channels: [Channel, Channel] }[]>([]);
-  const [shown, setShown] = useState<Shown>(() => ({ strips: [stripOf(silent, undefined), stripOf(silent, undefined)], count: null }));
+  const [read] = useState(deskReader);
+  const [shown, setShown] = useState(nothingShown);
+  const cues = useMemo(() => (mix ? cuesOf(mix.plan) : []), [mix]);
+  const moves = useMemo(() => (mix ? laneCues(mix.plan) : { out: [], into: [] }), [mix]);
+  const titles = mix && { out: mix.from.title, into: mix.to.title };
   const redraw = useRef(() => {});
 
   /** Draws both decks as they are this moment. False once there is nothing more to draw: paused. */
@@ -99,22 +73,14 @@ export function MixView({ track, time, playing, bar }: { track: WebTrack; time: 
     const g = element.getContext("2d");
     const look = useDesk.getState().look?.();
     if (!g || !look) return playing;
-    const { plan, swapped } = mix ?? {};
-
-    // Where each deck is, by the current track's own clock. After the swap that is the incoming one's.
-    const outAt = plan && swapped ? plan.swap + (look.now - plan.cue) / plan.rate : look.now;
-    const intoAt = plan ? (swapped ? look.now : (look.next ?? plan.cue + (look.now - plan.swap) * plan.rate)) : 0;
-    const planned = plan ? movesAt(plan, outAt) : { out: flat, into: silent };
-    const channels: [Channel, Channel] = out === 0 ? [planned.out, planned.into] : [planned.into, planned.out];
-    // The mixer's own word for it once a mix is running: one cut short by hand doesn't go by the plan.
-    if (look.channels && plan && (swapped || look.next !== null)) [channels[0], channels[1]] = look.channels;
-
+    const plan = mix?.plan;
+    const desk = read({ mix, cues, out, heard: { ...look, playing }, time: performance.now() });
     const laneOf = (slot: Slot): Lane | null => {
       const lane = (slot === 0 ? firstLane : secondLane)?.lane;
       if (!lane) return null;
-      const isOut = slot === out;
-      const waiting = !isOut && plan ? `Comes in at ${formatDuration(plan.start)}` : null;
-      return { track: lane, at: isOut ? outAt : intoAt, speed: isOut ? (swapped ? 1 : look.speed) : (plan?.rate ?? 1), level: channels[slot].fader, waiting };
+      const deck = slot === out ? "out" : "into";
+      const waiting = deck === "into" && plan ? `Comes in at ${formatDuration(plan.start)}` : null;
+      return { track: lane, ...desk[deck], level: desk.channels[slot].fader, waiting, cues: moves[deck] };
     };
     colours.current ??= coloursOf(element);
     const ratio = element.width / Math.max(1, element.clientWidth);
@@ -123,19 +89,10 @@ export function MixView({ track, time, playing, bar }: { track: WebTrack; time: 
       width: element.clientWidth,
       height: element.clientHeight,
       lanes: [laneOf(0), laneOf(1)],
-      swap: plan ? { in: (plan.swap - outAt) / (swapped ? 1 : look.speed), label: plan.kind === "cut" ? "CUT" : "BASS SWAP" } : null,
+      swap: desk.swapIn === null ? null : { in: desk.swapIn, label: plan?.kind === "cut" ? "CUT" : "BASS SWAP" },
       colours: colours.current,
     });
-
-    const now = performance.now();
-    const [then, sooner] = before.current;
-    if (!sooner || now - sooner.at > litMs / 2) before.current = [sooner ?? { at: now, channels }, { at: now, channels }];
-    const next: Shown = {
-      strips: [stripOf(channels[0], playing ? then?.channels[0] : undefined), stripOf(channels[1], playing ? then?.channels[1] : undefined)],
-      // Taken over before its time: the last track is all but gone.
-      count: plan ? countdown(plan, swapped && outAt < plan.swap - plan.beat ? Infinity : outAt) : null,
-    };
-    setShown((last) => (JSON.stringify(last) === JSON.stringify(next) ? last : next));
+    setShown(desk.shown);
     return playing;
   });
 
@@ -191,10 +148,11 @@ export function MixView({ track, time, playing, bar }: { track: WebTrack; time: 
       {bar}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <div className="grid min-h-[22rem] flex-1 gap-x-4 gap-y-3 px-4 pt-4 pb-5 sm:px-6 @3xl:grid-cols-[13rem_minmax(0,1fr)] @3xl:grid-rows-2 @max-3xl:grid-rows-[auto_minmax(0,1fr)_auto] lg:px-8">
-          <DeckName track={first} bpm={firstLane?.bpm ?? null} rate={out === 1 ? mix?.plan.rate : undefined} lit={playing && live === 0} />
+          <DeckName track={first} bpm={firstLane?.bpm ?? null} rate={mix ? (out === 0 ? mix.plan.speed : mix.plan.rate * mix.plan.speed) : undefined} lit={playing && live === 0} />
           <canvas ref={canvas} aria-hidden className="size-full min-h-0 min-w-0 @3xl:col-start-2 @3xl:row-span-2 @3xl:row-start-1" />
-          <DeckName track={second} bpm={secondLane?.bpm ?? null} rate={out === 0 ? mix?.plan.rate : undefined} lit={playing && live === 1} />
+          <DeckName track={second} bpm={secondLane?.bpm ?? null} rate={mix ? (out === 1 ? mix.plan.speed : mix.plan.rate * mix.plan.speed) : undefined} lit={playing && live === 1} />
         </div>
+        {titles && shown.moves.length ? <MovesAhead moves={shown.moves} titles={titles} className="border-t px-4 py-2.5 sm:px-6 lg:px-8" /> : null}
         <div className="night console grid shrink-0 items-center gap-x-5 gap-y-4 px-4 py-4 sm:px-6 @2xl:grid-cols-2 @4xl:grid-cols-[minmax(0,1fr)_15rem_minmax(0,1fr)] lg:px-8">
           <ChannelStrip title={first?.title} strip={shown.strips[0]} />
           <div className="grid min-h-32 content-center justify-items-center gap-2 text-center @max-4xl:order-first @max-4xl:min-h-0 @2xl:@max-4xl:col-span-2">
@@ -251,6 +209,7 @@ function coloursOf(element: HTMLElement): LaneColours {
     swap: read("--band"),
     ink: read("--ink"),
     now: read("--lamp"),
+    print: read("--strip"),
     // Chrome, and the day cabinet's seafoam, to tell the decks apart.
     waves: [read("--chrome"), "#7fb8b0"],
     font: style.fontFamily,
@@ -299,11 +258,11 @@ function ChannelStrip({ title, strip }: { title: string | undefined; strip: Stri
         {title}
       </p>
       <div className="flex items-end justify-between gap-1">
-        <Knob label="High" turn={high.value / -kill} reads={decibels(high.value)} lit={high.lit} />
-        <Knob label="Mid" turn={mid.value / -kill} reads={decibels(mid.value)} lit={mid.lit} />
-        <Knob label="Low" turn={low.value / -kill} reads={decibels(low.value)} lit={low.lit} />
-        <Knob label="Filter" turn={filter.value} reads={Math.abs(filter.value) < 0.02 ? "0" : filter.value > 0 ? "HP" : "LP"} lit={filter.lit} />
-        <Fader value={fader.value} />
+        <Knob label="High" turn={high.value / -kill} reads={decibels(high.value)} lit={high.lit} to={high.next && high.next.value / -kill} beats={high.next?.beats} />
+        <Knob label="Mid" turn={mid.value / -kill} reads={decibels(mid.value)} lit={mid.lit} to={mid.next && mid.next.value / -kill} beats={mid.next?.beats} />
+        <Knob label="Low" turn={low.value / -kill} reads={decibels(low.value)} lit={low.lit} to={low.next && low.next.value / -kill} beats={low.next?.beats} />
+        <Knob label="Filter" turn={filter.value} reads={Math.abs(filter.value) < 0.02 ? "0" : filter.value > 0 ? "HP" : "LP"} lit={filter.lit} to={filter.next?.value ?? null} beats={filter.next?.beats} />
+        <Fader value={fader.value} lit={fader.lit} beats={fader.next?.beats} />
       </div>
     </div>
   );
@@ -313,24 +272,31 @@ const point = (degrees: number) => `${(32 + 25 * Math.sin((degrees * Math.PI) / 
 const arc = (from: number, to: number) => `M${point(from)}A25 25 0 ${Math.abs(to - from) > 180 ? 1 : 0} ${to > from ? 1 : 0} ${point(to)}`;
 const wholeArc = arc(-135, 135);
 
-/** A knob to read, not to turn: `turn` is -1 to 1 from its middle, and the ring shows how far. Lit while it is moving. */
-const Knob = memo(function Knob({ label, turn, reads, lit }: { label: string; turn: number; reads: string; lit: boolean }) {
+/** In how many beats a knob or fader is turned, or that it is being turned now. Always there, so nothing moves as it comes and goes. */
+const Turning = ({ beats, lit }: { beats: number | undefined; lit: boolean }) => (
+  <span className={cn("block h-4 text-[11px] leading-4 whitespace-nowrap tabular-nums", lit ? "text-lamp" : "text-muted-foreground")}>{lit ? "Now" : beats ? `in ${beats}` : null}</span>
+);
+
+/** A knob to read, not to turn: `turn` is -1 to 1 from its middle, and the ring shows how far. Lit while it is moving. A mark on the ring is where it goes next (`to`), in `beats`. */
+const Knob = memo(function Knob({ label, turn, reads, lit, to, beats }: { label: string; turn: number; reads: string; lit: boolean; to: number | null; beats: number | undefined }) {
   const degrees = turn * 135;
   return (
     <div className="w-[62px] text-center">
       <svg viewBox="0 0 64 64" aria-hidden className="block size-[62px]" fill="none" strokeWidth={4} strokeLinecap="round">
         <path d={wholeArc} className="stroke-field" />
         {Math.abs(degrees) > 2 ? <path d={arc(0, degrees)} className={lit ? "stroke-lamp" : "stroke-muted-foreground"} /> : null}
+        {to === null ? null : <path d="M32 3v8" transform={`rotate(${(to * 135).toFixed(1)} 32 32)`} className="stroke-foreground" strokeWidth={2.5} />}
         <circle cx={32} cy={32} r={17.5} className="fill-accent stroke-foreground/20" strokeWidth={1} />
         <path d="M32 16v8" transform={`rotate(${degrees.toFixed(1)} 32 32)`} className="stroke-strip" strokeWidth={3} />
       </svg>
       <span className="t-label block text-[11px]">{label}</span>
       <span className="t-num mt-1 block text-[15px]">{reads}</span>
+      <Turning beats={beats} lit={lit} />
     </div>
   );
 });
 
-const Fader = memo(function Fader({ value }: { value: number }) {
+const Fader = memo(function Fader({ value, lit, beats }: { value: number; lit: boolean; beats: number | undefined }) {
   return (
     <div className="w-11 text-center">
       <div aria-hidden className="bg-glass relative mx-auto mb-2 h-[84px] w-1.5 rounded-full">
@@ -341,6 +307,7 @@ const Fader = memo(function Fader({ value }: { value: number }) {
       </div>
       <span className="t-label block text-[11px]">Level</span>
       <span className="t-num mt-1 block text-[15px]">{Math.round(value * 100)}</span>
+      <Turning beats={beats} lit={lit} />
     </div>
   );
 });

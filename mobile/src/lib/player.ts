@@ -1,11 +1,15 @@
-import { createAudioPlayer, setAudioModeAsync, type AudioPlayer, type AudioSource, type AudioStatus } from "expo-audio";
+import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from "expo-audio";
 import { Directory, File, Paths } from "expo-file-system";
 import { create } from "zustand";
 
+import type { NoMix } from "~/lib/automix/desk";
+import { isNextOnAlbum, planMix } from "~/lib/automix/plan";
 import { levelFor } from "~/lib/replay-gain";
 import { clientFor, type Track } from "./api";
 import { sealedFile, useDownloads } from "./downloads";
+import { toBase64 } from "./format";
 import { arrivesAs, coverSource, sealedRequest, streamUrl } from "./media";
+import { armMix, canMix, dropMix, emptyMixer, heardNow, hurryMix, listen, mixerDecks, mixTrack, onMix, useMix, type Deck, type DeckStatus, type MixEvent } from "./mixer";
 import { useNetwork } from "./network";
 import { setRemoteEnabled } from "./remote";
 import { openSealed } from "./sealed";
@@ -81,6 +85,8 @@ type Player = {
   unlink: () => void;
   /** Stops and empties the queue, for when the phone leaves the server it came from. */
   stop: () => void;
+  /** Calls off the mix into the next track, which then follows on by itself. `false` takes that back. */
+  callOffMix: (off: boolean) => void;
 };
 
 /** A play counts once the listener is this far in: half the track, or four minutes. */
@@ -89,6 +95,12 @@ const playedAfter = (duration: number) => Math.min(duration / 2, 240);
 const restartAfter = 3;
 /** With no crossfade, the next track is started this long before the last one ends: about what starting it takes. */
 const gaplessLead = 0.085;
+/** The same for the mixer's decks, which are quicker off the mark. */
+const mixerLead = 0.02;
+/** The soonest a mix is planned for, in seconds from now. */
+const planAhead = 3;
+/** How long the old decks are given to let go of the sound before the mixer takes it. expo-audio gives up the phone's sound 100 ms after its last pause, whoever has it by then. */
+const letGoMs = 250;
 /** How long before a handover the end of the track is watched closely. */
 const watchFrom = 1.5;
 
@@ -97,8 +109,13 @@ const watchFrom = 1.5;
  * one that isn't sounding. `live` is the one that is. At the end of a track
  * the other is started as the first runs out (no gap), or under it while the
  * first fades (crossfade), and they change places.
+ *
+ * With Automix on they are the native mixer's decks instead (`mixer.ts`),
+ * which run the mixes between them by themselves and say when they are done.
  */
-let decks: [AudioPlayer, AudioPlayer] | null = null;
+let decks: [Deck, Deck] | null = null;
+/** expo-audio's players, once made. Kept while the mixer's decks are in use. */
+let players: [AudioPlayer, AudioPlayer] | null = null;
 let live: 0 | 1 = 0;
 /** Counts loads and handovers, so anything slow that finishes after one knows it is stale. */
 let turn = 0;
@@ -113,8 +130,11 @@ let failures = 0;
 /** When the track was last moved in. The deck gives its old place for a moment after. */
 let soughtAt = 0;
 let watching: ReturnType<typeof setInterval> | null = null;
-let fading: { timer: ReturnType<typeof setInterval>; out: AudioPlayer; into: AudioPlayer; level: number } | null = null;
+let fading: { timer: ReturnType<typeof setInterval>; out: Deck; into: Deck; level: number } | null = null;
 let afterHandover: ReturnType<typeof setTimeout> | null = null;
+
+/** Whether tracks play through the mixer. */
+const isMixing = () => canMix && useSettings.getState().automix;
 
 /** The quality a stream is asked for at, on the connection the phone has now. */
 const streamQuality = () => (useNetwork.getState().mobileData ? useSettings.getState().streamQualityMobile : useSettings.getState().streamQuality);
@@ -133,14 +153,15 @@ const openFile = (serverId: string, track: Track) =>
 /**
  * What an audio player is given for a track. A downloaded track is opened
  * from its sealed file. A streamed one is fetched sealed and opened the same
- * way when streams are encrypted, which is the default; otherwise it plays
- * straight from the server as it arrives. An opened file only exists while
- * it plays.
+ * way when streams are encrypted, which is the default, and whenever Automix
+ * is on, as the mixer needs a whole file; otherwise it plays straight from
+ * the server as it arrives. An opened file only exists while it plays.
  */
-async function sourceFor(server: Server, track: Track): Promise<AudioSource> {
+type Source = Parameters<Deck["replace"]>[0];
+async function sourceFor(server: Server, track: Track): Promise<Source> {
   const downloaded = downloadOf(server.id, track);
   const quality = streamQuality();
-  if (!downloaded && !useSettings.getState().sealStreams) return { uri: streamUrl(server, track, quality), headers: authHeaders(server) };
+  if (!downloaded && !useSettings.getState().sealStreams && !isMixing()) return { uri: streamUrl(server, track, quality), headers: authHeaders(server) };
 
   const directory = openDirectory();
   if (!directory.exists) directory.create({ intermediates: true });
@@ -175,7 +196,7 @@ async function sourceFor(server: Server, track: Track): Promise<AudioSource> {
 }
 
 /** Tracks arriving or being opened now, by the file they end up in. */
-const opening = new Map<string, Promise<AudioSource>>();
+const opening = new Map<string, Promise<Source>>();
 
 /** Removes every opened file but the ones named and any still being opened. A file a player still has open stays readable to it until it lets go. */
 function tidy(keep: File[]) {
@@ -237,6 +258,7 @@ export const usePlayer = create<Player>()((set, get) => {
   const settle = () => {
     stopWatching();
     stopFading();
+    dropMix(false);
     if (afterHandover) clearTimeout(afterHandover);
     afterHandover = null;
   };
@@ -279,7 +301,7 @@ export const usePlayer = create<Player>()((set, get) => {
   // --- The decks. ---
 
   /** Puts a track on the lock screen, with its cover once that has been fetched. */
-  const announce = (deck: AudioPlayer, track: Track) => {
+  const announce = (deck: Deck, track: Track) => {
     const about = { title: track.title, artist: track.artistName, albumTitle: track.albumName };
     // Said outright: left out, expo-audio decides from the deck, whose track has no length until it has loaded, and calls it a live stream for the rest of the track. A car then shows "Live" with no time or seeking.
     deck.setActiveForLockScreen(true, about, { isLiveStream: false });
@@ -296,7 +318,7 @@ export const usePlayer = create<Player>()((set, get) => {
   };
 
   /** The live deck said something: where it is, whether it is sounding, that it finished. */
-  const heard = (status: AudioStatus) => {
+  const heard = (status: DeckStatus) => {
     const { queue, index } = get();
     const track = queue[index];
     const deck = decks?.[live];
@@ -324,34 +346,114 @@ export const usePlayer = create<Player>()((set, get) => {
 
     // Near the end, with the next track waiting: watch closely, and hand over at the right moment.
     const to = upcoming();
+    // The mixer does this by itself when there is a mix to make.
+    if (useMix.getState().mix) return;
     if (!status.playing || watching || fading || get().repeat === "one" || to === null || ready?.index !== to) return;
     const next = queue[to];
     const crossfade = useSettings.getState().crossfade;
     // A fade needs room in both tracks; a short one is handed over without.
-    const lead = next && crossfade && duration > crossfade * 2 && next.duration > crossfade * 2 ? crossfade : gaplessLead;
+    const straightOn = isMixing() ? mixerLead : gaplessLead;
+    const lead = next && crossfade && duration > crossfade * 2 && next.duration > crossfade * 2 ? crossfade : straightOn;
     if (duration - status.currentTime > lead + watchFrom) return;
     watching = setInterval(() => {
       const left = deck.duration - deck.currentTime;
       if (!deck.playing) return stopWatching();
       if (left > lead) return;
       stopWatching();
-      handover(lead === gaplessLead ? 0 : Math.max(left, 0.2));
+      handover(lead === straightOn ? 0 : Math.max(left, 0.2));
     }, 16);
   };
 
   const ensureDecks = () => {
     if (decks) return decks;
+    if (isMixing()) return (decks = mixerDecks((slot, status) => slot === live && decks !== players && heard(status)));
+    if (players) return (decks = players);
     void setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true, interruptionMode: "doNotMix" });
     const make = (slot: 0 | 1) => {
       const deck = createAudioPlayer(null, { updateInterval: 500 });
       deck.addListener("playbackStatusUpdate", (status) => {
-        if (slot === live) heard(status);
+        if (slot === live && decks === players) heard(status);
       });
       return deck;
     };
-    decks = [make(0), make(1)];
-    return decks;
+    players = [make(0), make(1)];
+    return (decks = players);
   };
+
+  /** Automix was turned on or off: the current track moves to the other kind of deck, where it was. */
+  const changeDecks = () => {
+    if (!decks || (decks !== players) === isMixing()) return;
+    const { playing, link } = get();
+    const wasLoaded = loaded;
+    const at = positionNow();
+    silence();
+    decks[live].clearLockScreenControls();
+    if (decks !== players) emptyMixer();
+    decks = null;
+    if (link || !wasLoaded) return;
+    // Not loaded now, so Play loads it from there.
+    if (!playing) return set({ position: at, loading: false });
+    const marker = turn;
+    set({ position: at, loading: true });
+    setTimeout(() => marker === turn && void load(at), letGoMs);
+  };
+
+  /**
+   * Plans the mix from the current track into the one that is waiting, if
+   * there is one to make, and leaves it with the mixer. Asked for again
+   * whenever either track changes, or the place in the current one.
+   */
+  const plan = async () => {
+    const server = serverOf();
+    const { queue, index, repeat } = get();
+    const from = queue[index];
+    const waiting = ready;
+    const to = waiting && queue[waiting.index];
+    if (!isMixing() || !server || !from || !to || repeat === "one") return;
+    const { dropped } = useMix.getState();
+    if (dropped?.turn === turn && dropped.trackId === to.id) return;
+    const without = (why: NoMix) => useMix.setState({ mix: null, without: why });
+    if (isNextOnAlbum(from, to)) return without("album");
+    without("loading");
+    const marker = turn;
+    const tracks = await Promise.all([mixTrack(server, from), mixTrack(server, to)]).catch(() => null);
+    if (marker !== turn || ready !== waiting || useMix.getState().mix) return;
+    if (!tracks?.[0] || !tracks[1]) return without("unheard");
+    const mix = planMix(tracks[0], tracks[1], { after: positionNow() + planAhead });
+    if (!mix) return without("room");
+    armMix(mix, from, to, live);
+  };
+
+  /** The mixer said something of the mix it is making. */
+  const mixed = ({ state, position }: MixEvent) => {
+    const { mix } = useMix.getState();
+    if (state === "started" && mix) useMix.setState({ mix: { ...mix, started: true } });
+    if (state === "swapped" && mix && ready && decks) {
+      const to = ready.index;
+      const next = get().queue[to];
+      if (!next) return;
+      stopWatching();
+      live = spare();
+      turn++;
+      ready = null;
+      counted = false;
+      useMix.setState({ live, mix: { ...mix, swapped: true }, without: null });
+      set({ index: to, position, duration: next.duration, playing: true, loading: false });
+      announce(decks[live], next);
+      changed();
+    }
+    if (state === "done") {
+      useMix.setState({ mix: null });
+      void prepare();
+    }
+    if (state === "sought") {
+      useMix.setState({ mix: null });
+      set({ position });
+      if (ready) void plan();
+      else void prepare();
+    }
+  };
+  onMix(mixed);
 
   /** Loads what follows onto the spare deck, so it can start the instant it is wanted. */
   const prepare = async () => {
@@ -361,6 +463,8 @@ export const usePlayer = create<Player>()((set, get) => {
     const to = upcoming();
     const next = to === null ? undefined : queue[to];
     if (!server || !decks || !current) return;
+    // The last track is still on the other deck, on its way out. Asked for again once it has gone.
+    if (useMix.getState().mix?.swapped) return;
     tidy([openFile(server.id, current), ...(next ? [openFile(server.id, next)] : [])]);
     if (to === null || !next || repeat === "one") return void (ready = null);
     if (ready?.index === to && ready.trackId === next.id) return;
@@ -375,6 +479,7 @@ export const usePlayer = create<Player>()((set, get) => {
       deck.replace(source);
       deck.volume = levelOf(next);
       ready = { index: to, trackId: next.id };
+      void plan();
     } catch {
       // It is asked for again, and reported, when its turn comes.
     }
@@ -395,6 +500,7 @@ export const usePlayer = create<Player>()((set, get) => {
     settle();
     const out = decks[live];
     live = spare();
+    useMix.setState({ live, without: null });
     const into = decks[live];
     const level = levelOf(next);
     turn++;
@@ -508,13 +614,28 @@ export const usePlayer = create<Player>()((set, get) => {
   const edited = () => {
     if (get().link) return;
     stopWatching();
+    const { queue, repeat } = get();
+    const to = upcoming();
+    // The same track still comes next: only its place in the queue may have changed.
+    if (ready && to !== null && queue[to]?.id === ready.trackId && repeat !== "one") {
+      ready = { ...ready, index: to };
+      return changed();
+    }
+    // The next track, if it can be heard already, is given time to fade out before its deck is taken for another.
+    const isFading = useMix.getState().mix?.started && !useMix.getState().mix?.swapped;
+    dropMix(true);
+    useMix.setState({ without: null });
     ready = null;
     changed();
-    if (loaded) void prepare();
+    if (!loaded) return;
+    if (isFading) setTimeout(() => void prepare(), 700);
+    else void prepare();
   };
 
   /** Nothing on. */
   const bare = { queue: [], index: 0, from: null, unshuffled: null, playing: false, loading: false, position: 0, duration: 0, offer: null };
+
+  useSettings.subscribe((now, was) => now.automix !== was.automix && changeDecks());
 
   return {
     link: null,
@@ -563,7 +684,7 @@ export const usePlayer = create<Player>()((set, get) => {
       const to = upcoming() ?? (index < queue.length - 1 ? index + 1 : null);
       if (to === null) return;
       // Already loaded and waiting: it starts at once.
-      if (loaded && handover(0, true)) return;
+      if (loaded && (hurryMix() || handover(0, true))) return;
       set({ index: to });
       void load();
     },
@@ -584,8 +705,10 @@ export const usePlayer = create<Player>()((set, get) => {
       if (get().link) return set({ position: seconds, sought: get().sought + 1 });
       stopWatching();
       soughtAt = Date.now();
+      dropMix(false);
       if (loaded) void decks?.[live]?.seekTo(seconds);
       set({ position: seconds });
+      if (ready) void plan();
     },
     playNext: (server, tracks) => {
       const { queue, index, serverId, unshuffled } = get();
@@ -647,7 +770,10 @@ export const usePlayer = create<Player>()((set, get) => {
       const current = queue[index];
       const next = ready ? queue[ready.index] : undefined;
       if (decks && current) decks[live].volume = levelOf(current);
+      const { mix } = useMix.getState();
       if (decks && next) decks[spare()].volume = levelOf(next);
+      // The last track of a mix, on its way out.
+      else if (decks && mix?.swapped) decks[spare()].volume = levelOf(mix.from);
     },
     setRepeat: (repeat) => {
       set({ repeat });
@@ -744,6 +870,16 @@ export const usePlayer = create<Player>()((set, get) => {
       if (pushSoon) clearTimeout(pushSoon);
       saveHere();
     },
+    callOffMix: (off) => {
+      if (!off) {
+        useMix.setState({ dropped: null });
+        return void plan();
+      }
+      const { mix } = useMix.getState();
+      if (!mix || mix.swapped) return;
+      useMix.setState({ dropped: { turn, trackId: mix.to.id } });
+      dropMix(true);
+    },
   };
 });
 
@@ -752,6 +888,38 @@ export function positionNow() {
   const { position, playing, loading } = usePlayer.getState();
   const isExact = decks && loaded && playing && !loading && !pendingSeek && Date.now() - soughtAt > 700;
   return isExact ? decks![live].currentTime : position;
+}
+
+/**
+ * Gives `hear` the sound of whatever is playing, as it plays: 16-bit samples
+ * in base64, and how many go in a second. Returns what stops it. For the
+ * visualisers; nothing listens otherwise.
+ */
+export function hearDecks(hear: (samples: string, rate: number) => void) {
+  if (isMixing()) {
+    listen(true);
+    const timer = setInterval(() => {
+      const heard = heardNow();
+      if (heard?.samples) hear(heard.samples, heard.rate);
+    }, 33);
+    return () => {
+      clearInterval(timer);
+      listen(false);
+    };
+  }
+  const heard = (slot: 0 | 1) =>
+    players?.[slot].addListener("audioSampleUpdate", ({ channels }) => {
+      const [left, right = left] = channels;
+      if (slot !== live || !left || !right) return;
+      const samples = Int16Array.from(left.frames, (value, i) => Math.max(-1, Math.min(1, (value + (right.frames[i] ?? 0)) / 2)) * 32767);
+      hear(toBase64(new Uint8Array(samples.buffer)), 44100);
+    });
+  const listeners = [heard(0), heard(1)];
+  players?.forEach((player) => player.setAudioSamplingEnabled(true));
+  return () => {
+    listeners.forEach((listener) => listener?.remove());
+    players?.forEach((player) => player.setAudioSamplingEnabled(false));
+  };
 }
 
 export const useCurrentTrack = () => usePlayer((state) => state.queue[state.index]);

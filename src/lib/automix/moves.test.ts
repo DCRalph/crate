@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { flat, kill, movesAt } from "./moves";
 import type { MixPlan } from "./plan";
 
-const blend: MixPlan = { kind: "blend", start: 100, swap: 116, end: 124, cue: 16, rate: 1, beat: 0.5, harmonic: true, drums: true };
+const blend: MixPlan = { kind: "blend", start: 100, swap: 116, end: 124, cue: 16, rate: 1, speed: 1, glide: 90, beat: 0.5, harmonic: true, drums: true };
 const cut: MixPlan = { ...blend, kind: "cut", start: 112, end: 116.5, cue: 0 };
 
 describe("movesAt", () => {
