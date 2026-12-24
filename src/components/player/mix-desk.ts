@@ -1,14 +1,9 @@
 import { create } from "zustand";
 
+import type { NoMix, Slot } from "~/lib/automix/desk";
 import type { Channel } from "~/lib/automix/moves";
 import type { MixPlan } from "~/lib/automix/plan";
 import type { WebTrack } from "~/server/api/routers/library";
-
-/** One of the player's two decks. */
-export type Slot = 0 | 1;
-
-/** Why Automix has no mix into the next track: next on the same album, still being looked up, one of the two never analysed, or no place left to do it. */
-export type NoMix = "album" | "loading" | "unheard" | "room";
 
 /** Both decks at one moment, for drawing them once a frame. */
 export type Look = {

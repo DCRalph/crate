@@ -135,7 +135,7 @@ export function blend(f: Frame, count: number, salt: number, draw: (variant: num
 /** `a` to `b` by `p`. */
 export const mix = (a: number, b: number, p: number) => a + (b - a) * p;
 
-function mixHsl(from: Hsl, to: Hsl, amount: number): Hsl {
+export function mixHsl(from: Hsl, to: Hsl, amount: number): Hsl {
   // Hue the short way round.
   const turn = ((((to[0] - from[0]) % 360) + 540) % 360) - 180;
   return [(from[0] + turn * amount + 360) % 360, from[1] + (to[1] - from[1]) * amount, from[2] + (to[2] - from[2]) * amount];
@@ -143,12 +143,15 @@ function mixHsl(from: Hsl, to: Hsl, amount: number): Hsl {
 
 export const css = ([h, s, l]: Hsl, alpha = 1, lighten = 0) => `hsl(${h.toFixed(1)} ${s.toFixed(1)}% ${Math.min(100, l + lighten).toFixed(1)}% / ${alpha})`;
 
+/** What is needed of an `AnalyserNode`. The iOS app has its own, fed from its native mixer. */
+export type Ears = Pick<AnalyserNode, "fftSize" | "frequencyBinCount" | "getFloatFrequencyData" | "getFloatTimeDomainData"> & { context: Pick<BaseAudioContext, "sampleRate" | "currentTime"> };
+
 /**
  * An analyser's spectrum in `bandCount` log-spaced bands: into `into` each 0
  * to 1, and into `loud` the same scale unclamped, so loudness still moves on a
  * master loud enough to pin the bands.
  */
-function readBands(analyser: AnalyserNode, scratch: Float32Array<ArrayBuffer>, into: Float32Array, loud: Float32Array) {
+function readBands(analyser: Ears, scratch: Float32Array<ArrayBuffer>, into: Float32Array, loud: Float32Array) {
   analyser.getFloatFrequencyData(scratch);
   const binHz = analyser.context.sampleRate / analyser.fftSize;
   for (let band = 0; band < bandCount; band++) {
@@ -170,13 +173,8 @@ const average = (values: Float32Array, from: number, to: number) => {
   return sum / (to - from);
 };
 
-/**
- * Turns a playing track into frames: its structure (`timeline`) read at the
- * playhead, and the live spectrum from an analyser on its audio. One a track;
- * make another when the track changes.
- */
-export function director(structure: Structure, duration: number) {
-  const line: Timeline = timeline(structure, duration);
+/** What a visualiser hears, frame by frame, and its clock. Kept apart from the track so that both run on through a mix. */
+export function hearing() {
   let scratch = new Float32Array(1024);
   const raw = new Float32Array(bandCount);
   const unclamped = new Float32Array(bandCount);
@@ -184,50 +182,75 @@ export function director(structure: Structure, duration: number) {
   let samples = new Float32Array(2048);
   const wave = new Float32Array(waveLength);
   let clock = 0;
-  let lastDrop = -1;
-  let impact = 0;
   let hear: ReturnType<typeof drums> | null = null;
   let heardUntil = -1;
   const loud = ranger(6, 0.08);
   const bright = ranger(8, 0.06);
   let heard = { kick: 0, snare: 0, hat: 0, loudness: 0, brightness: 0 };
 
+  /** The sound as it is `dt` seconds after the last call; without an analyser it stays as it was. */
+  return (dt: number, analyser: Ears | null) => {
+    clock += dt;
+    if (analyser) {
+      if (scratch.length !== analyser.frequencyBinCount) scratch = new Float32Array(analyser.frequencyBinCount);
+      readBands(analyser, scratch, raw, unclamped);
+      // Quick to rise, slower to fall, so bands move smoothly.
+      for (let i = 0; i < bandCount; i++) bands[i] = bands[i]! + (raw[i]! - bands[i]!) * ease(dt, raw[i]! > bands[i]! ? 0.03 : 0.18);
+      if (samples.length !== analyser.fftSize) samples = new Float32Array(analyser.fftSize);
+      analyser.getFloatTimeDomainData(samples);
+      // The drums are heard in the samples that arrived since the last frame, counted by the audio clock.
+      const rate = analyser.context.sampleRate;
+      hear ??= drums(rate);
+      const until = analyser.context.currentTime;
+      const fresh = heardUntil < 0 ? 0 : Math.min(samples.length, Math.max(0, Math.round((until - heardUntil) * rate)));
+      heardUntil = until;
+      const hits = hear(samples.subarray(samples.length - fresh));
+      // The latest 2048 samples (about 45 ms, a few cycles of the bass), averaged down rather than picked, so treble can't alias into noise.
+      const span = Math.min(samples.length, 2048);
+      const group = span / waveLength;
+      const first = samples.length - span;
+      for (let i = 0; i < waveLength; i++) {
+        let sum = 0;
+        for (let k = 0; k < group; k++) sum += samples[first + Math.floor(i * group) + k]!;
+        wave[i] = sum / group;
+      }
+      let [total, weighted] = [0, 0];
+      for (let i = 0; i < bandCount; i++) [total, weighted] = [total + unclamped[i]!, weighted + unclamped[i]! * i];
+      heard = {
+        ...hits,
+        loudness: heard.loudness + (loud(total / bandCount, dt) - heard.loudness) * ease(dt, 0.06),
+        brightness: heard.brightness + (bright(total > 0.5 ? weighted / total / bandCount : 0, dt) - heard.brightness) * ease(dt, 0.15),
+      };
+    }
+    return {
+      dt,
+      clock,
+      bands,
+      wave,
+      bass: average(bands, 0, 10),
+      mid: average(bands, 10, 30),
+      treble: average(bands, 30, bandCount),
+      level: average(bands, 0, bandCount),
+      ...heard,
+    };
+  };
+}
+
+/**
+ * Turns a playing track into frames: its structure (`timeline`) read at the
+ * playhead, and the live spectrum from an analyser on its audio. One a track;
+ * make another when the track changes, on the same `hear`.
+ */
+export function director(structure: Structure, duration: number, hear = hearing()) {
+  const line: Timeline = timeline(structure, duration);
+  let lastDrop = -1;
+  let impact = 0;
+
   return {
     timeline: line,
     /** The frame at `time` seconds into the track, `dt` seconds after the last; without an analyser the spectrum stays still. */
-    frame(time: number, dt: number, analyser: AnalyserNode | null): Frame {
-      clock += dt;
-      if (analyser) {
-        if (scratch.length !== analyser.frequencyBinCount) scratch = new Float32Array(analyser.frequencyBinCount);
-        readBands(analyser, scratch, raw, unclamped);
-        // Quick to rise, slower to fall, so bands move smoothly.
-        for (let i = 0; i < bandCount; i++) bands[i] = bands[i]! + (raw[i]! - bands[i]!) * ease(dt, raw[i]! > bands[i]! ? 0.03 : 0.18);
-        if (samples.length !== analyser.fftSize) samples = new Float32Array(analyser.fftSize);
-        analyser.getFloatTimeDomainData(samples);
-        // The drums are heard in the samples that arrived since the last frame, counted by the audio clock.
-        const rate = analyser.context.sampleRate;
-        hear ??= drums(rate);
-        const until = analyser.context.currentTime;
-        const fresh = heardUntil < 0 ? 0 : Math.min(samples.length, Math.max(0, Math.round((until - heardUntil) * rate)));
-        heardUntil = until;
-        const hits = hear(samples.subarray(samples.length - fresh));
-        // The latest 2048 samples (about 45 ms, a few cycles of the bass), averaged down rather than picked, so treble can't alias into noise.
-        const span = Math.min(samples.length, 2048);
-        const group = span / waveLength;
-        const first = samples.length - span;
-        for (let i = 0; i < waveLength; i++) {
-          let sum = 0;
-          for (let k = 0; k < group; k++) sum += samples[first + Math.floor(i * group) + k]!;
-          wave[i] = sum / group;
-        }
-        let [total, weighted] = [0, 0];
-        for (let i = 0; i < bandCount; i++) [total, weighted] = [total + unclamped[i]!, weighted + unclamped[i]! * i];
-        heard = {
-          ...hits,
-          loudness: heard.loudness + (loud(total / bandCount, dt) - heard.loudness) * ease(dt, 0.06),
-          brightness: heard.brightness + (bright(total > 0.5 ? weighted / total / bandCount : 0, dt) - heard.brightness) * ease(dt, 0.15),
-        };
-      }
+    frame(time: number, dt: number, analyser: Ears | null): Frame {
+      const sound = hear(dt, analyser);
       const moment = line.at(time);
       const { section, next } = moment;
       const type = section?.type ?? "unknown";
@@ -247,15 +270,7 @@ export function director(structure: Structure, duration: number) {
       const pulse = Math.exp(-moment.beatPhase * 5);
       return {
         ...moment,
-        dt,
-        clock,
-        bands,
-        wave,
-        bass: average(bands, 0, 10),
-        mid: average(bands, 10, 30),
-        treble: average(bands, 30, bandCount),
-        level: average(bands, 0, bandCount),
-        ...heard,
+        ...sound,
         pulse: section?.stop ? pulse * 0.3 : pulse,
         barPulse: moment.barBeat === 0 ? pulse : 0,
         energy,

@@ -1,11 +1,11 @@
 import { useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 
+import type { NoMix } from "~/lib/automix/desk";
 import { flat, movesAt, type Channel } from "~/lib/automix/moves";
-import { entersAt, planMix, type MixPlan, type MixTrack } from "~/lib/automix/plan";
+import { entersAt, glideSeconds, isNextOnAlbum, planMix, type MixPlan, type MixTrack } from "~/lib/automix/plan";
 import type { WebTrack } from "~/server/api/routers/library";
 import { useTRPC } from "~/trpc/react";
-import type { NoMix } from "./mix-desk";
 import type { Mixer } from "./mixer";
 
 /** How often the knobs move and the beats are compared, in milliseconds. */
@@ -17,18 +17,17 @@ const together = 0.004;
 /** Beats this far apart won't be brought together in time. */
 const lost = 0.5;
 /**
- * Speeds up to this far from 1 are played as a record is, pitch and all: a
- * third of a semitone at most, and the beats stay within 2 ms. Past it the
- * key is locked. Chromium's key lock takes a moment to start, wanders by some
- * 12 ms, and is ahead of its own clock on average (all measured, in seconds).
+ * A track played at another speed keeps its pitch, which browsers see to
+ * themselves (`preservesPitch`). Chromium's way of it takes a moment to start,
+ * wanders by some 12 ms, and is ahead of its own clock on average when the
+ * track is slowed down, but not when it is sped up (all measured, in seconds).
  */
-const keyLockFrom = 0.02;
 const keyLockLag = 0.035;
-const keyLockLead = 0.014;
+const keyLockLead = (speed: number) => (speed < 1 ? 0.022 : 0);
 /** Chromium plays a speed closer to 1 than about this at exactly 1, while its clock counts on at the speed it was given. */
 const deadZone = 0.002;
-/** Seconds the incoming track takes to go back to its own speed once it plays alone. */
-const settleSeconds = 20;
+/** How often a track's speed is changed while it glides, in milliseconds. */
+const glideStepMs = 250;
 /** How quickly a track goes when a mix is cut short by hand, in milliseconds. */
 const fadeMs = 600;
 
@@ -42,9 +41,6 @@ function useMixTrack(track: WebTrack | undefined, enabled: boolean): MixTrack | 
   if (!structure || !peaks) return undefined;
   return { structure, peaks, duration: track.duration, key: track.key };
 }
-
-/** Whether a track follows another on their album. Played in order, an album is left as it was made. */
-const isNextOnAlbum = (a: WebTrack, b: WebTrack) => a.albumId === b.albumId && a.discNumber === b.discNumber && a.trackNumber !== null && b.trackNumber === a.trackNumber + 1;
 
 /**
  * Whether a seek in the file lands where the browser says. In an MP3 of
@@ -70,7 +66,7 @@ export function useMixPlan(track: WebTrack | undefined, upcoming: WebTrack | und
     plan: (now: number, exact: boolean): MixPlan | null => {
       if (!mixes || !from || !to) return null;
       const kept = made.current;
-      const holds = kept && kept.from === from.structure && kept.to === to.structure && (!kept.plan || entersAt(kept.plan) > now);
+      const holds = kept && kept.from === from.structure && kept.to === to.structure && (!kept.plan || kept.plan.glide >= now);
       // A moment to load the next track in.
       if (!holds) made.current = { from: from.structure, to: to.structure, plan: planMix(from, to, { after: now + 3, exact }) };
       return made.current?.plan ?? null;
@@ -103,6 +99,7 @@ export function runMix({
   out,
   into,
   isWanted,
+  onGlide,
   onSwap,
   onDone,
   onFail,
@@ -112,6 +109,8 @@ export function runMix({
   into: Deck;
   /** Whether this is still what comes next. Asked until the swap. */
   isWanted: () => boolean;
+  /** The outgoing track's speed is the mix's from here on. */
+  onGlide: () => void;
   /** The next track has taken over. */
   onSwap: () => void;
   /** The last track has gone. */
@@ -126,14 +125,28 @@ export function runMix({
   /** Set when the mix was called off once the next track could be heard: that one is faded out from then, from where its knobs were. */
   let dropped: { at: number; into: Channel } | null = null;
   const gaps: number[] = [];
-  // The outgoing track may not be back to its own speed since the last mix.
-  const speed = () => {
-    const matched = plan.rate * out.audio.playbackRate;
-    return Math.abs(matched - 1) < deadZone ? 1 : matched;
-  };
-  const keyLock = Math.abs(speed() - 1) > keyLockFrom;
-  const lead = keyLock ? keyLockLead : 0;
+  const near = (value: number) => (Math.abs(value - 1) < deadZone ? 1 : value);
+  const outSpeed = near(plan.speed);
+  const intoSpeed = near(plan.rate * plan.speed);
+  // What is heard of each deck is `keyLockLead` past where its clock is.
+  const lead = keyLockLead(intoSpeed) - keyLockLead(outSpeed) * plan.rate;
+  /** Where the outgoing track's glide to the mix's speed began: its speed then, as it may not be back to its own since the last mix. */
+  let glide: { from: number; at: number; stepped: number } | null = null;
   into.set({ ...flat, fader: 0 });
+
+  /** Moves the outgoing track to the mix's speed, there by the time the next one starts. */
+  const glideOn = (now: number) => {
+    if (now < plan.glide) return;
+    if (!glide) {
+      glide = { from: out.audio.playbackRate, at: now, stepped: -Infinity };
+      onGlide();
+    }
+    if (performance.now() - glide.stepped < glideStepMs) return;
+    glide.stepped = performance.now();
+    // A second early, so the clocks are settled when the beats are compared.
+    const share = Math.min(1, Math.max(0, (now - glide.at) / Math.max(0.5, entersAt(plan) - 1 - glide.at)));
+    out.audio.playbackRate = glide.from + (outSpeed - glide.from) * share;
+  };
 
   /** Brings the incoming deck's beats onto the outgoing one's: a little faster or slower until they are, like a hand on the platter. */
   const hold = (now: number) => {
@@ -144,7 +157,7 @@ export function runMix({
     if (Math.abs(gap) > lost && !swapped) return fail();
     // Harder while it can't be heard yet.
     const most = now < plan.start + 4 * plan.beat ? 0.05 : 0.012;
-    into.audio.playbackRate = Math.abs(gap) < together ? speed() : speed() * (1 + Math.max(-most, Math.min(most, gap)));
+    into.audio.playbackRate = Math.abs(gap) < together ? intoSpeed : intoSpeed * (1 + Math.max(-most, Math.min(most, gap)));
   };
 
   const tick = () => {
@@ -165,11 +178,12 @@ export function runMix({
     const now = out.audio.ended ? Infinity : out.position();
     if (out.audio.paused && !out.audio.ended) return;
     if (!started) {
-      if (now < entersAt(plan) - (keyLock ? keyLockLag : 0)) return;
+      glideOn(now);
+      if (now < entersAt(plan) - (intoSpeed === 1 ? 0 : keyLockLag)) return;
       if (into.audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) return fail();
       started = true;
-      into.audio.preservesPitch = keyLock;
-      into.audio.playbackRate = speed();
+      out.audio.playbackRate = outSpeed;
+      into.audio.playbackRate = intoSpeed;
       into.audio.play().catch((error: unknown) => {
         // Being cut short by a pause also fails, and isn't a refusal.
         if (error instanceof DOMException && error.name === "NotAllowedError") fail();
@@ -217,17 +231,17 @@ export function runMix({
   };
 }
 
-/** Eases an element back to its own speed, too slowly to notice. Returns what stops it, which leaves it there at once. */
+/** Eases an element back to its own speed, too slowly to notice, by its own clock so that a pause holds it. Returns what stops it: there at once, or left at the speed it has reached (`keep`). */
 export function easeSpeed(audio: HTMLAudioElement) {
   const from = audio.playbackRate;
-  const began = performance.now();
+  const began = audio.currentTime;
   const timer = setInterval(() => {
-    const share = Math.min(1, (performance.now() - began) / (settleSeconds * 1000));
+    const share = Math.min(1, Math.max(0, (audio.currentTime - began) / glideSeconds(from)));
     audio.playbackRate = from + (1 - from) * share;
     if (share === 1) clearInterval(timer);
-  }, 250);
-  return () => {
+  }, glideStepMs);
+  return (keep = false) => {
     clearInterval(timer);
-    audio.playbackRate = 1;
+    if (!keep) audio.playbackRate = 1;
   };
 }

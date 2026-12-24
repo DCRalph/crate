@@ -35,6 +35,9 @@ describe("planMix", () => {
     const plan = planMix(made(128, house), made(125, house))!;
     expect(plan.kind).toBe("blend");
     expect(plan.rate).toBeCloseTo(128 / 125, 5);
+    // Each goes half the way.
+    expect(128 * plan.speed).toBeCloseTo(Math.sqrt(128 * 125), 3);
+    expect(125 * plan.rate * plan.speed).toBeCloseTo(Math.sqrt(128 * 125), 3);
     expect(beatAt(plan.swap, 128) % 16).toBeCloseTo(0, 5);
     expect(beatAt(plan.cue, 125) % 16).toBeCloseTo(0, 5);
     // It plays from its first beat, which lands on the outgoing track's.
@@ -73,6 +76,19 @@ describe("planMix", () => {
     const plan = planMix(made(87, house), made(174, house))!;
     expect(plan.kind).toBe("blend");
     expect(plan.rate).toBeCloseTo(1, 5);
+  });
+
+  test("blends tempos a quarter apart by moving both, the first one well before the mix", () => {
+    for (const [a, b] of [[140, 174], [174, 140], [100, 124]] as const) {
+      const plan = planMix(made(a, house), made(b, house))!;
+      expect(plan.kind).toBe("blend");
+      for (const speed of [plan.speed, plan.rate * plan.speed]) expect(Math.max(speed, 1 / speed)).toBeLessThan(1.121);
+      expect(entersAt(plan) - plan.glide).toBeGreaterThan(20);
+    }
+  });
+
+  test("leaves the outgoing track alone when the tempos all but match", () => {
+    expect(planMix(made(128, house), made(127.5, house))!.speed).toBe(1);
   });
 
   test("cuts on a phrase when the tempos are too far apart, a beat isn't even, or a seek can't be trusted", () => {

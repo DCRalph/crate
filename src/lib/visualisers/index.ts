@@ -23,4 +23,6 @@ export const settings = (visualiser: Visualiser) => Object.fromEntries(Object.en
 /** What a track with no structure yet plays as: no beat and no sections, so a visualiser follows the sound alone. */
 export const noStructure: Structure = { runs: { grid: "", sections: null }, bpm: 0, steady: false, confidence: 0, beats: [], bars: [], sections: null };
 
-export { director, type Frame, type Visualiser } from "./engine";
+export { director, hearing, type Frame, type Visualiser } from "./engine";
+export { withMix } from "./mixing";
+export { timeline } from "./timeline";

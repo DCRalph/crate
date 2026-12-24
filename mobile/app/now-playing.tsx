@@ -1,72 +1,31 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
-import { Heart, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, X, type LucideIcon } from "lucide-react-native";
+import { Heart, X } from "lucide-react-native";
 import { FlatList, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { GlassButton } from "@/components/glass";
 import { LitCover } from "@/components/lit-cover";
 import { GlassGround } from "@/components/screen";
+import { MixView } from "@/components/mix-view";
 import { showTrackMenu } from "@/components/track-menu";
+import { Seek, Transport } from "@/components/transport";
 import { Inset, Key, Lamp, Note, Segments } from "@/components/ui";
-import { Waveform } from "@/components/waveform";
+import { VisualView } from "@/components/visual-view";
 import { useTRPC, type Track } from "@/lib/api";
 import { count, formatDuration } from "@/lib/format";
-import { useCurrentTrack, usePlayer, type Repeat as RepeatMode } from "@/lib/player";
+import { useCurrentTrack, usePlayer } from "@/lib/player";
 import { useActiveServer } from "@/lib/servers";
-import { useSettings } from "@/lib/settings";
+import { useSettings, type Preferences } from "@/lib/settings";
 import { deck, font, glassLine, GroundContext, label, lamp } from "@/lib/theme";
-
-/** A sign at the edge of the transport that is either on or off: shuffle, repeat. On is the lamp's amber. */
-function Mode({ icon: Icon, name, on, onPress }: { icon: LucideIcon; name: string; on: boolean; onPress: () => void }) {
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={name} accessibilityState={{ selected: on }} hitSlop={10} onPress={onPress} style={({ pressed }) => [styles.mode, { opacity: pressed ? 0.6 : 1 }]}>
-      <Icon size={20} color={on ? lamp : deck.chrome2} />
-    </Pressable>
-  );
-}
-
-/** Repeat goes round: off, the whole queue, the one track. */
-const afterRepeat: Record<RepeatMode, RepeatMode> = { off: "all", all: "one", one: "off" };
-const repeatNames: Record<RepeatMode, string> = { off: "Repeat, off", all: "Repeat, the queue", one: "Repeat, this track" };
 
 const modes = [
   { value: "detailed", label: "Detailed" },
   { value: "minimal", label: "Minimal" },
-] as const;
-
-/** Previous, the coral Play key and Next, as keys. Detailed puts shuffle and repeat at its ends. */
-function Transport({ withModes }: { withModes: boolean }) {
-  const playing = usePlayer((state) => state.playing);
-  const canNext = usePlayer((state) => state.index < state.queue.length - 1 || (state.repeat === "all" && state.queue.length > 1));
-  const repeat = usePlayer((state) => state.repeat);
-  const isShuffled = usePlayer((state) => state.unshuffled !== null);
-  const { toggle, next, previous, setRepeat, toggleShuffle } = usePlayer.getState();
-  return (
-    <View style={[styles.transport, !withModes && { justifyContent: "center", gap: 18 }]}>
-      {withModes ? <Mode icon={Shuffle} name="Shuffle" on={isShuffled} onPress={toggleShuffle} /> : null}
-      <Key icon={SkipBack} fill name="Previous" iconSize={20} onPress={previous} style={styles.side} />
-      <Key tone="brand" icon={playing ? Pause : Play} fill name={playing ? "Pause" : "Play"} iconSize={26} onPress={toggle} style={styles.play} />
-      <Key icon={SkipForward} fill name="Next" iconSize={20} disabled={!canNext} onPress={next} style={styles.side} />
-      {withModes ? <Mode icon={repeat === "one" ? Repeat1 : Repeat} name={repeatNames[repeat]} on={repeat !== "off"} onPress={() => setRepeat(afterRepeat[repeat])} /> : null}
-    </View>
-  );
-}
-
-/** Where the track is, as its waveform with the time either side. A finger along it moves through the track. */
-function Seek({ track, bare }: { track: Track; bare: boolean }) {
-  const position = usePlayer((state) => state.position);
-  const duration = usePlayer((state) => state.duration);
-  const row = (
-    <>
-      <Text style={styles.time}>{formatDuration(position)}</Text>
-      <Waveform trackId={track.id} position={position} duration={duration} color={deck.chrome} height={bare ? 44 : 36} onSeek={usePlayer.getState().seek} />
-      <Text style={[styles.time, { textAlign: "right" }]}>{formatDuration(duration)}</Text>
-    </>
-  );
-  return bare ? <View style={styles.seek}>{row}</View> : <Inset style={[styles.seek, styles.inset]}>{row}</Inset>;
-}
+  { value: "visual", label: "Visual" },
+  { value: "mix", label: "Mix" },
+] as const satisfies { value: Preferences["nowPlaying"]; label: string }[];
 
 /** Likes changed on this phone since the queue was made, which still carries what the server said then. */
 const likedHere = new Map<number, boolean>();
@@ -98,7 +57,7 @@ function Like({ track }: { track: Track }) {
 }
 
 /**
- * Now playing, as on the website, in two layouts that the keys at the top
+ * Now playing, as on the website, in four layouts that the keys at the top
  * switch between (and that are remembered):
  *  - Detailed: the cover lit in its own colours in the amber ring, the track's
  *    number and album, its name lettered large, the artist and the heart, the
@@ -107,6 +66,9 @@ function Like({ track }: { track: Track }) {
  *    or takes it out.
  *  - Minimal: the cover, the name, the waveform and three keys, centred.
  *    Nothing fades on a phone: the keys are always there to touch.
+ *  - Visual: a visualiser over the whole of it, following the track.
+ *  - Mix: both decks beat by beat and the mixer between them, as Automix
+ *    works it, with what it does next.
  * Linked to another device, a line at the top says which, with the way out.
  * It is a sheet on the glass, and pulling it down closes it.
  */
@@ -154,6 +116,16 @@ export default function NowPlaying() {
   }
 
   const cover = { type: "album", id: track.albumId } as const;
+
+  if (mode === "visual" || mode === "mix") {
+    const View = mode === "visual" ? VisualView : MixView;
+    return (
+      <GroundContext value="glass">
+        <GlassGround />
+        <View track={track} bar={bar} />
+      </GroundContext>
+    );
+  }
 
   if (mode === "minimal") {
     // As big as the phone allows, leaving the name, the waveform and the keys on screen.
@@ -255,13 +227,6 @@ const styles = StyleSheet.create({
   title: { fontFamily: font.num, fontSize: 40, lineHeight: 42, color: deck.chrome, textTransform: "uppercase", marginTop: 4 },
   artist: { fontFamily: font.body, fontSize: 18, color: deck.chrome2 },
   byline: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 4 },
-  seek: { flexDirection: "row", alignItems: "center", gap: 8 },
-  inset: { paddingHorizontal: 10, paddingVertical: 6 },
-  time: { fontFamily: font.body, fontSize: 12, color: deck.chrome2, width: 34, fontVariant: ["tabular-nums"] },
-  transport: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  mode: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
-  side: { width: 56, height: 46, paddingHorizontal: 0 },
-  play: { width: 86, height: 58, paddingHorizontal: 0 },
   queueHead: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 22, paddingBottom: 8, borderBottomWidth: 1, borderBottomColor: glassLine },
   row: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 20, paddingVertical: 7 },
 });

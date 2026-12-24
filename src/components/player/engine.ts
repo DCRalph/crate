@@ -9,11 +9,12 @@ import { webStreamUrl, type StreamDecision } from "~/server/media/transcode";
 import type { WebTrack } from "~/server/api/routers/library";
 import { useTRPC } from "~/trpc/react";
 import { levelFor } from "~/lib/replay-gain";
-import { entersAt, type MixPlan } from "~/lib/automix/plan";
+import type { MixPlan } from "~/lib/automix/plan";
 import { flat } from "~/lib/automix/moves";
 import { easeSpeed, runMix, seeksExactly, useMixPlan, type Mix } from "./automix";
 import { linkedPosition, linkedSeek } from "./link";
-import { useDesk, type Slot } from "./mix-desk";
+import type { Slot } from "~/lib/automix/desk";
+import { useDesk } from "./mix-desk";
 import { openMixer, type Mixer } from "./mixer";
 import { usePlayback } from "./playback";
 import { restartAfter, takeStartAt, usePlayhead } from "./playhead";
@@ -160,7 +161,7 @@ export function usePlayerEngine() {
   /** The mix that is under way or waiting for its moment, and the track it brings in. */
   const mix = useRef<(Mix & { trackId: number }) | null>(null);
   /** Stops the live element easing back to its own speed after a mix. */
-  const easing = useRef<(() => void) | null>(null);
+  const easing = useRef<ReturnType<typeof easeSpeed> | null>(null);
   /** False after a seek that may not have landed where the browser says. Beats can't be matched to that. */
   const exact = useRef(true);
   const fades = useRef<[ReturnType<typeof setInterval> | undefined, ReturnType<typeof setInterval> | undefined]>([undefined, undefined]);
@@ -251,10 +252,10 @@ export function usePlayerEngine() {
       return opened;
     })());
 
-  /** Ends any mix and what follows from one: whatever is on the spare goes, and the live track plays on by itself, flat and at its own speed. */
-  const endMix = () => {
-    easing.current?.();
-    easing.current = null;
+  /** Ends any mix and what follows from one: whatever is on the spare goes, and the live track plays on by itself, flat, and at its own speed: at once, or with `ease` by gliding back to it. */
+  const endMix = (ease = false) => {
+    if (!ease) easing.current?.();
+    if (!ease) easing.current = null;
     mixPlan.forget();
     if (!mix.current) return;
     mix.current.stop();
@@ -263,7 +264,8 @@ export function usePlayerEngine() {
     ahead.current = null;
     retire(other(live.current));
     const audio = element(live.current);
-    if (audio) audio.playbackRate = 1;
+    if (audio && ease) easing.current ??= easeSpeed(audio);
+    else if (audio) audio.playbackRate = 1;
     mixer.current?.set.forEach((turn) => turn(flat));
   };
 
@@ -306,6 +308,10 @@ export function usePlayerEngine() {
           const now = usePlayer.getState();
           return now.automix && now.repeat !== "one" && now.sleep?.choice !== "track" && upcomingUrl() === source;
         },
+        onGlide: () => {
+          easing.current?.(true);
+          easing.current = null;
+        },
         onSwap: next,
         onDone: () => {
           mix.current = null;
@@ -315,7 +321,7 @@ export function usePlayerEngine() {
           desk.set[to](flat);
           easing.current = easeSpeed(into);
         },
-        onFail: endMix,
+        onFail: () => endMix(true),
       }),
     };
   };
@@ -693,7 +699,7 @@ export function usePlayerEngine() {
         if (mix.current) return;
         const plan = showMix(now);
         if (plan && follows && mixer.current) {
-          if (now > entersAt(plan) - readyAhead) armMix(plan, follows);
+          if (now > plan.glide - readyAhead) armMix(plan, follows);
           return;
         }
         // A file knows its own length better than its tags do. A converted stream has none, so the tags it is.

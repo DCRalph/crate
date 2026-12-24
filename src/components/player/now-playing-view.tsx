@@ -10,13 +10,17 @@ import { create } from "zustand";
 import { Cover } from "~/components/library/cover";
 import { LikeButton } from "~/components/library/like-button";
 import { formatDuration } from "~/lib/format";
-import { director, noStructure, settings, visualisers } from "~/lib/visualisers";
+import { cuesOf } from "~/lib/automix/cues";
+import { comingUp, type MoveAhead } from "~/lib/automix/moment";
+import { director, hearing, noStructure, settings, timeline, visualisers, withMix } from "~/lib/visualisers";
 import type { Scene } from "~/lib/visualisers/engine";
 import { cn } from "~/lib/utils";
 import type { WebTrack } from "~/server/api/routers/library";
 import { useTRPC } from "~/trpc/react";
+import { useDesk } from "./mix-desk";
 import { MixView } from "./mix-view";
 import { canMix } from "./mixer";
+import { MovesAhead } from "./moves-ahead";
 import { nowPlayingLayer } from "./now-playing-layer";
 import { sentLabel, usePlayback } from "./playback";
 import { PlayerScrubber } from "./scrubber";
@@ -490,7 +494,8 @@ function VisualiserPicker() {
  * A visualiser over the whole of Now playing, following the track's structure
  * (once the music model has listened to it; before that, the sound alone) and
  * what the engine's analyser hears. It draws each frame only while the track
- * plays; paused, it shows where it is with one frame, and nothing loops.
+ * plays; paused, it shows where it is with one frame, and nothing loops. As a
+ * mix nears, it turns to the next track with it, over what the mix does next.
  */
 function Visual({ track, time, playing, onSeek, onPrevious, bar, position, listen }: ViewProps & Hearing) {
   const trpc = useTRPC();
@@ -499,8 +504,17 @@ function Visual({ track, time, playing, onSeek, onPrevious, bar, position, liste
   const visualiser = visualisers.find((v) => v.id === chosen) ?? visualisers[0]!;
   const values = useMemo(() => settings(visualiser), [visualiser]);
   const structure = useQuery(trpc.library.structure.queryOptions({ trackId: track.id }, { staleTime: Infinity }));
-  // One a track, made again once its structure arrives.
-  const lab = useMemo(() => director(structure.data ?? noStructure, track.duration), [structure.data, track.duration]);
+  // One a track, made again once its structure arrives. What is heard runs on from one to the next.
+  const [ear] = useState(hearing);
+  const lab = useMemo(() => director(structure.data ?? noStructure, track.duration, ear), [structure.data, track.duration, ear]);
+  const mix = useDesk((state) => state.mix);
+  const partner = mix && (mix.swapped ? mix.from : mix.to);
+  const partnerStructure = useQuery(trpc.library.structure.queryOptions({ trackId: partner?.id ?? 0 }, { enabled: partner !== null, staleTime: Infinity })).data;
+  const mixing = useMemo(
+    () => (mix && partner && partnerStructure ? { ...mix, cues: cuesOf(mix.plan), other: timeline(partnerStructure, partner.duration) } : null),
+    [mix, partner, partnerStructure],
+  );
+  const [moves, setMoves] = useState<MoveAhead[]>([]);
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const analyser = useRef<AnalyserNode | null>(null);
@@ -515,7 +529,13 @@ function Visual({ track, time, playing, onSeek, onPrevious, bar, position, liste
 
   /** One frame of the scene. False once there is nothing more to draw: paused. */
   const paint = useEffectEvent((scene: Scene<Record<string, number>>, dt: number) => {
-    scene.draw(lab.frame(position(), playing ? dt : 0, usePlayer.getState().link ? null : analyser.current), values);
+    const now = position();
+    const frame = lab.frame(now, playing ? dt : 0, usePlayer.getState().link ? null : analyser.current);
+    // The desk can be a moment behind the track that is playing.
+    const isMixing = mixing !== null && (mixing.swapped ? mixing.to : mixing.from).id === track.id;
+    scene.draw(isMixing ? withMix(frame, mixing, mixing.other) : frame, values);
+    const next = isMixing ? comingUp(mixing, mixing.cues, now) : [];
+    if (next.length !== moves.length || next.some((move, i) => move.key !== moves[i]!.key || move.when !== moves[i]!.when)) setMoves(next);
     return playing;
   });
 
@@ -565,6 +585,12 @@ function Visual({ track, time, playing, onSeek, onPrevious, bar, position, liste
       </div>
       <div className={controls}>{bar}</div>
       <span className="flex-1" />
+      {/* Stays when the keys step back: it is part of what is being watched. */}
+      {mix && moves.length ? (
+        <div className="@container mx-4 sm:mx-6 lg:mx-8">
+          <MovesAhead moves={moves} titles={{ out: mix.from.title, into: mix.to.title }} className="rounded-md bg-black/80 px-4 py-3" />
+        </div>
+      ) : null}
       {/* The track along the bottom, on a shade so it reads over anything drawn. */}
       <div className={cn("flex items-end gap-4 bg-linear-to-t from-black/70 to-transparent px-4 pt-16 pb-5 sm:px-6 lg:px-8", controls)}>
         <Cover key={track.id} type="track" id={track.id} size={160} glow={playing ? "lit" : true} className="size-16 shrink-0 max-sm:hidden" />

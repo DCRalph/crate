@@ -22,8 +22,12 @@ export type MixPlan = {
   swap: number;
   end: number;
   cue: number;
-  /** How fast the incoming track plays to match the outgoing one's tempo. */
+  /** How fast the incoming track plays against the outgoing one, for their beats to match. Seconds of one for a second of the other. */
   rate: number;
+  /** How fast the outgoing track itself plays through the mix. The two meet in the middle, so neither is far from its own tempo. */
+  speed: number;
+  /** When the outgoing track starts to move to `speed`. It is there by the time the incoming one starts (`entersAt`). */
+  glide: number;
   /** Seconds a beat of the outgoing track lasts. */
   beat: number;
   /** Whether the two keys are known to go together, so their melodies can be heard at once. */
@@ -32,8 +36,10 @@ export type MixPlan = {
   drums: boolean;
 };
 
-/** The furthest a track's speed is changed to match another: the reach of a turntable's pitch fader. */
-const pitchReach = 0.08;
+/** The furthest either track's speed is changed to meet the other, so tempos up to a quarter apart can be blended. */
+const reach = 0.12;
+/** Tempos closer than this are matched by the incoming track alone: shared out, each change would be too small for a browser to make. */
+const shareFrom = 0.01;
 /** Beats at this tempo or over go by fast enough that a blend takes twice as many. */
 const fastBpm = 155;
 /** Beats between places inside a long section where a phrase also starts. */
@@ -50,6 +56,10 @@ const dropSections: ReadonlySet<SectionType> = new Set(["drop", "fake-drop", "dr
 /** Turnarounds: they close a phrase, so none starts on them. */
 const fills: ReadonlySet<SectionType> = new Set(["pre-drop", "drop-break", "drive-break"]);
 const drumless: ReadonlySet<SectionType> = new Set(["breakdown", "build", "pre-drop"]);
+
+type OnAlbum = { albumId: number; discNumber: number | null; trackNumber: number | null };
+/** Whether a track follows another on their album. Played in order, an album is left as it was made. */
+export const isNextOnAlbum = (a: OnAlbum, b: OnAlbum) => a.albumId === b.albumId && a.discNumber === b.discNumber && a.trackNumber !== null && b.trackNumber === a.trackNumber + 1;
 
 /** Where a track can first and last be heard, in seconds. Files often end in silence that the beat grid counts on through. */
 export function heardFrom({ peaks, duration }: Pick<MixTrack, "peaks" | "duration">) {
@@ -110,11 +120,14 @@ function wayIn({ structure, ...track }: MixTrack) {
 const bpmOf = (beat: number) => 60 / beat;
 
 /** Seconds into the outgoing track at which the incoming one starts to play. */
-export const entersAt = (plan: MixPlan) => plan.swap - plan.cue / plan.rate;
+export const entersAt = (plan: Pick<MixPlan, "swap" | "cue" | "rate">) => plan.swap - plan.cue / plan.rate;
+
+/** Seconds a track takes to move between its own speed and `speed`: slowly enough to pass for the music, half a percent a second. */
+export const glideSeconds = (speed: number) => Math.min(24, Math.max(4, Math.abs(speed - 1) * 200));
 
 /**
  * Works out how to mix `from` into `to`, the way a DJ with two decks would:
- * match the tempo, bring the intro in under the end of the last drop or the
+ * meet in tempo, bring the intro in under the end of the last drop or the
  * outro, and hand over where a phrase starts in both. Every pair of phrase
  * starts is weighed by how much music it leaves out, how close the blend is
  * to its usual length and whether it lands on something in the next track.
@@ -133,8 +146,12 @@ export function planMix(from: MixTrack, to: MixTrack, { after = 0, exact = true 
   const clash = !!from.key && !!to.key && !harmonic;
 
   let best: { cost: number; plan: MixPlan } | null = null;
-  const consider = (cost: number, plan: MixPlan) => {
-    if (entersAt(plan) >= after && plan.start >= after && (!best || cost < best.cost)) best = { cost, plan };
+  const consider = (cost: number, plan: Omit<MixPlan, "glide">) => {
+    const enters = entersAt(plan);
+    const wanted = glideSeconds(plan.speed);
+    // Short of time the glide is a quicker one, but never a lurch.
+    const room = plan.speed === 1 ? 0 : wanted / 3;
+    if (enters - room >= after && plan.start >= after && (!best || cost < best.cost)) best = { cost, plan: { ...plan, glide: Math.max(after, enters - wanted) } };
   };
 
   if (exact && b.length) {
@@ -150,9 +167,10 @@ export function planMix(from: MixTrack, to: MixTrack, { after = 0, exact = true 
         const beat = evenBeat(a, last - lead, Math.min(last, a.length - 1));
         if (!beat) continue;
         const rate = (beatB * per) / beat;
-        if (Math.abs(rate - 1) > pitchReach) continue;
+        const speed = Math.abs(rate - 1) < shareFrom ? 1 : 1 / Math.sqrt(rate);
+        if (Math.max(speed, 1 / speed) - 1 > reach) continue;
 
-        const usual = (bpmOf(beat) >= fastBpm ? 64 : 32) / (clash ? 2 : 1);
+        const usual = (bpmOf(beat / speed) >= fastBpm ? 64 : 32) / (clash ? 2 : 1);
         // What is left of the outgoing track rings on without its bass, but not far into the next one's drop.
         const tail = Math.min(out.end - last, usual / 2, anchor === into.drop ? 8 : Math.max(8, (into.drop - anchor) / per));
         const lost = out.end - last - tail;
@@ -168,6 +186,7 @@ export function planMix(from: MixTrack, to: MixTrack, { after = 0, exact = true 
           end: swap + Math.max(1, tail) * beat,
           cue: b[anchor]!,
           rate,
+          speed,
           beat,
           harmonic,
           drums: !section || !drumless.has(section),
@@ -183,7 +202,7 @@ export function planMix(from: MixTrack, to: MixTrack, { after = 0, exact = true 
     if (!beat) continue;
     const swap = last < a.length ? a[last]! : a[a.length - 1]! + beat;
     const type = to.structure.sections?.[0]?.type;
-    consider(out.end - last, { kind: "cut", start: swap - cutBeats * beat, swap, end: swap + beat, cue: into.from, rate: 1, beat, harmonic, drums: !!type && !drumless.has(type) });
+    consider(out.end - last, { kind: "cut", start: swap - cutBeats * beat, swap, end: swap + beat, cue: into.from, rate: 1, speed: 1, beat, harmonic, drums: !!type && !drumless.has(type) });
   }
   return best ? (best as { plan: MixPlan }).plan : null;
 }
