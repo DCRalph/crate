@@ -1,32 +1,51 @@
 import "server-only";
 import { and, asc, between, desc, eq, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
 
+import { groupGenres } from "~/lib/browse";
 import { inScope, type Scope } from "~/server/access";
 import { db } from "~/server/db";
 import { album, annotation, artist, library, playlist, track } from "~/server/db/app-schema";
+import { artistKey } from "~/server/library/artists";
 import { coverFile } from "~/server/library/cover";
+import { readLyrics } from "~/server/library/lyrics";
 import { readPlayQueue, savePlayQueue } from "~/server/library/play-queue";
 import {
+  albumPlays,
+  albumsHolding,
   albumsWith,
   annotate,
   findTrackFile,
   canEditPlaylist,
+  genreUses,
   getPlaylist,
   listAlbums,
   listAlbumsByPlays,
   listArtists,
-  listGenres,
   listMostPlayed,
   listPlaylists,
+  listSimilar,
+  listSounds,
   listStarred,
+  listTopTracks,
   listTracks,
+  playedSince,
   search,
+  trackDetails,
+  tracksInGenre,
+  type AlbumRow,
+  type TrackFile,
+  type PlaylistRow,
+  type Plays,
+  type TrackRow,
 } from "~/server/library/queries";
 import { scanProgress } from "~/server/library/scanner";
+import { mostAlike, sonicPath, type SonicMatch, type Sound } from "~/server/library/sonic";
 import { recordPlay } from "~/server/logs";
+import { clientInfo, conversionFromParams, decideForClient } from "~/server/media/client-decision";
 import { fileResponse } from "~/server/media/stream";
 import { decideStream } from "~/server/media/transcode";
 import { convertedResponse } from "~/server/media/transcode-cache";
+import { heardEnough, notePlaying, noteStopped, noteStream, nowPlaying, playStates } from "~/server/now-playing";
 import { AudienceError, setAudience } from "~/server/playlists/audience";
 import { namedByFolder, withoutFolderName } from "~/server/playlists/folders";
 import { assertTracksEditable, createPlaylist, deletePlaylist, PlaylistError, updatePlaylist } from "~/server/playlists/mutations";
@@ -45,6 +64,7 @@ import {
   toMostPlayedPlaylist,
   toPlaylist,
   toSong,
+  toStructuredLyrics,
   toUser,
 } from "./shapes";
 
@@ -58,8 +78,9 @@ export class Params {
     if (value === null || value === "") throw new SubsonicError(10, `Required parameter is missing: ${name}`);
     return value;
   }
+  /** A whole number. Undefined when it is missing, blank or no number. */
   int(name: string) {
-    const value = Number(this.values.get(name) ?? NaN);
+    const value = Number(this.values.get(name) || NaN);
     return Number.isFinite(value) ? Math.trunc(value) : undefined;
   }
   /** A count or offset: never negative, never above `max`. */
@@ -82,13 +103,22 @@ export type Context = {
 
 type Handler = (ctx: Context) => Promise<Payload | Response>;
 
-/** What each user's clients last reported playing. In memory: it only matters for a few minutes. */
-const nowPlaying = new Map<string, { userId: string; username: string; client: string | null; trackId: number; at: number }>();
+/** Who is playing, for the shared list of what everyone's apps are on (`now-playing.ts`). */
+const playerOf = ({ scope, client }: Context) => ({ userId: scope.user.id, username: scope.user.username, client });
 
-function noteNowPlaying(ctx: Context, trackId: number) {
-  const { user } = ctx.scope;
-  nowPlaying.set(`${user.id}\0${ctx.client}`, { userId: user.id, username: user.username, client: ctx.client, trackId, at: Date.now() });
+/** Rows as Subsonic songs, with this person's plays and what analysis heard of each. */
+async function songs(scope: Scope, rows: TrackRow[]) {
+  const details = await trackDetails(scope, rows.map((row) => row.id));
+  return rows.map((row) => toSong(scope, row, details.get(row.id)));
 }
+
+/** Album rows with this person's plays, as `shape` (`toAlbum` or `toAlbumFolder`) shows them. */
+async function albumsAs<T>(shape: (row: AlbumRow, plays?: Plays) => T, scope: Scope, rows: AlbumRow[]) {
+  const plays = await albumPlays(scope, rows.map((row) => row.id));
+  return rows.map((row) => shape(row, plays.get(row.id)));
+}
+
+const playlistFor = (scope: Scope) => (row: PlaylistRow) => toPlaylist(row, canEditPlaylist(scope, row));
 
 /** Maps playlist write failures onto Subsonic's errors. */
 async function playlistWrite<T>(work: () => Promise<T>) {
@@ -100,13 +130,6 @@ async function playlistWrite<T>(work: () => Promise<T>) {
   }
 }
 
-/**
- * Applies Subsonic's `public` flag, which reads true when everyone can listen
- * (see `toPlaylist`): true makes everyone the playlist's own setting, false
- * makes it the owner's alone. A flag that already matches is left alone, so a
- * client that sends it back with every change doesn't undo a folder's setting
- * or a list of chosen people.
- */
 /**
  * What Subsonic's `public` flag asks of a playlist, worked out before anything
  * is written: nothing, or a change to Everyone (widening) or Only me
@@ -168,12 +191,12 @@ async function playlistPayload(ctx: Context, id: number) {
   const found = await getPlaylist(ctx.scope, id);
   if (!found) throw new SubsonicError(70, "Playlist not found.");
   const [named] = await namedByFolder([found]);
-  return { playlist: { ...toPlaylist(named!), entry: found.tracks.map(toSong) } };
+  return { playlist: { ...playlistFor(ctx.scope)(named!), entry: await songs(ctx.scope, found.tracks) } };
 }
 
 async function mostPlayedPayload({ scope }: Context) {
   const tracks = await listMostPlayed(scope, mostPlayed.range);
-  return { playlist: { ...toMostPlayedPlaylist(scope, tracks), entry: tracks.map(toSong) } };
+  return { playlist: { ...toMostPlayedPlaylist(scope, tracks), entry: await songs(scope, tracks) } };
 }
 
 /** The playlist a write names. Most played follows the caller's plays, so nothing can be written to it. */
@@ -182,14 +205,15 @@ function writablePlaylistId(value: string) {
   return idOf(value, "playlist");
 }
 
-/** `musicFolderId` narrows a list to one library. Scope is applied on top, so it can't widen anything. */
-const inFolder = (ctx: Context, column: typeof album.libraryId | typeof track.libraryId) => {
-  const id = ctx.params.int("musicFolderId");
-  return id === undefined ? undefined : eq(column, id);
-};
+/** The caller's scope, narrowed to one of its libraries when the client sends `musicFolderId`. */
+function folderScope({ scope, params }: Context): Scope {
+  const id = params.int("musicFolderId");
+  return id === undefined ? scope : { ...scope, libraryIds: scope.libraryIds.filter((libraryId) => libraryId === id) };
+}
 
 async function albumList(ctx: Context) {
-  const { params, scope } = ctx;
+  const { params } = ctx;
+  const scope = folderScope(ctx);
   const type = params.required("type");
   const page = { limit: params.page("size", 10), offset: params.page("offset", 0, 1_000_000) };
   if (type === "recent" || type === "frequent") return listAlbumsByPlays(scope, type, page);
@@ -219,7 +243,7 @@ async function albumList(ctx: Context) {
       orderBy = [desc(annotation.rating), byName];
       break;
     case "byGenre":
-      where = eq(album.genre, params.required("genre"));
+      where = albumsHolding(await tracksInGenre(scope, params.required("genre")));
       orderBy = [byName];
       break;
     case "byYear": {
@@ -232,7 +256,8 @@ async function albumList(ctx: Context) {
     default:
       throw new SubsonicError(0, `Unknown list type: ${type}`);
   }
-  return listAlbums(scope, { where: and(where, inFolder(ctx, album.libraryId)), orderBy, ...page });
+  // Clients page through a whole library, so albums that tie need an order too, or a page can repeat one and miss another.
+  return listAlbums(scope, { where, orderBy: [...orderBy, asc(album.id)], ...page });
 }
 
 async function searchPayload(ctx: Context) {
@@ -243,7 +268,7 @@ async function searchPayload(ctx: Context) {
     limit: params.page(`${name}Count`, 20, 5000),
     offset: params.page(`${name}Offset`, 0, 10_000_000),
   });
-  return search(ctx.scope, query, { artists: page("artist"), albums: page("album"), tracks: page("song") });
+  return search(folderScope(ctx), query, { artists: page("artist"), albums: page("album"), tracks: page("song") });
 }
 
 /** star, unstar: ids can come as `id` (any type), `albumId` or `artistId`, each repeated. */
@@ -268,22 +293,80 @@ async function sendTrack(ctx: Context, mode: "stream" | "download") {
   if (!file) throw new SubsonicError(70, "Song not found.");
   ctx.log.trackId = id;
 
-  const source = openLibrarySource({
-    id: file.libraryId,
-    path: file.libraryPath,
-    sourceType: file.sourceType,
-    sourceConfig: file.sourceConfig,
-  });
+  const source = sourceOf(file);
 
   if (mode === "download") {
     if (!scope.downloadLibraryIds.has(file.libraryId)) throw new SubsonicError(50, "Downloads are turned off for this library.");
     return source.fileResponse(request, file, { downloadName: `${file.artistName} - ${file.title}.${file.suffix}` });
   }
 
-  noteNowPlaying(ctx, id);
+  noteStream(playerOf(ctx), id);
   const decision = decideStream(file, { format: params.get("format"), maxBitRate: params.int("maxBitRate") }, scope.maxBitRate);
   if (!decision.transcode) return source.fileResponse(request, file);
-  return convertedResponse(request, file, source, decision, params.int("timeOffset"));
+  return convertedResponse(request, file, source, decision, {
+    offsetSeconds: params.int("timeOffset"),
+    waitMs: params.bool("estimateContentLength") ? NEEDS_LENGTH_MS : LIKES_LENGTH_MS,
+  });
+}
+
+/**
+ * How long a stream waits for its whole conversion, so it has a length and can
+ * seek and resume, before it is sent as it is made: longer for a client that
+ * asks for the length than for one that may be waiting to play. Most tracks
+ * take a second or two.
+ */
+const NEEDS_LENGTH_MS = 10_000;
+const LIKES_LENGTH_MS = 4_000;
+
+const sourceOf = (file: TrackFile) =>
+  openLibrarySource({ id: file.libraryId, path: file.libraryPath, sourceType: file.sourceType, sourceConfig: file.sourceConfig });
+
+/** The track that calls with a `mediaId` and a `mediaType` name. There are no podcasts here to be the other type. */
+function mediaTrackId(params: Params) {
+  const id = params.required("mediaId");
+  if (params.required("mediaType") !== "song") throw new SubsonicError(70, "Only songs can be played here.");
+  return idOf(id, "track");
+}
+
+/** The file `mediaId` names, for the `transcoding` calls. */
+async function mediaFile(ctx: Context) {
+  const id = mediaTrackId(ctx.params);
+  const file = await findTrackFile(ctx.scope, id);
+  if (!file) throw new SubsonicError(70, "Song not found.");
+  ctx.log.trackId = id;
+  return file;
+}
+
+/** Tracks and how alike each is, as the `sonicSimilarity` calls list them. */
+async function sonicMatches(scope: Scope, matches: SonicMatch[]) {
+  const rows = matches.length ? await listTracks(scope, { where: inArray(track.id, matches.map((match) => match.id)) }) : [];
+  const entries = new Map((await songs(scope, rows)).map((song, i) => [rows[i]!.id, song]));
+  return { sonicMatch: matches.flatMap(({ id, similarity }) => (entries.has(id) ? { entry: entries.get(id), similarity } : [])) };
+}
+
+/** The sound of the track that parameter `name` holds. */
+function soundIn(sounds: Sound[], params: Params, name: string) {
+  const id = idOf(params.required(name), "track");
+  const found = sounds.find((sound) => sound.id === id);
+  if (!found) throw new SubsonicError(70, "Song not found.");
+  return found;
+}
+
+/** A track's lyrics, or null when it has none, they can't be read, or it is out of scope. */
+async function lyricsOf(scope: Scope, trackId: number) {
+  const file = await findTrackFile(scope, trackId);
+  if (!file) return null;
+  return readLyrics(sourceOf(file), file).catch((error: unknown) => {
+    console.warn(`[lyrics] could not read ${file.path}:`, error);
+    return null;
+  });
+}
+
+/** Songs to carry on with after the track, album or artist that `id` names. */
+async function similarSongs({ scope, params }: Context) {
+  const from = parseId(params.required("id"));
+  if (from.type === "playlist") throw new SubsonicError(70);
+  return songs(scope, await listSimilar(scope, { type: from.type, id: from.id }, params.page("count", 50)));
 }
 
 const empty = (key: string) => async () => ({ [key]: {} });
@@ -312,11 +395,12 @@ export const handlers: Record<string, Handler> = {
   },
 
   getArtists: async (ctx) => {
-    const artists = await listArtists(ctx.scope, { where: inFolder(ctx, album.libraryId) });
+    const artists = await listArtists(folderScope(ctx));
     return { artists: { ignoredArticles, index: toIndexes(artists.map(toArtist)) } };
   },
+  // Always as changed just now: what someone may see also changes with their access, which nothing dates.
   getIndexes: async (ctx) => {
-    const artists = await listArtists(ctx.scope, { where: inFolder(ctx, album.libraryId) });
+    const artists = await listArtists(folderScope(ctx));
     return { indexes: { ignoredArticles, lastModified: Date.now(), index: toIndexes(artists.map(toArtist)) } };
   },
 
@@ -326,21 +410,21 @@ export const handlers: Record<string, Handler> = {
     if (!found) throw new SubsonicError(70, "Artist not found.");
     // Every album the artist is on, so someone only ever credited beside others still has albums.
     const albums = await listAlbums(scope, { where: albumsWith(id), orderBy: [asc(album.year), asc(album.name)], limit: 2000 });
-    return { artist: { ...toArtist(found), album: albums.map(toAlbum) } };
+    return { artist: { ...toArtist(found), album: await albumsAs(toAlbum, scope, albums) } };
   },
 
   getAlbum: async ({ scope, params }) => {
     const id = idOf(params.required("id"), "album");
     const [found] = await listAlbums(scope, { where: eq(album.id, id) });
     if (!found) throw new SubsonicError(70, "Album not found.");
-    const songs = await listTracks(scope, { where: eq(track.albumId, id), limit: 5000 });
-    return { album: { ...toAlbum(found), song: songs.map(toSong) } };
+    const [[shown], tracks] = await Promise.all([albumsAs(toAlbum, scope, [found]), listTracks(scope, { where: eq(track.albumId, id), limit: 5000 })]);
+    return { album: { ...shown, song: await songs(scope, tracks) } };
   },
 
   getSong: async ({ scope, params }) => {
     const [found] = await listTracks(scope, { where: eq(track.id, idOf(params.required("id"), "track")) });
     if (!found) throw new SubsonicError(70, "Song not found.");
-    return { song: toSong(found) };
+    return { song: (await songs(scope, [found]))[0] };
   },
 
   // Folder browsing is laid out from tags: artists hold albums, albums hold songs.
@@ -350,85 +434,95 @@ export const handlers: Record<string, Handler> = {
       const [found] = await listArtists(scope, { where: eq(artist.id, target.id) });
       if (!found) throw new SubsonicError(70, "Folder not found.");
       const albums = await listAlbums(scope, { where: albumsWith(target.id), orderBy: [asc(album.year), asc(album.name)], limit: 2000 });
-      return { directory: { id: `ar-${found.id}`, name: found.name, child: albums.map(toAlbumFolder) } };
+      return { directory: { id: `ar-${found.id}`, name: found.name, child: await albumsAs(toAlbumFolder, scope, albums) } };
     }
     if (target.type === "album") {
       const [found] = await listAlbums(scope, { where: eq(album.id, target.id) });
       if (!found) throw new SubsonicError(70, "Folder not found.");
-      const songs = await listTracks(scope, { where: eq(track.albumId, target.id), limit: 5000 });
-      return { directory: { id: `al-${found.id}`, parent: `ar-${found.artistId}`, name: found.name, child: songs.map(toSong) } };
+      const tracks = await listTracks(scope, { where: eq(track.albumId, target.id), limit: 5000 });
+      return { directory: { id: `al-${found.id}`, parent: `ar-${found.artistId}`, name: found.name, child: await songs(scope, tracks) } };
     }
     throw new SubsonicError(70, "Folder not found.");
   },
 
+  // Spellings of one genre are one genre here and in the lists by genre, as on the website.
   getGenres: async ({ scope }) => ({
-    genres: { genre: (await listGenres(scope)).map((row) => ({ value: row.name, songCount: row.trackCount, albumCount: row.albumCount })) },
+    genres: { genre: groupGenres(await genreUses(scope)).map((row) => ({ value: row.name, songCount: row.trackCount, albumCount: row.albumCount })) },
   }),
 
-  getAlbumList: async (ctx) => ({ albumList: { album: (await albumList(ctx)).map(toAlbumFolder) } }),
-  getAlbumList2: async (ctx) => ({ albumList2: { album: (await albumList(ctx)).map(toAlbum) } }),
+  getAlbumList: async (ctx) => ({ albumList: { album: await albumsAs(toAlbumFolder, ctx.scope, await albumList(ctx)) } }),
+  getAlbumList2: async (ctx) => ({ albumList2: { album: await albumsAs(toAlbum, ctx.scope, await albumList(ctx)) } }),
 
   getRandomSongs: async (ctx) => {
     const { params } = ctx;
+    const scope = folderScope(ctx);
     const genre = params.get("genre");
     const from = params.int("fromYear");
     const to = params.int("toYear");
-    const songs = await listTracks(ctx.scope, {
+    const tracks = await listTracks(scope, {
       where: and(
-        genre ? eq(track.genre, genre) : undefined,
+        genre ? await tracksInGenre(scope, genre) : undefined,
         from === undefined ? undefined : sql`${track.year} >= ${from}`,
         to === undefined ? undefined : sql`${track.year} <= ${to}`,
-        inFolder(ctx, track.libraryId),
       ),
       orderBy: [sql`random()`],
       limit: params.page("size", 10),
     });
-    return { randomSongs: { song: songs.map(toSong) } };
+    return { randomSongs: { song: await songs(scope, tracks) } };
   },
 
   getSongsByGenre: async (ctx) => {
-    const songs = await listTracks(ctx.scope, {
-      where: and(eq(track.genre, ctx.params.required("genre")), inFolder(ctx, track.libraryId)),
+    const scope = folderScope(ctx);
+    const tracks = await listTracks(scope, {
+      where: await tracksInGenre(scope, ctx.params.required("genre")),
       orderBy: [asc(sql`lower(${track.title})`), asc(track.id)],
       limit: ctx.params.page("count", 10),
       offset: ctx.params.page("offset", 0, 10_000_000),
     });
-    return { songsByGenre: { song: songs.map(toSong) } };
+    return { songsByGenre: { song: await songs(scope, tracks) } };
   },
 
   getStarred: async (ctx) => {
-    const { artists, albums, tracks } = await listStarred(ctx.scope);
-    return { starred: { artist: artists.map(toArtist), album: albums.map(toAlbumFolder), song: tracks.map(toSong) } };
+    const scope = folderScope(ctx);
+    const { artists, albums, tracks } = await listStarred(scope);
+    return { starred: { artist: artists.map(toArtist), album: await albumsAs(toAlbumFolder, scope, albums), song: await songs(scope, tracks) } };
   },
   getStarred2: async (ctx) => {
-    const { artists, albums, tracks } = await listStarred(ctx.scope);
-    return { starred2: { artist: artists.map(toArtist), album: albums.map(toAlbum), song: tracks.map(toSong) } };
+    const scope = folderScope(ctx);
+    const { artists, albums, tracks } = await listStarred(scope);
+    return { starred2: { artist: artists.map(toArtist), album: await albumsAs(toAlbum, scope, albums), song: await songs(scope, tracks) } };
   },
 
   search2: async (ctx) => {
     const { artists, albums, tracks } = await searchPayload(ctx);
-    return { searchResult2: { artist: artists.map(toArtist), album: albums.map(toAlbumFolder), song: tracks.map(toSong) } };
+    return { searchResult2: { artist: artists.map(toArtist), album: await albumsAs(toAlbumFolder, ctx.scope, albums), song: await songs(ctx.scope, tracks) } };
   },
   search3: async (ctx) => {
     const { artists, albums, tracks } = await searchPayload(ctx);
-    return { searchResult3: { artist: artists.map(toArtist), album: albums.map(toAlbum), song: tracks.map(toSong) } };
+    return { searchResult3: { artist: artists.map(toArtist), album: await albumsAs(toAlbum, ctx.scope, albums), song: await songs(ctx.scope, tracks) } };
   },
 
   getNowPlaying: async ({ scope }) => {
-    const cutoff = Date.now() - 10 * 60_000;
-    for (const [key, entry] of nowPlaying) if (entry.at < cutoff) nowPlaying.delete(key);
-    const entries = [...nowPlaying.values()];
-    if (!entries.length) return { nowPlaying: {} };
+    const playing = nowPlaying();
     // Listed through the caller's scope, so nobody sees a track they can't reach.
-    const songs = new Map(
-      (await listTracks(scope, { where: inArray(track.id, entries.map((entry) => entry.trackId)) })).map((row) => [row.id, row]),
+    const rows = new Map(
+      (playing.length ? await listTracks(scope, { where: inArray(track.id, playing.map((entry) => entry.trackId)) }) : []).map((row) => [row.id, row]),
     );
     return {
       nowPlaying: {
-        entry: entries.flatMap((entry) => {
-          const song = songs.get(entry.trackId);
-          if (!song) return [];
-          return { ...toSong(song), username: entry.username, playerName: entry.client, minutesAgo: Math.floor((Date.now() - entry.at) / 60_000) };
+        entry: playing.flatMap(({ trackId, username, client, at, timeline }, playerId) => {
+          const row = rows.get(trackId);
+          if (!row) return [];
+          return {
+            ...toSong(scope, row),
+            username,
+            playerId,
+            playerName: client,
+            minutesAgo: Math.floor((Date.now() - at) / 60_000),
+            state: timeline?.state,
+            positionMs: timeline?.positionMs,
+            playbackRate: timeline?.rate,
+          };
         }),
       },
     };
@@ -437,7 +531,7 @@ export const handlers: Record<string, Handler> = {
   // Subsonic has no playlist folders, so a playlist's folders ride along in its name. Most played comes first.
   getPlaylists: async ({ scope }) => {
     const [playlists, top] = await Promise.all([listPlaylists(scope).then(namedByFolder), listMostPlayed(scope, mostPlayed.range)]);
-    return { playlists: { playlist: [toMostPlayedPlaylist(scope, top), ...playlists.map(toPlaylist)] } };
+    return { playlists: { playlist: [toMostPlayedPlaylist(scope, top), ...playlists.map(playlistFor(scope))] } };
   },
   // A smart playlist the caller can see is filled from its rules first, so rules about plays are up to date.
   getPlaylist: async (ctx) => {
@@ -492,6 +586,21 @@ export const handlers: Record<string, Handler> = {
   stream: (ctx) => sendTrack(ctx, "stream"),
   download: (ctx) => sendTrack(ctx, "download"),
 
+  // OpenSubsonic's `transcoding`: the client posts what it can play and is told what to ask for.
+  getTranscodeDecision: async (ctx) => {
+    const file = await mediaFile(ctx);
+    const client = clientInfo.safeParse(await ctx.request.json().catch(() => null));
+    if (!client.success) throw new SubsonicError(10, "POST what the app can play, as a ClientInfo in JSON.");
+    return { transcodeDecision: decideForClient(file, client.data, ctx.scope.maxBitRate) };
+  },
+  getTranscodeStream: async (ctx) => {
+    const file = await mediaFile(ctx);
+    const conversion = conversionFromParams(ctx.params.required("transcodeParams"), file, ctx.scope.maxBitRate);
+    if (!conversion) throw new SubsonicError(10, "transcodeParams must be as getTranscodeDecision gave them.");
+    noteStream(playerOf(ctx), file.id);
+    return convertedResponse(ctx.request, file, sourceOf(file), conversion, { offsetSeconds: ctx.params.int("offset"), waitMs: LIKES_LENGTH_MS });
+  },
+
   getCoverArt: async ({ scope, params, request }) => {
     const size = params.int("size") ?? null;
     const file = await coverFile(parseId(params.required("id")), size, scope);
@@ -516,7 +625,7 @@ export const handlers: Record<string, Handler> = {
     const times = params.all("time").map(Number);
     // submission=false is "now playing", not a finished play.
     if (params.get("submission") === "false") {
-      if (ids[0] !== undefined) noteNowPlaying(ctx, ids[0]);
+      if (ids[0] !== undefined) notePlaying(playerOf(ctx), ids[0]);
       return {};
     }
     const songs = new Map((await listTracks(scope, { where: inArray(track.id, ids.length ? ids : [0]) })).map((row) => [row.id, row]));
@@ -538,6 +647,38 @@ export const handlers: Record<string, Handler> = {
     return {};
   },
 
+  /**
+   * OpenSubsonic's `playbackReport`: where a client is in a track, each time
+   * that changes. A client that uses it leaves counting plays to the server,
+   * which counts one when the track stops past half way (`heardEnough`). A
+   * client that still sends `scrobble` says so with `ignoreScrobble`.
+   */
+  reportPlayback: async (ctx) => {
+    const { scope, params, client } = ctx;
+    const trackId = mediaTrackId(params);
+    const state = playStates.find((known) => known === params.required("state"));
+    const positionMs = Math.max(0, Number(params.required("positionMs")));
+    if (!state || !Number.isFinite(positionMs)) throw new SubsonicError(0, "state must be starting, playing, paused or stopped, and positionMs a number.");
+    const asked = Number(params.get("playbackRate"));
+    const rate = asked > 0 && asked < 100 ? asked : 1;
+    const [song] = await listTracks(scope, { where: eq(track.id, trackId) });
+    if (!song) throw new SubsonicError(70, "Song not found.");
+    ctx.log.trackId = trackId;
+
+    const durationMs = song.duration * 1000;
+    if (state !== "stopped") {
+      notePlaying(playerOf(ctx), trackId, { state, positionMs: Math.round(positionMs), rate, durationMs });
+      return {};
+    }
+    noteStopped(playerOf(ctx), trackId);
+    if (params.bool("ignoreScrobble") || !heardEnough(positionMs, durationMs)) return {};
+    // A stop sent again by a client that didn't hear back is the same play. Just short of the whole
+    // listen back, so a track on repeat counts each time.
+    if (await playedSince(scope, trackId, client, new Date(Date.now() - (positionMs / rate) * 0.9))) return {};
+    await recordPlay({ userId: scope.user.id, username: scope.user.username, trackId, title: song.title, artistName: song.artistName, client, ip: ctx.ip });
+    return {};
+  },
+
   getPlayQueue: async ({ scope }) => {
     const queue = await readPlayQueue(scope);
     if (!queue) return {};
@@ -548,7 +689,7 @@ export const handlers: Record<string, Handler> = {
         username: scope.user.username,
         changed: queue.changedAt.toISOString(),
         changedBy: queue.changedBy,
-        entry: queue.tracks.map(toSong),
+        entry: await songs(scope, queue.tracks),
       },
     };
   },
@@ -563,10 +704,70 @@ export const handlers: Record<string, Handler> = {
     return {};
   },
 
+  // OpenSubsonic's `indexBasedQueue`: the same saved queue, by place rather than by song.
+  getPlayQueueByIndex: async ({ scope }) => {
+    const queue = await readPlayQueue(scope);
+    if (!queue) return {};
+    return {
+      playQueueByIndex: {
+        currentIndex: queue.currentIndex ?? 0,
+        position: queue.positionMs,
+        username: scope.user.username,
+        changed: queue.changedAt.toISOString(),
+        changedBy: queue.changedBy ?? "",
+        entry: await songs(scope, queue.tracks),
+      },
+    };
+  },
+  savePlayQueueByIndex: async ({ scope, params, client }) => {
+    const trackIds = params.all("id").map((value) => idOf(value, "track"));
+    const currentIndex = params.int("currentIndex");
+    // Without songs it clears the queue, which has no place in it to name.
+    if (trackIds.length ? currentIndex === undefined || currentIndex < 0 || currentIndex >= trackIds.length : currentIndex !== undefined) {
+      throw new SubsonicError(10, "currentIndex must be a place in the queue.");
+    }
+    await savePlayQueue(scope, { trackIds, currentId: null, currentIndex, positionMs: Math.max(0, params.int("position") ?? 0) }, client);
+    return {};
+  },
+
   getScanStatus: async ({ scope }) => {
     const progress = scanProgress();
     const [total] = await db.select({ count: sql<number>`count(*)::int` }).from(track).where(inScope(track.libraryId, scope));
     return { scanStatus: { scanning: !!progress, count: total?.count ?? 0 } };
+  },
+
+  getTopSongs: async ({ scope, params }) => {
+    const id = params.get("id");
+    const [found] = await listArtists(scope, { where: id ? eq(artist.id, idOf(id, "artist")) : eq(artist.nameKey, artistKey(params.required("artist"))) });
+    return { topSongs: { song: found ? await songs(scope, await listTopTracks(scope, found.id, params.page("count", 50))) : [] } };
+  },
+  getSimilarSongs: async (ctx) => ({ similarSongs: { song: await similarSongs(ctx) } }),
+  getSimilarSongs2: async (ctx) => ({ similarSongs2: { song: await similarSongs(ctx) } }),
+
+  // OpenSubsonic's `sonicSimilarity`.
+  getSonicSimilarTracks: async ({ scope, params }) => {
+    const sounds = await listSounds(scope);
+    return sonicMatches(scope, mostAlike(soundIn(sounds, params, "id"), sounds, params.page("count", 10)));
+  },
+  findSonicPath: async ({ scope, params }) => {
+    const sounds = await listSounds(scope);
+    return sonicMatches(scope, sonicPath(soundIn(sounds, params, "startSongId"), soundIn(sounds, params, "endSongId"), sounds, params.page("count", 25, 100)));
+  },
+
+  getLyricsBySongId: async ({ scope, params }) => {
+    const [found] = await listTracks(scope, { where: eq(track.id, idOf(params.required("id"), "track")) });
+    if (!found) throw new SubsonicError(70, "Song not found.");
+    const lyrics = await lyricsOf(scope, found.id);
+    return { lyricsList: { structuredLyrics: lyrics ? [toStructuredLyrics(lyrics, found)] : [] } };
+  },
+  // The older call, by name, which only takes plain text.
+  getLyrics: async ({ scope, params }) => {
+    const [title, by] = [params.get("title"), params.get("artist")];
+    const [found] = title
+      ? await listTracks(scope, { where: and(eq(sql`lower(${track.title})`, title.toLowerCase()), by ? eq(sql`lower(${track.artistCredit})`, by.toLowerCase()) : undefined), limit: 1 })
+      : [];
+    const lyrics = found && (await lyricsOf(scope, found.id));
+    return { lyrics: lyrics ? { artist: found.artistName, title: found.title, value: lyrics.lines.map((line) => line.value).join("\n") } : { value: "" } };
   },
 
   // Asked for by most clients on every screen. Answered empty rather than
@@ -575,11 +776,6 @@ export const handlers: Record<string, Handler> = {
   getArtistInfo2: empty("artistInfo2"),
   getAlbumInfo: empty("albumInfo"),
   getAlbumInfo2: empty("albumInfo"),
-  getSimilarSongs: empty("similarSongs"),
-  getSimilarSongs2: empty("similarSongs2"),
-  getTopSongs: empty("topSongs"),
-  getLyrics: empty("lyrics"),
-  getLyricsBySongId: empty("lyricsList"),
   getBookmarks: empty("bookmarks"),
   getShares: empty("shares"),
   getPodcasts: empty("podcasts"),
@@ -593,5 +789,11 @@ export const openSubsonicExtensions = [
   { name: "formPost", versions: [1] },
   { name: "apiKeyAuthentication", versions: [1] },
   { name: "transcodeOffset", versions: [1] },
+  { name: "songLyrics", versions: [1] },
+  { name: "topSongsByArtistId", versions: [1] },
+  { name: "transcoding", versions: [1] },
+  { name: "playbackReport", versions: [1] },
+  { name: "indexBasedQueue", versions: [1] },
+  { name: "sonicSimilarity", versions: [1] },
 ];
 

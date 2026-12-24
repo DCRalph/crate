@@ -4,6 +4,7 @@ import { eq, inArray } from "drizzle-orm";
 import type { Scope } from "~/server/access";
 import { db } from "~/server/db";
 import { playQueue, track } from "~/server/db/app-schema";
+import { placeInQueue } from "./play-queue-place";
 import { listTracks, visibleTrackIds } from "./queries";
 
 // The play queue a person last saved, one per user, so that playback can move
@@ -13,20 +14,33 @@ import { listTracks, visibleTrackIds } from "./queries";
 
 /**
  * The saved queue, with the tracks the person can still see in the order they
- * were saved. Null when nothing is saved, or none of it is theirs to play now.
+ * were saved, and which of them was playing how far in (`placeInQueue`). Null
+ * when nothing is saved, or none of it is theirs to play now.
  */
 export async function readPlayQueue(scope: Scope) {
   const [saved] = await db.select().from(playQueue).where(eq(playQueue.userId, scope.user.id));
   if (!saved?.trackIds.length) return null;
   const rows = new Map((await listTracks(scope, { where: inArray(track.id, saved.trackIds), limit: 10_000 })).map((row) => [row.id, row]));
-  const tracks = saved.trackIds.flatMap((id) => rows.get(id) ?? []);
-  if (!tracks.length) return null;
-  return { tracks, currentId: saved.currentId, positionMs: saved.positionMs, changedBy: saved.changedBy, changedAt: saved.updatedAt };
+  const { trackIds, currentIndex, positionMs } = placeInQueue(saved, new Set(rows.keys()));
+  if (!trackIds.length) return null;
+  const tracks = trackIds.map((id) => rows.get(id)!);
+  return { tracks, currentId: currentIndex === null ? null : tracks[currentIndex]!.id, currentIndex, positionMs, changedBy: saved.changedBy, changedAt: saved.updatedAt };
 }
 
-/** Saves a queue as the person's one saved queue, and returns when. Tracks they can't see are left out. `client` names the device it came from. */
-export async function savePlayQueue(scope: Scope, queue: { trackIds: number[]; currentId: number | null; positionMs: number }, client: string | null) {
-  const values = { trackIds: await visibleTrackIds(scope, queue.trackIds), currentId: queue.currentId, positionMs: queue.positionMs, changedBy: client, updatedAt: new Date() };
+/**
+ * Saves a queue as the person's one saved queue, and returns when. Tracks they
+ * can't see are left out. `currentIndex` is for a client that knows which of a
+ * track's places in the queue is playing. `client` names the device it came from.
+ */
+export async function savePlayQueue(
+  scope: Scope,
+  queue: { trackIds: number[]; currentId: number | null; currentIndex?: number; positionMs: number },
+  client: string | null,
+) {
+  const placed = placeInQueue({ ...queue, currentIndex: queue.currentIndex ?? null }, new Set(await visibleTrackIds(scope, queue.trackIds)));
+  const { trackIds, currentIndex, positionMs } = placed;
+  const currentId = currentIndex === null ? null : trackIds[currentIndex]!;
+  const values = { trackIds, currentId, currentIndex, positionMs, changedBy: client, updatedAt: new Date() };
   await db
     .insert(playQueue)
     .values({ userId: scope.user.id, ...values })

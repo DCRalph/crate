@@ -1,8 +1,8 @@
 import { TRPCError } from "@trpc/server";
-import { and, asc, between, count, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, asc, between, count, desc, eq, isNotNull, sql } from "drizzle-orm";
 import { z } from "zod";
 
-import { firstRecording, genreKey, groupDecades, groupGenres } from "~/lib/browse";
+import { firstRecording, groupDecades, groupGenres } from "~/lib/browse";
 import { playRanges } from "~/lib/most-played";
 import { searchAllCap, searchKinds, type SearchKind } from "~/lib/search";
 import { inScope, type Scope } from "~/server/access";
@@ -11,11 +11,11 @@ import { album, annotation, annotationTypes, artist, track } from "~/server/db/a
 import { drawLabel, labelFor } from "~/server/library/label-cover";
 import {
   albumOrder,
+  albumsHolding,
   albumsWith,
   albumYears,
   annotate,
   countAlbums,
-  genreTags,
   genreUses,
   libraryFolders,
   listAlbums,
@@ -27,6 +27,7 @@ import {
   search,
   searchTotals,
   playCounts,
+  tracksInGenre,
   tracksWith,
   versionsFor,
   type TrackRow,
@@ -85,11 +86,10 @@ const browseFilter = z.object({
  * A decade goes by the album's year.
  */
 async function filterWhere(scope: Scope, { genre, decade }: z.infer<typeof browseFilter>) {
-  const spellings = genre === undefined ? undefined : (await genreTags(scope)).filter((tag) => genreKey(tag) === genreKey(genre));
-  const byGenre = spellings && (spellings.length ? inArray(track.genre, spellings) : sql`false`);
+  const byGenre = genre === undefined ? undefined : await tracksInGenre(scope, genre);
   const byDecade = decade === undefined ? undefined : between(album.year, decade, decade + 9);
   return {
-    albums: and(byGenre && inArray(album.id, db.select({ id: track.albumId }).from(track).where(byGenre)), byDecade),
+    albums: and(byGenre && albumsHolding(byGenre), byDecade),
     tracks: and(byGenre, byDecade),
   };
 }

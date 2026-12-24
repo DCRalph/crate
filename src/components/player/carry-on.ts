@@ -20,7 +20,7 @@ export type CarryOn = { tracks: WebTrack[]; index: number; seconds: number; devi
 export function carryOnOffer(saved: SavedQueue | null | undefined, here: Here): CarryOn | null {
   if (!saved?.tracks.length) return null;
   if (here.queuedAt !== null && saved.changedAt.getTime() <= here.queuedAt) return null;
-  const index = Math.max(0, saved.tracks.findIndex((track) => track.id === saved.currentId));
+  const index = saved.currentIndex ?? 0;
   const same =
     saved.tracks.length === here.queue.length &&
     saved.tracks.every((track, i) => track.id === here.queue[i]?.id) &&

@@ -1,9 +1,13 @@
+import type { Heard } from "~/server/library/analysis/quality";
+
 const aacRates = "aformat=sample_rates=48000|44100|32000|24000|22050|16000|12000|11025|8000";
 
 /**
  * Formats the server can transcode to, with what ffmpeg needs for each.
  * `maxBitRate` is the most each is encoded at, in kbps: MP3's own ceiling,
  * and what libopus takes for one channel (it refuses a mono file above that).
+ * `usualBitRate` is what a Subsonic client gets when it names a format and no
+ * bitrate, which most do to save a track for offline.
  * FLAC has none: it is lossless, so it has no bitrate to ask for, and is only
  * made while nothing limits the bitrate (`lossyUnder`).
  * MP3 and Opus bring a high sample rate down by themselves; AAC would keep
@@ -12,21 +16,26 @@ const aacRates = "aformat=sample_rates=48000|44100|32000|24000|22050|16000|12000
  * `m4a` is AAC in an MP4 file, which is what the iOS app asks for: it says
  * how long it is, seeks exactly, and carries the encoder's delay so tracks
  * still join with no gap. Its index goes at the front, which ffmpeg can only
- * write once the whole file is done, so it is never streamed as it is made;
- * it is made into a file first and kept (`transcode-cache.ts`).
+ * write once the whole file is done, so it is made into a file first and kept
+ * (`transcode-cache.ts`). Only one that starts part way in is streamed as it is
+ * made, in fragments (`transcodeArgs`).
  */
 export const transcodeFormats = {
-  mp3: { contentType: "audio/mpeg", maxBitRate: 320, toFile: false, args: ["-c:a", "libmp3lame", "-f", "mp3"] },
-  opus: { contentType: "audio/ogg", maxBitRate: 256, toFile: false, args: ["-c:a", "libopus", "-f", "ogg"] },
-  aac: { contentType: "audio/aac", maxBitRate: 320, toFile: false, args: ["-c:a", "aac", "-af", aacRates, "-f", "adts"] },
-  m4a: { contentType: "audio/mp4", maxBitRate: 320, toFile: true, args: ["-c:a", "aac", "-af", aacRates, "-movflags", "+faststart", "-f", "ipod"] },
-  flac: { contentType: "audio/flac", maxBitRate: null, toFile: false, args: ["-c:a", "flac", "-f", "flac"] },
+  mp3: { contentType: "audio/mpeg", maxBitRate: 320, usualBitRate: 320, toFile: false, args: ["-c:a", "libmp3lame", "-f", "mp3"] },
+  opus: { contentType: "audio/ogg", maxBitRate: 256, usualBitRate: 192, toFile: false, args: ["-c:a", "libopus", "-f", "ogg"] },
+  aac: { contentType: "audio/aac", maxBitRate: 320, usualBitRate: 192, toFile: false, args: ["-c:a", "aac", "-af", aacRates, "-f", "adts"] },
+  m4a: { contentType: "audio/mp4", maxBitRate: 320, usualBitRate: 192, toFile: true, args: ["-c:a", "aac", "-af", aacRates, "-f", "ipod"] },
+  flac: { contentType: "audio/flac", maxBitRate: null, usualBitRate: null, toFile: false, args: ["-c:a", "flac", "-f", "flac"] },
 } as const;
 
 export type TranscodeFormat = keyof typeof transcodeFormats;
 
-/** A conversion: to `format`, at `bitRate` kbps, or with no bitrate (null) when the format is lossless. */
-export type Conversion = { format: TranscodeFormat; bitRate: number | null };
+/**
+ * A conversion: to `format`, at `bitRate` kbps, or with no bitrate (null) when
+ * the format is lossless. `copy` moves AAC that is already right into another
+ * kind of file as it is, so it isn't encoded a second time.
+ */
+export type Conversion = { format: TranscodeFormat; bitRate: number | null; copy?: true };
 
 const isTranscodeFormat = (format: string): format is TranscodeFormat => Object.hasOwn(transcodeFormats, format);
 
@@ -40,14 +49,16 @@ export function transcodeArgs(
   input: string,
   options: Conversion & { offsetSeconds?: number; preInputArgs?: string[]; output?: string },
 ) {
+  const { args } = transcodeFormats[options.format];
   return [
     "-v", "error", "-nostdin",
     ...(options.preInputArgs ?? []),
     ...(options.offsetSeconds ? ["-ss", String(options.offsetSeconds)] : []),
     "-i", input,
     "-map", "0:a:0", "-vn",
-    ...(options.bitRate === null ? [] : ["-b:a", `${options.bitRate}k`]),
-    ...transcodeFormats[options.format].args,
+    ...(options.copy ? ["-c:a", "copy", ...args.slice(args.indexOf("-f"))] : [...(options.bitRate === null ? [] : ["-b:a", `${options.bitRate}k`]), ...args]),
+    // An MP4's index: at the front of a file, or a piece at a time down a pipe, which can't go back to write it.
+    ...(options.format !== "m4a" ? [] : options.output ? ["-movflags", "+faststart"] : ["-movflags", "+empty_moov+default_base_moof", "-frag_duration", "1000000"]),
     options.output ?? "pipe:1",
   ];
 }
@@ -55,7 +66,58 @@ export function transcodeArgs(
 /** What a track is sent as: the file on disk, or a conversion. */
 export type StreamDecision = { transcode: false } | ({ transcode: true } & Conversion);
 
-type Source = { suffix: string; bitRate: number | null };
+/** `heard` is what analysis heard in the file, when it has listened. */
+export type Source = { suffix: string; bitRate: number | null; heard?: Heard | null };
+
+const codecs: Record<string, string> = {
+  mp3: "mp3",
+  flac: "flac",
+  aac: "aac",
+  ogg: "vorbis",
+  oga: "vorbis",
+  opus: "opus",
+  wav: "pcm",
+  aiff: "pcm",
+  aif: "pcm",
+  wma: "wma",
+  ape: "ape",
+  wv: "wavpack",
+  dsf: "dsd",
+};
+const losslessCodecs = new Set(["flac", "alac", "pcm", "ape", "wavpack", "dsd"]);
+
+/**
+ * The codec inside a file. An MP4 holds AAC or Apple Lossless: AAC decodes to
+ * floats, which use all 32 bits, and Apple Lossless to 16 or 24. Before
+ * analysis has listened, its bitrate says.
+ */
+export function codecOf({ suffix, bitRate, heard }: Source) {
+  if (suffix !== "m4a" && suffix !== "m4b") return codecs[suffix] ?? suffix;
+  return (heard?.bits ? heard.bits <= 24 : (bitRate ?? 0) >= 500) ? "alac" : "aac";
+}
+
+export const isLosslessCodec = (codec: string) => losslessCodecs.has(codec);
+
+const ogg = { to: "opus", already: ["ogg", "oga", "opus"] } as const;
+const mp4 = { to: "m4a", already: ["m4a", "m4b"] } as const;
+
+/** What a Subsonic client may ask for by name: the format it gets, and the files that are that already. */
+const askable: Record<string, { to: TranscodeFormat; already: readonly string[] }> = {
+  mp3: { to: "mp3", already: ["mp3"] },
+  opus: { to: "opus", already: ["opus"] },
+  ogg,
+  oga: ogg,
+  aac: { to: "aac", already: ["aac"] },
+  m4a: mp4,
+  mp4,
+  flac: { to: "flac", already: ["flac"] },
+};
+
+/** The entry for a `format` as clients write it. Some name a preset of another server's, such as "opus_car" or "mp3_rg", which is its format here. */
+function askedFor(format: string | null | undefined) {
+  const name = format?.toLowerCase().split("_")[0];
+  return name && Object.hasOwn(askable, name) ? askable[name] : undefined;
+}
 
 /**
  * The bitrate to convert at, in kbps: `target`, but never above the source (a
@@ -72,34 +134,50 @@ const lossyUnder = (limit: number | null, format: TranscodeFormat, instead: Tran
   limit !== null && transcodeFormats[format].maxBitRate === null ? instead : format;
 
 /** The lowest of the limits that are set, in kbps, or null when none is. */
-function lowestLimit(...limits: (number | null | undefined)[]) {
+export function lowestLimit(...limits: (number | null | undefined)[]) {
   const set = limits.filter((limit): limit is number => !!limit && limit > 0);
   return set.length ? Math.min(...set) : null;
+}
+
+/**
+ * `source` converted for a client that asked for `format`, at no more than
+ * `limit` kbps, or at the format's usual bitrate with no limit. AAC within the
+ * limit is only moved into the other kind of file. FLAC is made only from a
+ * lossless file with no limit: from a lossy one it would be several times the
+ * size and sound the same, so that becomes MP3, or stays AAC. Both play even
+ * from a file a client has named .flac, which AAC in an MP4 doesn't.
+ */
+export function conversionTo(format: TranscodeFormat, source: Source, limit: number | null): Conversion {
+  const codec = codecOf(source);
+  const fits = limit === null || (source.bitRate !== null && source.bitRate <= limit);
+  const wanted = format !== "flac" || (limit === null && isLosslessCodec(codec)) ? format : codec === "aac" && fits ? "aac" : "mp3";
+  if (codec === "aac" && fits && (wanted === "aac" || wanted === "m4a")) return { format: wanted, bitRate: source.bitRate, copy: true };
+  return { format: wanted, bitRate: bitRateFor(wanted, limit ?? transcodeFormats[wanted].usualBitRate ?? 0, source) };
 }
 
 /**
  * Whether to send a track as it is on disk or transcode it. A track is
  * transcoded when the client asks for another format, or when it is above the
  * lower of the client's `maxBitRate` and the user's cap. `format=raw` is
- * honoured only when the user has no cap, so a cap can't be sidestepped.
+ * honoured only when the user has no cap, so a cap can't be sidestepped. An
+ * MP3 asked for as FLAC goes as it is: see `conversionTo`.
  */
 export function decideStream(
   source: Source,
   request: { format?: string | null; maxBitRate?: number | null },
   userCap: number | null,
 ): StreamDecision {
-  const cap = lowestLimit(request.maxBitRate, userCap);
-  const wanted = request.format?.toLowerCase();
+  if (request.format?.toLowerCase() === "raw" && !userCap) return { transcode: false };
 
-  if (wanted === "raw" && !userCap) return { transcode: false };
-
-  const overCap = cap !== null && (source.bitRate === null || source.bitRate > cap);
-  const otherFormat = wanted && isTranscodeFormat(wanted) && wanted !== source.suffix;
-  if (!overCap && !otherFormat) return { transcode: false };
+  const limit = lowestLimit(request.maxBitRate, userCap);
+  const withinLimit = limit === null || (source.bitRate !== null && source.bitRate <= limit);
+  const wanted = askedFor(request.format);
+  const codec = codecOf(source);
+  const already = !wanted || (wanted.already.includes(source.suffix) && codec !== "alac") || (wanted.to === "flac" && codec === "mp3");
+  if (withinLimit && already) return { transcode: false };
 
   // MP3 is what a Subsonic client that names no format can be relied on to play.
-  const format = lossyUnder(cap, wanted && isTranscodeFormat(wanted) ? wanted : "mp3", "mp3");
-  return { transcode: true, format, bitRate: bitRateFor(format, cap ?? 192, source) };
+  return { transcode: true, ...conversionTo(wanted?.to ?? "mp3", source, limit) };
 }
 
 /**

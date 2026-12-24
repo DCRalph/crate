@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 
 import type { Scope } from "~/server/access";
-import { mostPlayed, parseId, toMostPlayedPlaylist } from "./shapes";
+import type { TrackRow } from "~/server/library/queries";
+import { mostPlayed, parseId, toMostPlayedPlaylist, toSong } from "./shapes";
 import { SubsonicError } from "./respond";
 
 const scope: Scope = {
@@ -11,6 +12,29 @@ const scope: Scope = {
   downloadLibraryIds: new Set(),
   maxBitRate: null,
 };
+
+const row: TrackRow = {
+  id: 1, title: "One", albumId: 7, albumName: "Night Drive", albumArtistName: "Alpha", artistId: 2, artistName: "Alpha",
+  artists: [{ id: 2, name: "Alpha" }], trackNumber: 1, discNumber: null, year: null, genre: null, duration: 200, bitRate: 900, trackGain: null,
+  albumGain: null, trackPeak: null, albumPeak: null, bpm: null, key: null, size: 1, suffix: "flac", contentType: "audio/flac", relPath: "One.flac",
+  libraryId: 1, createdAt: new Date(0), starredAt: null, rating: null,
+};
+
+test("a song says what the caller's bitrate cap will turn it into", () => {
+  expect(toSong(scope, row)).not.toHaveProperty("transcodedSuffix");
+  expect(toSong({ ...scope, maxBitRate: 192 }, row)).toMatchObject({ suffix: "flac", transcodedSuffix: "mp3", transcodedContentType: "audio/mpeg" });
+  expect(toSong({ ...scope, maxBitRate: 192 }, { ...row, suffix: "mp3", bitRate: 128 })).not.toHaveProperty("transcodedSuffix");
+});
+
+test("a song shows its album's cover, unless it is by someone else", () => {
+  expect(toSong(scope, row).coverArt).toBe("al-7");
+  expect(toSong(scope, { ...row, albumArtistName: "Various Artists" }).coverArt).toBe("tr-1");
+});
+
+test("bit depth is the file's, and none for a lossy one", () => {
+  const heard = (bits: number) => toSong(scope, row, { plays: null, lastPlayedAt: null, heard: { sampleRate: 44100, channels: 2, bits, cutoff: null } }).bitDepth;
+  expect([14, 16, 20, 24, 32, 0].map(heard)).toEqual([16, 16, 24, 24, undefined, undefined]);
+});
 
 test("Most played's id is never a real playlist's", () => {
   expect(parseId("pl-12")).toEqual({ type: "playlist", id: 12 });

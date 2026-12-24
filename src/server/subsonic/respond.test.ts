@@ -12,6 +12,10 @@ test("`value` is the element's text, and text is escaped", () => {
   expect(toXml("song", { title: 'Say "Hi"' })).toBe('<song title="Say &quot;Hi&quot;"/>');
 });
 
+test("characters XML can't hold are dropped, so one bad tag doesn't break the response", () => {
+  expect(toXml("song", { title: "A\u0000\u0001B\u001F\tC" })).toBe('<song title="AB\tC"/>');
+});
+
 test("absent values are left out of both formats", async () => {
   expect(toXml("song", { id: "tr-1", year: null, genre: undefined })).toBe('<song id="tr-1"/>');
   const json = await subsonicResponse(new URLSearchParams("f=json"), { song: { id: "tr-1", year: null } }).json();

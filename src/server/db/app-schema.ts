@@ -449,6 +449,8 @@ export const playQueue = pgTable("play_queue", {
     .references(() => user.id, { onDelete: "cascade" }),
   trackIds: jsonb("track_ids").$type<number[]>().notNull(),
   currentId: integer("current_id"),
+  /** Which of `trackIds` is playing, from clients that say, since a track can be queued twice. The first of `currentId` when null. */
+  currentIndex: integer("current_index"),
   positionMs: bigint("position_ms", { mode: "number" }).default(0).notNull(),
   changedBy: text("changed_by"),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),

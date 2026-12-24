@@ -31,6 +31,18 @@ const nextConfig: NextConfig = {
           { key: "Referrer-Policy", value: "no-referrer" },
         ],
       },
+      {
+        // Subsonic apps built as web pages (and ones wrapped as mobile or desktop apps) call from an origin of
+        // their own. Every call carries its own credentials and cookies are never read, so any origin may.
+        source: "/rest/:path*",
+        headers: [
+          { key: "Access-Control-Allow-Origin", value: "*" },
+          { key: "Access-Control-Allow-Methods", value: "GET, POST, HEAD, OPTIONS" },
+          { key: "Access-Control-Allow-Headers", value: "*" },
+          { key: "Access-Control-Expose-Headers", value: "Accept-Ranges, Content-Disposition, Content-Length, Content-Range" },
+          { key: "Access-Control-Max-Age", value: "86400" },
+        ],
+      },
     ];
   },
 };

@@ -6,7 +6,7 @@ import { touchAppPassword, verifySubsonicLogin, type SubsonicCredentials } from 
 import { logAccess } from "~/server/logs";
 import { clientIp } from "~/server/request-origin";
 import { handlers, openSubsonicExtensions, Params, type Context } from "./handlers";
-import { SubsonicError, subsonicResponse, type Payload } from "./respond";
+import { httpStatuses, SubsonicError, subsonicResponse, type Payload } from "./respond";
 
 const MAX_FAILURES = 10;
 const FAILURE_WINDOW_MS = 5 * 60_000;
@@ -105,7 +105,8 @@ export async function handleSubsonic(request: Request, pathSegments: string[]): 
     user = login.user;
     void touchAppPassword(login.appPassword, { ip, client }).catch(() => {});
 
-    const handler = handlers[method];
+    // Its own keys only: "constructor" is no method.
+    const handler = Object.hasOwn(handlers, method) ? handlers[method] : undefined;
     if (!handler) throw new SubsonicError(0, `Not supported: ${method}`, 501);
     result = await handler({ scope: await scopeFor(login.user), params: new Params(params), request, client, ip, log });
   } catch (error) {
@@ -130,5 +131,7 @@ export async function handleSubsonic(request: Request, pathSegments: string[]): 
       durationMs: Date.now() - startedAt,
     });
   }
+  // The one call whose errors are plain HTTP, as its spec has it: its address goes straight to a player.
+  if (failed && method === "getTranscodeStream") return new Response(failed.message, { status: failed.httpStatus === 200 ? httpStatuses[failed.code] : failed.httpStatus });
   return result instanceof Response ? result : subsonicResponse(params, result);
 }

@@ -9,6 +9,7 @@ const savedAt = new Date("2026-12-07T10:00:00Z");
 const saved = (overrides: Partial<SavedQueue> = {}): SavedQueue => ({
   tracks,
   currentId: 2,
+  currentIndex: 1,
   positionMs: 134_000,
   changedBy: "iPhone",
   changedAt: savedAt,
@@ -39,7 +40,7 @@ describe("carryOnOffer", () => {
   });
 
   test("starts at the first track when the saved current track is gone", () => {
-    expect(carryOnOffer(saved({ currentId: 42 }), { queue: [], index: 0, queuedAt: null })?.index).toBe(0);
+    expect(carryOnOffer(saved({ currentId: null, currentIndex: null }), { queue: [], index: 0, queuedAt: null })?.index).toBe(0);
   });
 
   test("nothing saved, nothing offered", () => {

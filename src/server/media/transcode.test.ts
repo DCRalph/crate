@@ -31,6 +31,42 @@ test("another format is transcoded, never to a higher bitrate than the source", 
   expect(decideStream(mp3, { format: "mp3" }, null)).toEqual({ transcode: false });
 });
 
+test("a format with no bitrate gets the format's usual one", () => {
+  expect(decideStream(flac, { format: "mp3" }, null)).toEqual({ transcode: true, format: "mp3", bitRate: 320 });
+  expect(decideStream(flac, { format: "opus" }, null)).toMatchObject({ bitRate: 192 });
+});
+
+test("other names for a format, and other servers' presets, are that format", () => {
+  expect(decideStream(flac, { format: "mp4" }, null)).toMatchObject({ format: "m4a" });
+  expect(decideStream(flac, { format: "opus_car" }, null)).toMatchObject({ format: "opus" });
+  expect(decideStream(flac, { format: "MP3_RG" }, null)).toMatchObject({ format: "mp3" });
+  expect(decideStream(flac, { format: "ogg" }, null)).toMatchObject({ format: "opus" });
+  for (const suffix of ["ogg", "oga", "opus"]) expect(decideStream({ suffix, bitRate: 160 }, { format: "ogg" }, null)).toEqual({ transcode: false });
+  expect(decideStream(flac, { format: "constructor" }, null)).toEqual({ transcode: false });
+});
+
+test("nothing is made lossless out of a lossy file", () => {
+  expect(decideStream(mp3, { format: "flac" }, null)).toEqual({ transcode: false });
+  expect(decideStream({ suffix: "m4a", bitRate: 256 }, { format: "flac" }, null)).toEqual({ transcode: true, format: "aac", bitRate: 256, copy: true });
+  expect(decideStream({ suffix: "wma", bitRate: 192 }, { format: "flac" }, null)).toEqual({ transcode: true, format: "mp3", bitRate: 192 });
+  expect(decideStream({ suffix: "wav", bitRate: 1411 }, { format: "flac" }, null)).toEqual({ transcode: true, format: "flac", bitRate: null });
+});
+
+test("AAC is moved between kinds of file rather than encoded again, unless it is over the limit", () => {
+  const aac = { suffix: "m4a", bitRate: 256 };
+  expect(decideStream(aac, { format: "m4a" }, null)).toEqual({ transcode: false });
+  expect(decideStream(aac, { format: "aac" }, null)).toEqual({ transcode: true, format: "aac", bitRate: 256, copy: true });
+  expect(decideStream({ suffix: "aac", bitRate: 256 }, { format: "m4a" }, 320)).toMatchObject({ format: "m4a", copy: true });
+  expect(decideStream(aac, { format: "aac", maxBitRate: 128 }, null)).toEqual({ transcode: true, format: "aac", bitRate: 128 });
+});
+
+test("Apple Lossless in an .m4a isn't AAC: analysis tells them apart, and the bitrate until it has listened", () => {
+  const heard = { sampleRate: 44_100, channels: 2, cutoff: null };
+  expect(decideStream({ suffix: "m4a", bitRate: 420, heard: { ...heard, bits: 16 } }, { format: "m4a" }, null)).toEqual({ transcode: true, format: "m4a", bitRate: 192 });
+  expect(decideStream({ suffix: "m4a", bitRate: 900 }, { format: "aac" }, null)).toEqual({ transcode: true, format: "aac", bitRate: 192 });
+  expect(decideStream({ suffix: "m4a", bitRate: 520, heard: { ...heard, bits: 32 } }, { format: "m4a" }, null)).toEqual({ transcode: false });
+});
+
 test("an unknown source bitrate under a cap is transcoded to be safe", () => {
   expect(decideStream({ suffix: "wav", bitRate: null }, {}, 128)).toEqual({ transcode: true, format: "mp3", bitRate: 128 });
 });
@@ -156,4 +192,10 @@ test("ffmpeg takes the first audio stream, from the offset when there is one", (
   expect(transcodeArgs("/music/a.aiff", { format: "mp3", bitRate: 320 })).not.toContain("-ss");
   // Lossless has no bitrate to ask for.
   expect(transcodeArgs("/music/a.aiff", { format: "flac", bitRate: null })).not.toContain("-b:a");
+  // AAC that is right already is only moved.
+  const moved = transcodeArgs("/music/a.m4a", { format: "aac", bitRate: 256, copy: true }).join(" ");
+  expect(moved).toContain("-c:a copy -f adts pipe:1");
+  expect(moved).not.toContain("-b:a");
+  // An MP4 down a pipe is in fragments, since its index can't be written last and put first.
+  expect(transcodeArgs("/music/a.flac", { format: "m4a", bitRate: 192, offsetSeconds: 30 }).join(" ")).toContain("+empty_moov");
 });

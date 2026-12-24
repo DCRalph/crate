@@ -1,0 +1,1 @@
+ALTER TABLE "play_queue" ADD COLUMN "current_index" integer;
