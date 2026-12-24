@@ -18,6 +18,12 @@ export function momentOf({ plan, swapped }: MixState, now: number, next: number 
   return { outAt, intoAt, count: countdown(plan, cutShort ? Infinity : outAt) };
 }
 
+/** Minutes and seconds, "3:05". Not `~/lib/format`'s, which needs more of `Intl` than the iOS app has. */
+export function clock(seconds: number) {
+  const whole = Math.max(0, Math.round(seconds));
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+
 /** Furthest off a move is counted in beats. Before that it is told by the clock. */
 const countedBeats = 64;
 
@@ -30,13 +36,12 @@ export function movesAhead(cues: readonly Cue[], plan: MixPlan, outAt: number, m
   const underWay = left.filter(({ beats }) => beats === 0);
   const ahead = left.filter(({ beats }) => beats > 0).slice(0, Math.max(2, most - underWay.length));
   return [...underWay.slice(-(most - ahead.length)), ...ahead].map(({ cue, beats }) => {
-    const seconds = Math.max(0, Math.round((cue.from - outAt) / plan.speed));
     const counted = beats <= countedBeats;
     return {
       key: `${cue.deck}-${cue.knob}-${cue.from}`,
       deck: cue.deck,
       label: cue.label,
-      when: beats === 0 ? "Now" : counted ? `${beats}` : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`,
+      when: beats === 0 ? "Now" : counted ? `${beats}` : clock((cue.from - outAt) / plan.speed),
       unit: beats === 0 || !counted ? null : beats === 1 ? "beat" : "beats",
     };
   });

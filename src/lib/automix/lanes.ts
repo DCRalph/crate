@@ -4,7 +4,7 @@ import type { SectionType } from "~/lib/structure";
 export type LaneCue = { from: number; to: number; label: string };
 
 /** Pixels a second of music is wide: about four bars either side of now for house on a laptop. */
-const scale = 35;
+export const scale = 35;
 /** The least a bar of the waveform and the gap after it take, in pixels. */
 const pitch = 2;
 /** Heights in pixels: the strip of section names, the gap under it, and the gap between the decks. */

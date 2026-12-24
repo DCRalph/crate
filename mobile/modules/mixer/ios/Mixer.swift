@@ -80,8 +80,8 @@ final class Mixer {
     let eq = AVAudioUnitEQ(numberOfBands: 5)
     let fader = AVAudioMixerNode()
     var file: AVAudioFile?
-    /// The frame of the file that is the player's zero. Negative when silence was put before its start.
-    var origin: AVAudioFramePosition = 0
+    /// Where in the track the player's zero is, in seconds. Negative when silence was put before its start.
+    var origin = 0.0
     /// What has gone into the unit, in seconds of the track, when it had given out `output` samples. The player's own count is only good to start from: it rounds with every buffer, and in half a minute is a tenth of a beat out.
     private var clock: (output: AVAudioFramePosition, given: Double)?
     /// The player's count when it last started, and how long after that it takes to be right, in seconds.
@@ -110,8 +110,9 @@ final class Mixer {
       didSet { if steps != oldValue { pitch.rate = Float(steps / 512) } }
     }
 
-    var duration: Double { file.map { Double($0.length) / rate } ?? 0 }
-    var rate: Double { file?.processingFormat.sampleRate ?? 44100 }
+    var duration: Double { file.map { Double($0.length) / $0.processingFormat.sampleRate } ?? 0 }
+    /// What the deck runs at, whatever its file is in, and what its nodes count in.
+    var rate = 44100.0
 
     /// What the unit has been given, in seconds of the track, and when that was. Null while nothing is being rendered.
     func given() -> (seconds: Double, at: AVAudioTime)? {
@@ -122,7 +123,7 @@ final class Mixer {
         return (seconds, now)
       }
       guard let rendered = player.lastRenderTime, rendered.isSampleTimeValid || rendered.isHostTimeValid, let time = player.playerTime(forNodeTime: rendered), time.isSampleTimeValid, time.sampleTime >= 0 else { return nil }
-      let seconds = Double(origin + time.sampleTime) / rate
+      let seconds = origin + Double(time.sampleTime) / rate
       // As it starts the unit takes in more than it needs, so the count isn't one to go by yet.
       if began == nil { began = time.sampleTime }
       if Double(time.sampleTime - began!) > Deck.settling * rate { clock = (now.sampleTime, seconds) }
@@ -146,6 +147,8 @@ final class Mixer {
   private var limiter = Mixer.makeLimiter()
   /// Set for tests, where there is no hardware to say.
   private let offline: AVAudioFormat?
+  /// What both decks run in, whatever their files are in.
+  private var format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
 
   private var script: Script?
   private var isStarted = false
@@ -170,9 +173,11 @@ final class Mixer {
     AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_PeakLimiter, componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
   }
 
+  /// Connects everything, once and for good, in one format. The players bring each file to that by themselves: connecting them afresh in the file's own is an exception while the engine runs, which ends the app.
   private func build() {
     if let offline { try? engine.enableManualRenderingMode(.offline, format: offline, maximumFrameCount: 4096) }
-    let format = AVAudioFormat(standardFormatWithSampleRate: offline?.sampleRate ?? rate(), channels: 2)
+    let format = offline ?? Mixer.format(for: engine)
+    self.format = format
     engine.attach(sum)
     engine.attach(limiter)
     engine.connect(sum, to: limiter, format: format)
@@ -186,21 +191,16 @@ final class Mixer {
       }
       deck.eq.bands[1].bandwidth = 2.2
       for node in [deck.player, deck.pitch, deck.eq, deck.fader] as [AVAudioNode] { engine.attach(node) }
-      wire(deck, format: format)
-      engine.connect(deck.fader, to: sum, format: format)
+      let chain = [deck.player, deck.pitch, deck.eq, deck.fader, sum]
+      for (node, next) in zip(chain, chain.dropFirst()) { engine.connect(node, to: next, format: format) }
+      deck.rate = format.sampleRate
       turn(deck, .flat)
     }
   }
 
-  private func rate() -> Double {
+  private static func format(for engine: AVAudioEngine) -> AVAudioFormat {
     let hardware = engine.outputNode.outputFormat(forBus: 0).sampleRate
-    return hardware > 0 ? hardware : 48000
-  }
-
-  private func wire(_ deck: Deck, format: AVAudioFormat?) {
-    engine.connect(deck.player, to: deck.pitch, format: format)
-    engine.connect(deck.pitch, to: deck.eq, format: format)
-    engine.connect(deck.eq, to: deck.fader, format: format)
+    return AVAudioFormat(standardFormatWithSampleRate: hardware > 0 ? hardware : 48000, channels: 2)!
   }
 
   // MARK: The decks
@@ -210,7 +210,6 @@ final class Mixer {
     let deck = decks[slot]
     stop(deck)
     deck.file = file
-    if deck.player.outputFormat(forBus: 0) != file.processingFormat { wire(deck, format: file.processingFormat) }
     turn(deck, .flat)
     put(deck, at: 0)
     onEvent?(.status(slot, finished: false))
@@ -254,7 +253,11 @@ final class Mixer {
     let wasOn = deck.isOn
     stop(deck)
     put(deck, at: seconds)
-    if wasOn { start(deck) }
+    if wasOn {
+      // The system may have stopped it a moment ago, and not said so yet.
+      if !engine.isRunning { try? engine.start() }
+      start(deck)
+    }
     onEvent?(.status(slot, finished: false))
   }
 
@@ -288,7 +291,6 @@ final class Mixer {
   /// Everything afresh after the system took the engine down: other headphones, or its audio services started over (`rebuilding`). What was on plays on from where it was.
   func restart(rebuilding: Bool = false) throws {
     let was = decks
-    let isMixing = self.isMixing
     engine.stop()
     if rebuilding {
       engine = AVAudioEngine()
@@ -302,7 +304,6 @@ final class Mixer {
       build()
     }
     for (deck, old) in zip(decks, was) {
-      if rebuilding, let file = deck.file { wire(deck, format: file.processingFormat) }
       (deck.speed, deck.easing) = (old.speed, old.easing)
       turn(deck, old.channel)
     }
@@ -313,9 +314,11 @@ final class Mixer {
     for deck in going { start(deck) }
   }
 
+  /// Lets a deck go. With the engine stopped under it, it is only noted that it should be playing, for `restart` to see to: a player told to play then is an exception.
   private func start(_ deck: Deck) {
-    deck.player.play()
-    (deck.isOn, deck.isFresh) = (true, false)
+    let isRunning = engine.isRunning
+    if isRunning { deck.player.play() }
+    (deck.isOn, deck.isFresh) = (true, !isRunning)
   }
 
   /// Gives a deck its track again from where it was last heard, at the speed it had. In a mix the incoming one goes where the outgoing one has it.
@@ -338,7 +341,7 @@ final class Mixer {
       let since = AVAudioTime.seconds(forHostTime: mach_absolute_time()) - AVAudioTime.seconds(forHostTime: given.at.hostTime)
       if abs(since) < 0.2 { seconds += since * deck.speed }
     }
-    return min(max(seconds - Mixer.held(at: deck.speed), Double(deck.origin) / deck.rate), deck.duration)
+    return min(max(seconds - Mixer.held(at: deck.speed), deck.origin), deck.duration)
   }
 
   private func stop(_ deck: Deck) {
@@ -352,13 +355,12 @@ final class Mixer {
 
   /// Gives a stopped player its track from `seconds` in. Below zero there is that much silence first.
   private func put(_ deck: Deck, at seconds: Double) {
-    guard let file = deck.file else { return }
-    let rate = file.processingFormat.sampleRate
-    deck.origin = AVAudioFramePosition((seconds * rate).rounded())
-    deck.last = seconds
+    guard let file = deck.file, seconds.isFinite else { return }
+    (deck.origin, deck.last) = (seconds, seconds)
     (deck.isFinished, deck.isFresh) = (false, true)
-    let first = min(max(0, deck.origin), file.length)
-    if deck.origin < 0, let silence = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(-deck.origin)) {
+    let first = min(AVAudioFramePosition((max(0, seconds) * file.processingFormat.sampleRate).rounded()), file.length)
+    let quiet = AVAudioFrameCount((max(0, -seconds) * deck.rate).rounded())
+    if quiet > 0, let silence = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: quiet) {
       silence.frameLength = silence.frameCapacity
       deck.player.scheduleBuffer(silence, completionHandler: nil)
     }

@@ -3,7 +3,7 @@ import type { Structure } from "~/lib/structure";
 import type { countdown } from "./countdown";
 import { cuesOf, headedFor, type Cue } from "./cues";
 import type { LaneCue, LaneTrack } from "./lanes";
-import { momentOf, movesAhead, type MixState, type MoveAhead } from "./moment";
+import { clock, momentOf, movesAhead, type MixState, type MoveAhead } from "./moment";
 import { flat, movesAt, type Channel } from "./moves";
 import type { MixPlan } from "./plan";
 
@@ -47,6 +47,8 @@ export type Heard = {
   /** Where the current track is, and the other while a mix has it running, in seconds. */
   now: number;
   next: number | null;
+  /** How long the current track is, in seconds. */
+  duration: number;
   /** How fast the current track plays. */
   speed: number;
   /** Where the mixer's own knobs are, if there is one. */
@@ -58,16 +60,21 @@ export type Heard = {
 export function deskReader() {
   let before: { at: number; channels: readonly [Channel, Channel] }[] = [];
   let shown = nothingShown;
+  let planBefore: MixPlan | undefined;
   return ({ mix, cues, out, heard, time }: { mix: MixState | null; cues: readonly Cue[]; out: Slot; heard: Heard; /** In milliseconds. */ time: number }) => {
     const plan = mix?.plan;
     const moment = mix && momentOf(mix, heard.now, heard.next);
-    const { outAt, intoAt } = moment ?? { outAt: heard.now, intoAt: 0 };
+    // With no mix the next track plays once this one ends, and until then is that long before its own start.
+    const { outAt, intoAt } = moment ?? { outAt: heard.now, intoAt: heard.now - heard.duration };
     const outSpeed = mix?.swapped ? mix.plan.speed : heard.speed;
     const planned = plan ? movesAt(plan, outAt) : { out: flat, into: silent };
     let channels: readonly [Channel, Channel] = out === 0 ? [planned.out, planned.into] : [planned.into, planned.out];
     // The mixer's own word for it once a mix is running: one cut short by hand doesn't go by the plan.
     if (heard.channels && mix && (mix.swapped || heard.next !== null)) channels = heard.channels;
 
+    // Another plan sets the knobs elsewhere, which isn't turning them.
+    if (plan !== planBefore) before = [];
+    planBefore = plan;
     const [then, sooner] = before;
     if (!sooner || time - sooner.at > litMs / 2) before = [sooner ?? { at: time, channels }, { at: time, channels }];
     const headed = (slot: Slot) => (knob: keyof Channel) => {
@@ -89,6 +96,8 @@ export function deskReader() {
       into: { at: intoAt, speed: (plan?.rate ?? 1) * outSpeed },
       /** Seconds until the change from one to the other. */
       swapIn: plan ? (plan.swap - outAt) / outSpeed : null,
+      /** What the next track's lane says until its start comes into sight. */
+      waiting: !plan ? `${clock(-intoAt)} until it plays` : moment?.count.until === "start" ? `${clock(moment.count.beats * plan.beat)} until it comes in` : null,
     };
   };
 }

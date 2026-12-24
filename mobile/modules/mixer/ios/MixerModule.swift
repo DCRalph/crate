@@ -80,31 +80,31 @@ public class MixerModule: Module {
     }
 
     Function("load") { (slot: Int, uri: URL) in
-      self.queue.async { self.load(slot, uri) }
+      self.run { self.load(slot, uri) }
     }
 
     Function("play") { (slot: Int) in
-      self.queue.async { self.play(slot) }
+      self.run { self.play(slot) }
     }
 
     Function("pause") { (slot: Int) in
-      self.queue.async {
+      self.run {
         self.interrupted = false
         self.pause(slot)
       }
     }
 
     Function("seek") { (slot: Int, seconds: Double) in
-      self.queue.async { self.mixer?.seek(slot, to: seconds) }
+      self.run { self.mixer?.seek(slot, to: seconds) }
     }
 
     Function("setVolume") { (slot: Int, volume: Double) in
-      self.queue.async { self.mixer?.setLevel(slot, Float(volume)) }
+      self.run { self.mixer?.setLevel(slot, Float(volume)) }
     }
 
     // Lets go of both tracks, for when the phone goes back to playing without a mixer.
     Function("empty") {
-      self.queue.async {
+      self.run {
         for slot in [0, 1] {
           self.loads[slot] += 1
           self.wanted[slot] = false
@@ -118,21 +118,21 @@ public class MixerModule: Module {
     }
 
     Function("arm") { (script: ScriptRecord) in
-      self.queue.async {
+      self.run {
         self.mixer?.arm(script.script)
         self.settle()
       }
     }
 
     Function("disarm") { (gently: Bool) in
-      self.queue.async {
+      self.run {
         self.mixer?.disarm(gently: gently)
         self.settle()
       }
     }
 
     Function("hurry") {
-      self.queue.async { self.mixer?.hurry() }
+      self.run { self.mixer?.hurry() }
     }
 
     // Both decks this moment, for drawing them: where, how fast and whether playing, then the ten knobs.
@@ -145,7 +145,7 @@ public class MixerModule: Module {
 
     // Whether what is played is kept for `heard`.
     Function("listen") { (on: Bool) in
-      self.queue.async {
+      self.run {
         self.isListening = on
         self.attend()
       }
@@ -157,7 +157,7 @@ public class MixerModule: Module {
     }
 
     Function("showTrack") { (slot: Int, track: ScreenRecord) in
-      self.queue.async {
+      self.run {
         self.active = slot
         DispatchQueue.main.async { self.screen.show(title: track.title, artist: track.artist, album: track.album) }
         self.updateScreen()
@@ -175,15 +175,37 @@ public class MixerModule: Module {
 
   // MARK: On the queue
 
+  /// Does something on the queue. What AVAudioEngine won't do it answers with an Objective-C exception, which Swift can't catch and which would end the app. Here it costs a moment's sound: a new engine takes over where the old one was.
+  private func run(_ act: @escaping () -> Void) {
+    queue.async { self.guarded(act) }
+  }
+
+  private func guarded(_ act: @escaping () -> Void) {
+    do {
+      try EXUtilities.catchException(act)
+    } catch {
+      NSLog("Mixer: %@", error.localizedDescription)
+      guard let mixer else { return }
+      ear.stop()
+      do {
+        try EXUtilities.catchException { self.restart(mixer, rebuilding: true) }
+      } catch {
+        // Not that either. The next track gets a mixer of its own.
+        self.mixer = nil
+        settle()
+      }
+    }
+  }
+
   private func ready() -> Mixer {
     if let mixer { return mixer }
     let mixer = Mixer()
-    mixer.ended = { [queue] work in queue.async(execute: work) }
+    mixer.ended = { [weak self] work in self?.run(work) }
     mixer.onEvent = { [weak self] event in self?.happened(event) }
     self.mixer = mixer
-    watch()
+    if observers.isEmpty { watch() }
     DispatchQueue.main.async {
-      self.screen.pressed = { [weak self] press in self?.queue.async { self?.pressed(press) } }
+      self.screen.pressed = { [weak self] press in self?.run { self?.pressed(press) } }
     }
     return mixer
   }
@@ -197,15 +219,22 @@ public class MixerModule: Module {
     mixer.unload(slot)
     // Finding the length of some files takes a while, which the other deck shouldn't wait for.
     files.async {
-      let file = try? AVAudioFile(forReading: uri)
-      self.queue.async {
+      let file = MixerModule.open(uri)
+      self.run {
         guard self.loads[slot] == load else { return }
         // One that can't be read is over before it began, and the queue moves on.
-        guard let file, file.length > 0 else { return self.tell(slot, finished: true) }
+        guard let file else { return self.tell(slot, finished: true) }
         mixer.load(slot, file)
         if self.wanted[slot] { self.play(slot) }
       }
     }
+  }
+
+  /// A track's file, or null if it can't be played. Some open and then can't be decoded, which a player would take for having played them, so the start is tried first.
+  private static func open(_ uri: URL) -> AVAudioFile? {
+    guard let file = try? AVAudioFile(forReading: uri), let start = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 4096) else { return nil }
+    try? file.read(into: start)
+    return start.frameLength > 0 ? file : nil
   }
 
   private func play(_ slot: Int) {
@@ -304,7 +333,7 @@ public class MixerModule: Module {
     timer.setEventHandler { [weak self] in
       guard let self, let mixer = self.mixer else { return }
       let now = CACurrentMediaTime()
-      mixer.tick(now - self.ticked)
+      self.guarded { mixer.tick(now - self.ticked) }
       self.ticked = now
       if now - self.told > 0.45, mixer.isPlaying(self.active) {
         self.told = now
@@ -319,7 +348,7 @@ public class MixerModule: Module {
   private func watch() {
     let center = NotificationCenter.default
     func on(_ name: Notification.Name, _ act: @escaping (Notification) -> Void) {
-      observers.append(center.addObserver(forName: name, object: nil, queue: nil) { [weak self] note in self?.queue.async { act(note) } })
+      observers.append(center.addObserver(forName: name, object: nil, queue: nil) { [weak self] note in self?.run { act(note) } })
     }
     on(AVAudioSession.interruptionNotification) { [weak self] note in
       guard let self, let mixer = self.mixer, let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }

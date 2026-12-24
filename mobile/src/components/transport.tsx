@@ -39,9 +39,10 @@ export function Transport({ withModes }: { withModes: boolean }) {
   );
 }
 
-/** Where the track is, as its waveform with the time either side. A finger along it moves through the track. */
-export function Seek({ track, bare }: { track: Track; bare: boolean }) {
-  const position = usePlayer((state) => state.position);
+/** Where the track is, as its waveform with the time either side. A finger along it moves through the track. `at` is where it is being moved to by something else, meanwhile. */
+export function Seek({ track, bare, at }: { track: Track; bare: boolean; at?: number | null }) {
+  const played = usePlayer((state) => state.position);
+  const position = at ?? played;
   const duration = usePlayer((state) => state.duration);
   const row = (
     <>

@@ -74,12 +74,12 @@ export function MixView({ track, time, playing, bar }: { track: WebTrack; time: 
     const look = useDesk.getState().look?.();
     if (!g || !look) return playing;
     const plan = mix?.plan;
-    const desk = read({ mix, cues, out, heard: { ...look, playing }, time: performance.now() });
+    const desk = read({ mix, cues, out, heard: { ...look, duration: track.duration, playing }, time: performance.now() });
     const laneOf = (slot: Slot): Lane | null => {
       const lane = (slot === 0 ? firstLane : secondLane)?.lane;
       if (!lane) return null;
       const deck = slot === out ? "out" : "into";
-      const waiting = deck === "into" && plan ? `Comes in at ${formatDuration(plan.start)}` : null;
+      const waiting = deck === "into" ? desk.waiting : null;
       return { track: lane, ...desk[deck], level: desk.channels[slot].fader, waiting, cues: moves[deck] };
     };
     colours.current ??= coloursOf(element);
