@@ -6,6 +6,7 @@ import { create } from "zustand";
 import { followDeck, type Following } from "~/lib/deck-follow";
 import { linkDeck, reportedQueue, type DeckOrder, type RackDeck, type RackNews } from "~/lib/deck-link";
 import { clientFor } from "./api";
+import { isHoldingLockScreen, watchLockScreen } from "./lock-screen";
 import { positionNow, usePlayer } from "./player";
 import { activeServer, useServers, type Server } from "./servers";
 import { useSettings } from "./settings";
@@ -132,16 +133,16 @@ const linkTo = (server: Server) =>
 
 /**
  * Keeps the phone on the rack of the server in use while the app is open or
- * playing. Otherwise iOS stops the app's code, so it leaves: its deck then
- * shows as asleep on the others, which can pick up from it but not control it.
- * With sharing turned off in Settings it isn't there at all, nor linked to
- * another device.
+ * playing, here or on the device it is linked to. Otherwise iOS stops the
+ * app's code, so it leaves: its deck then shows as asleep on the others, which
+ * can pick up from it but not control it. With sharing turned off in Settings
+ * it isn't there at all, nor linked to another device.
  */
 export function watchDecks() {
   let on: { server: Server; link: ReturnType<typeof linkDeck> } | null = null;
   const settle = () => {
     const server = activeServer();
-    const isHere = AppState.currentState === "active" || (usePlayer.getState().playing && !usePlayer.getState().link);
+    const isHere = AppState.currentState === "active" || (usePlayer.getState().playing && !usePlayer.getState().link) || isHoldingLockScreen();
     const shares = useSettings.getState().syncQueue;
     if (!shares) usePlayer.getState().unlink();
     const wanted = server && isHere && shares ? server : null;
@@ -154,6 +155,7 @@ export function watchDecks() {
   };
   settle();
   follow();
+  watchLockScreen(settle);
   // A linked deck's clock runs on that device, and is read off it here.
   setInterval(() => {
     const { link, playing, loading } = usePlayer.getState();

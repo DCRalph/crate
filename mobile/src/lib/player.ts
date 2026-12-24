@@ -7,7 +7,7 @@ import { clientFor, type Track } from "./api";
 import { sealedFile, useDownloads } from "./downloads";
 import { arrivesAs, coverSource, sealedRequest, streamUrl } from "./media";
 import { useNetwork } from "./network";
-import { onRemote, setRemoteEnabled } from "./remote";
+import { setRemoteEnabled } from "./remote";
 import { openSealed } from "./sealed";
 import { authHeaders, useServers, type Server } from "./servers";
 import { useSettings } from "./settings";
@@ -350,8 +350,6 @@ export const usePlayer = create<Player>()((set, get) => {
       return deck;
     };
     decks = [make(0), make(1)];
-    onRemote("onNext", () => get().next());
-    onRemote("onPrevious", () => get().previous());
     return decks;
   };
 
