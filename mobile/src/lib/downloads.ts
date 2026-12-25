@@ -1,11 +1,9 @@
 import { Directory, File, Paths } from "expo-file-system";
-import { downloadAsync, FileSystemSessionType } from "expo-file-system/legacy";
 import { create } from "zustand";
 
 import { clientFor, type Track } from "./api";
-import { arrivesAs, sealedRequest, sentAs } from "./media";
+import { arrivesAs, fetchSealed, sentAs } from "./media";
 import { useNetwork } from "./network";
-import { isSealed } from "./sealed";
 import { useServers, type Server } from "./servers";
 import { useSettings, type Quality } from "./settings";
 
@@ -59,7 +57,7 @@ type Downloads = {
 };
 
 /** A folder name for a server, from its id. Not a secret, only something safe to name a folder with. */
-const folderOf = (serverId: string) => {
+export const folderOf = (serverId: string) => {
   let hash = 5381;
   for (const char of serverId) hash = ((hash << 5) + hash + char.charCodeAt(0)) >>> 0;
   return hash.toString(16);
@@ -67,13 +65,21 @@ const folderOf = (serverId: string) => {
 const sealedDirectory = () => new Directory(Paths.document, "sealed");
 const shelfDirectory = (serverId: string) => new Directory(sealedDirectory(), folderOf(serverId));
 /** The sealed file for a track, whether or not it has arrived. */
-export const sealedFile = (serverId: string, trackId: number) => new File(shelfDirectory(serverId), `${trackId}.crt`);
+const sealedFile = (serverId: string, trackId: number) => new File(shelfDirectory(serverId), `${trackId}.crt`);
 /** Where a track's new copy arrives, beside the one it replaces. */
 const replacementFile = (serverId: string, trackId: number) => new File(shelfDirectory(serverId), `${trackId}.crt.arriving`);
 
-/** Whether a downloaded track would come out different at `quality`. One from before what it arrived as was kept counts as different unless it is the file as it is. */
-export const outdated = (entry: Download, quality: Quality) =>
-  entry.state === "downloaded" && (entry.sent ?? (entry.suffix === entry.track.suffix.toLowerCase() ? "original" : "unknown")) !== sentAs(entry.track, quality);
+/** What a downloaded track arrived as. For one from before that was kept: the file as it is, or something unknown. */
+const arrivedAs = (entry: Download) => entry.sent ?? (entry.suffix === entry.track.suffix.toLowerCase() ? "original" : "unknown");
+
+/** Whether a downloaded track would come out different at `quality`. */
+export const outdated = (entry: Download, quality: Quality) => entry.state === "downloaded" && arrivedAs(entry) !== sentAs(entry.track, quality);
+
+/** The copy of a track on the phone, once it has been downloaded. */
+export function downloadOf(serverId: string, trackId: number) {
+  const entry = useDownloads.getState().shelves[serverId]?.tracks[trackId];
+  return entry?.state === "downloaded" ? { sealed: sealedFile(serverId, trackId), sent: arrivedAs(entry), suffix: entry.suffix } : null;
+}
 
 const index = () => new File(Paths.document, "downloads.json");
 const write = (shelves: Downloads["shelves"]) => {
@@ -130,24 +136,15 @@ export const useDownloads = create<Downloads>()((set, get) => {
         const replacing = entry.state === "downloaded" && entry.replacing === "waiting";
         if (entry.state !== "waiting" && !replacing) continue;
         arriving++;
-        const { url, headers } = sealedRequest(server, entry.track, quality);
-        const sent = sentAs(entry.track, quality);
-        // The quality may have changed since the track was queued, so what it arrives as is settled now.
-        const expected = arrivesAs(entry.track, quality);
         const file = sealedFile(server.id, entry.track.id);
         // A new copy arrives beside the one it replaces, which plays until then.
         const into = replacing ? replacementFile(server.id, entry.track.id) : file;
         if (into.exists) into.delete();
-        mark(server.id, entry.track.id, replacing ? { replacing: "arriving" } : { state: "arriving", suffix: expected });
-        // The older download call is the one that can hand the transfer to the system to carry on in the background.
-        void downloadAsync(url, into.uri, { headers, sessionType: FileSystemSessionType.BACKGROUND })
-          .then((result) => {
-            // The server answers a refusal with a few words, which would be saved like anything else.
-            if (!isSealed(into)) throw new Error("Not sealed audio.");
-            // The server says what is inside: the account's cap may have made it convert a track the phone asked for as it is.
-            const header = Object.entries(result.headers).find(([name]) => name.toLowerCase() === "x-crate-suffix")?.[1];
+        mark(server.id, entry.track.id, replacing ? { replacing: "arriving" } : { state: "arriving" });
+        void fetchSealed(server, entry.track, quality, into, { background: true })
+          .then((arrived) => {
             if (replacing) into.moveSync(file, { overwrite: true });
-            mark(server.id, entry.track.id, { state: "downloaded", bytes: file.size, suffix: header ?? expected, sent, replacing: undefined });
+            mark(server.id, entry.track.id, { ...arrived, state: "downloaded", bytes: file.size, replacing: undefined });
           })
           .catch(() => {
             if (!replacing) return mark(server.id, entry.track.id, { state: "failed" });

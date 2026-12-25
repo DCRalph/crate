@@ -5,7 +5,7 @@ import { ActivityIndicator, Animated } from "react-native";
 import { useBottomSpace } from "@/components/bottom";
 import { Backdrop, Hero } from "@/components/hero";
 import { Screen } from "@/components/screen";
-import { useHeaderSpace, useScrollHeader } from "@/components/screen-header";
+import { useHeaderSpace, useScroll } from "@/components/screen-header";
 import { TrackList } from "@/components/track-list";
 import { Note } from "@/components/ui";
 import { useTRPC } from "@/lib/api";
@@ -19,14 +19,14 @@ export default function AlbumPage() {
   const album = useQuery(trpc.library.album.queryOptions({ id }));
   const data = album.data;
   const from = `album:${id}`;
-  const { scrollY, scrollProps } = useScrollHeader();
+  const { scroll, scrollProps } = useScroll();
   const top = useHeaderSpace();
   const bottom = useBottomSpace();
 
   return (
-    <Screen scrollY={scrollY} title={data?.name} titleAt={130} back>
+    <Screen scroll={scroll} title={data?.name} titleAt={130} back>
       <Animated.ScrollView {...scrollProps} contentContainerStyle={{ paddingTop: top, paddingHorizontal: space.lg, paddingBottom: bottom, gap: space.lg }}>
-        <Backdrop type="album" id={id} />
+        <Backdrop cover={{ type: "album", id }} />
         {data ? (
           <>
             <Hero

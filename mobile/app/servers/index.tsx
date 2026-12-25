@@ -4,7 +4,7 @@ import { Animated, Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Screen } from "@/components/screen";
-import { useHeaderSpace, useScrollHeader } from "@/components/screen-header";
+import { useHeaderSpace, useScroll } from "@/components/screen-header";
 import { Card, Key, Lamp, Note } from "@/components/ui";
 import { usePlayer } from "@/lib/player";
 import { useServers } from "@/lib/servers";
@@ -16,12 +16,12 @@ export default function Servers() {
   const palette = usePalette();
   const servers = useServers((state) => state.servers);
   const activeId = useServers((state) => state.activeId);
-  const { scrollY, scrollProps } = useScrollHeader();
+  const { scroll, scrollProps } = useScroll();
   const insets = useSafeAreaInsets();
   const top = useHeaderSpace();
 
   return (
-    <Screen scrollY={scrollY} title="Servers" back ground="cabinet">
+    <Screen scroll={scroll} title="Servers" back ground="cabinet">
       <Animated.ScrollView {...scrollProps} contentContainerStyle={{ paddingTop: top, paddingHorizontal: space.lg, paddingBottom: insets.bottom + space.xl, gap: space.lg }}>
         {servers.length ? (
           <Card>

@@ -7,7 +7,7 @@ import { Gesture, GestureDetector } from "react-native-gesture-handler";
 
 import { useBottomSpace } from "@/components/bottom";
 import { Screen } from "@/components/screen";
-import { useHeaderSpace, useScrollHeader } from "@/components/screen-header";
+import { useHeaderSpace, useScroll } from "@/components/screen-header";
 import { Card, Key, Note, SectionHeading } from "@/components/ui";
 import { useTRPC, type RouterOutputs } from "@/lib/api";
 import { rowNumber } from "@/lib/format";
@@ -23,12 +23,12 @@ export default function EditPlaylistPage() {
   const id = Number(useLocalSearchParams<{ id: string }>().id);
   const trpc = useTRPC();
   const playlist = useQuery(trpc.playlists.byId.queryOptions({ id }, { refetchOnMount: "always" }));
-  const { scrollY, scrollProps } = useScrollHeader();
+  const { scroll, scrollProps } = useScroll();
   const top = useHeaderSpace();
   const bottom = useBottomSpace();
 
   return (
-    <Screen scrollY={scrollY} title="Edit playlist" back>
+    <Screen scroll={scroll} title="Edit playlist" back>
       <Animated.ScrollView {...scrollProps} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingTop: top, paddingHorizontal: space.lg, paddingBottom: bottom, gap: space.lg }}>
         {/* The form copies the playlist once, so it waits for the server's answer rather than start from a remembered one that may be behind. */}
         {playlist.data && playlist.isFetchedAfterMount ? <Form playlist={playlist.data} /> : playlist.isError ? <Note>{playlist.error.message}</Note> : null}

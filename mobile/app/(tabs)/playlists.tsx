@@ -1,12 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
-import { ArrowDownToLine, Pin, Plus } from "lucide-react-native";
+import { ArrowDownToLine, Pin } from "lucide-react-native";
 import { Animated, Pressable, Text, View } from "react-native";
 
 import { useBottomSpace } from "@/components/bottom";
-import { GlassButton } from "@/components/glass";
 import { Screen } from "@/components/screen";
-import { useHeaderSpace, useScrollHeader } from "@/components/screen-header";
+import { useHeaderSpace, useScroll } from "@/components/screen-header";
 import { Card, Cover, Note } from "@/components/ui";
 import { useTRPC } from "@/lib/api";
 import { useDownloads } from "@/lib/downloads";
@@ -26,7 +25,7 @@ export default function Playlists() {
   const server = useActiveServer();
   const tree = useQuery(trpc.playlists.tree.queryOptions());
   const downloaded = useDownloads((state) => (server ? state.shelves[server.id]?.playlists : undefined));
-  const { scrollY, scrollProps } = useScrollHeader();
+  const { scroll, scrollProps } = useScroll();
   const top = useHeaderSpace();
   const bottom = useBottomSpace(true);
 
@@ -38,7 +37,7 @@ export default function Playlists() {
   const playlists = [...(tree.data?.playlists ?? [])].sort((a, b) => Number(!!b.pinnedAt) - Number(!!a.pinnedAt));
 
   return (
-    <Screen scrollY={scrollY} title="Playlists" search settings action={<GlassButton label="New playlist" icon={Plus} onPress={() => router.push("/playlist/new")} />}>
+    <Screen scroll={scroll} title="Playlists" search settings action={{ label: "New playlist", sign: "plus", onPress: () => router.push("/playlist/new") }}>
       <Animated.FlatList
         {...scrollProps}
         data={playlists}

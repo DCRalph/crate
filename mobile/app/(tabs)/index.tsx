@@ -4,13 +4,15 @@ import { useRouter } from "expo-router";
 import { Animated, RefreshControl, ScrollView, Text, View } from "react-native";
 
 import { useBottomSpace } from "@/components/bottom";
+import { RowLight } from "@/components/light";
 import { Screen } from "@/components/screen";
-import { useHeaderSpace, useScrollHeader } from "@/components/screen-header";
+import { useHeaderSpace, useScroll } from "@/components/screen-header";
 import { AlbumTile, PlaylistTile } from "@/components/tile";
 import { Card, Key, Note, SectionHeading } from "@/components/ui";
 import { useTRPC, type Album, type Playlist } from "@/lib/api";
 import { playAll } from "@/lib/cargo";
 import { formatDuration } from "@/lib/format";
+import type { CoverOf } from "@/lib/halo";
 import { useLayout } from "@/lib/layout";
 import { usePlayer } from "@/lib/player";
 import { rowLetters, tileCode, useSelectable, type RowLetter } from "@/lib/selection";
@@ -19,12 +21,13 @@ import { deck, font, ink, ink2, label, space } from "@/lib/theme";
 
 type Tile = { kind: "album"; album: Album } | { kind: "playlist"; playlist: Playlist };
 const ofAlbums = (albums: Album[]) => albums.map((album): Tile => ({ kind: "album", album }));
+const coverOf = (tile: Tile): CoverOf => (tile.kind === "album" ? { type: "album", id: tile.album.id } : { type: "playlist", id: tile.playlist.id, version: tile.playlist.coverKey });
 const ofPlaylists = (playlists: Playlist[]) => playlists.map((playlist): Tile => ({ kind: "playlist", playlist }));
 
 /**
  * One lettered row of tiles that scrolls sideways, and that a keyboard can
- * pick from ("B3" and Enter plays it). Room is left round it for the light the
- * tiles throw, which the row would otherwise cut off.
+ * pick from ("B3" and Enter plays it). It doesn't cut off what runs over its
+ * edges: the light the tiles throw.
  */
 function Row({ title, letter, tiles, onMore }: { title: string; letter: RowLetter; tiles: Tile[]; onMore?: () => void }) {
   const server = useActiveServer();
@@ -38,14 +41,19 @@ function Row({ title, letter, tiles, onMore }: { title: string; letter: RowLette
   );
   return (
     <View>
-      {/* Over the row, which reaches up behind it, so See all still takes a touch. */}
+      {/* Over the light of the row under it. */}
       <View style={{ paddingHorizontal: space.lg, zIndex: 1 }}>
         <SectionHeading title={title} letter={letter} onMore={onMore} />
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: -24 }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingTop: 24, paddingBottom: 30, gap: space.md }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ overflow: "visible" }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: 30, gap: space.md }}>
         {tiles.map((tile, index) => {
           const code = tileCode(letter, index);
-          return tile.kind === "album" ? <AlbumTile key={tile.album.id} album={tile.album} code={code} style={{ width }} /> : <PlaylistTile key={tile.playlist.id} playlist={tile.playlist} code={code} style={{ width }} />;
+          return (
+            <View key={coverOf(tile).id} style={{ width }}>
+              {index === 0 ? <RowLight covers={tiles.map(coverOf)} /> : null}
+              {tile.kind === "album" ? <AlbumTile album={tile.album} code={code} /> : <PlaylistTile playlist={tile.playlist} code={code} />}
+            </View>
+          );
         })}
       </ScrollView>
     </View>
@@ -99,7 +107,7 @@ export default function Home() {
     data?.added.length ? { key: "added", title: "Recently added", onMore: () => router.navigate("/albums"), tiles: ofAlbums(data.added) } : null,
     data?.frequent.length ? { key: "frequent", title: "Most played", onMore: () => router.push("/most-played"), tiles: ofAlbums(data.frequent) } : null,
   ].filter((row) => row !== null);
-  const { scrollY, scrollProps } = useScrollHeader();
+  const { scroll, scrollProps } = useScroll();
   const top = useHeaderSpace();
   const bottom = useBottomSpace(true);
   // Only a pull shows the spinner; the quiet refetches behind the page don't.
@@ -111,7 +119,7 @@ export default function Home() {
   };
 
   return (
-    <Screen scrollY={scrollY} title="Home" search settings>
+    <Screen scroll={scroll} title="Home" search settings>
       <Animated.ScrollView
         {...scrollProps}
         contentContainerStyle={{ paddingTop: top, paddingBottom: bottom, gap: space.md }}

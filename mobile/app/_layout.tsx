@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { BigShouldersDisplay_700Bold, BigShouldersDisplay_800ExtraBold } from "@expo-google-fonts/big-shoulders-display";
 import { Jost_400Regular, Jost_500Medium, Jost_600SemiBold } from "@expo-google-fonts/jost";
 import { useFonts } from "expo-font";
-import { DarkTheme, Stack, ThemeProvider, useSegments } from "expo-router";
+import { DarkTheme, Stack, ThemeProvider, useSegments, type NativeStackNavigationOptions } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { Appearance, AppState, View } from "react-native";
@@ -12,6 +12,7 @@ import { SafeAreaInsetsContext, SafeAreaProvider, useSafeAreaInsets } from "reac
 import { Caption, Console } from "@/components/console";
 import { Deck } from "@/components/deck";
 import { Ghost } from "@/components/drag";
+import { liquidGlass } from "@/components/glass";
 import { Rail } from "@/components/rail";
 import { Side } from "@/components/side";
 import { GlassWindow } from "@/components/window";
@@ -22,6 +23,7 @@ import { useDownloads } from "@/lib/downloads";
 import { useKeys } from "@/lib/keys";
 import { useLayout } from "@/lib/layout";
 import { watchNetwork } from "@/lib/network";
+import { loadRecent } from "@/lib/recent";
 import { usePlayer } from "@/lib/player";
 import { useActiveServer, useServers } from "@/lib/servers";
 import { useSettings } from "@/lib/settings";
@@ -50,6 +52,7 @@ export default function RootLayout() {
     watchNetwork();
     watchCar();
     useDownloads.getState().load();
+    loadRecent();
     // What the server has that this phone should know about: changes to downloaded playlists, and a queue from another device.
     const sync = () => {
       void useDownloads.getState().sync();
@@ -105,6 +108,16 @@ export default function RootLayout() {
   );
 }
 
+/** The system's bar over a page, with no ground and no title in its middle: `Screen` puts the islands on it. Before iOS 26, which has no glass to float them on, it lies on a blur. */
+const bar: NativeStackNavigationOptions = {
+  headerTransparent: true,
+  headerBlurEffect: liquidGlass ? undefined : "systemThinMaterial",
+  headerBackVisible: true,
+  headerBackButtonDisplayMode: "minimal",
+  // The name still goes to the system, for the menu a long press on Back opens.
+  headerTitle: () => <View />,
+};
+
 /** Nothing of the pane is under the status bar or the home indicator: the cabinet round it keeps clear of them. */
 const noInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 
@@ -133,21 +146,21 @@ function Frame() {
         {isWide ? <Rail /> : null}
         <GlassWindow key="pages" isSet={isWide} style={{ flex: 1, ...(isWide && { marginRight: 10, marginBottom: 10 }) }}>
           <SafeAreaInsetsContext.Provider value={isWide ? noInsets : insets}>
-            <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: glass } }}>
+            <Stack screenOptions={{ ...bar, contentStyle: { backgroundColor: glass } }}>
               <Stack.Screen name="(tabs)" />
               <Stack.Screen name="album/[id]" />
               <Stack.Screen name="playlist/[id]" />
               <Stack.Screen name="playlist/[id]/edit" />
-              <Stack.Screen name="playlist/new" options={{ presentation: "modal" }} />
-              <Stack.Screen name="playlist/add" options={{ presentation: "modal" }} />
-              <Stack.Screen name="now-playing" options={{ presentation: isWide ? "fullScreenModal" : "modal" }} />
-              <Stack.Screen name="decks" options={{ presentation: "modal" }} />
+              <Stack.Screen name="playlist/new" options={{ presentation: "modal", headerShown: false }} />
+              <Stack.Screen name="playlist/add" options={{ presentation: "modal", headerShown: false }} />
+              <Stack.Screen name="now-playing" options={{ presentation: isWide ? "fullScreenModal" : "modal", headerShown: false }} />
+              <Stack.Screen name="decks" options={{ presentation: "modal", headerShown: false }} />
               <Stack.Screen name="search" />
               <Stack.Screen name="most-played" />
               <Stack.Screen name="settings/index" />
               <Stack.Screen name="settings/quality" />
               <Stack.Screen name="servers/index" />
-              <Stack.Screen name="servers/add" options={{ presentation: "modal" }} />
+              <Stack.Screen name="servers/add" options={{ presentation: "modal", headerShown: false }} />
             </Stack>
           </SafeAreaInsetsContext.Provider>
         </GlassWindow>

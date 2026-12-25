@@ -4,7 +4,7 @@ import { Animated, Pressable, Text, View } from "react-native";
 
 import { useBottomSpace } from "@/components/bottom";
 import { Screen } from "@/components/screen";
-import { useHeaderSpace, useScrollHeader } from "@/components/screen-header";
+import { useHeaderSpace, useScroll } from "@/components/screen-header";
 import { Card, Cover, Lamp, Note } from "@/components/ui";
 import { progressOf, useDownloads } from "@/lib/downloads";
 import { count, formatBytes } from "@/lib/format";
@@ -24,12 +24,12 @@ export default function DownloadsPage() {
   const playlists = Object.values(shelf?.playlists ?? {}).sort((a, b) => a.name.localeCompare(b.name));
   const bytes = Object.values(shelf?.tracks ?? {}).reduce((sum, entry) => sum + entry.bytes, 0);
   const held = useDownloads((state) => state.held);
-  const { scrollY, scrollProps } = useScrollHeader();
+  const { scroll, scrollProps } = useScroll();
   const top = useHeaderSpace();
   const bottom = useBottomSpace(true);
 
   return (
-    <Screen scrollY={scrollY} title="Downloads" settings>
+    <Screen scroll={scroll} title="Downloads" settings>
       <Animated.ScrollView {...scrollProps} contentContainerStyle={{ paddingTop: top, paddingHorizontal: space.lg, paddingBottom: bottom, gap: space.md }}>
         {playlists.length ? <Note>{`${count(playlists.length, "playlist")}, ${formatBytes(bytes)}`}</Note> : null}
         {playlists.length ? (

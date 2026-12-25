@@ -1,14 +1,13 @@
 import { useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import { ArrowDownToLine, Check, Pencil } from "lucide-react-native";
+import { ArrowDownToLine, Check } from "lucide-react-native";
 import { ActivityIndicator, Alert, Animated } from "react-native";
 
 import { useBottomSpace } from "@/components/bottom";
-import { GlassButton } from "@/components/glass";
 import { Backdrop, Hero } from "@/components/hero";
 import { Screen } from "@/components/screen";
-import { useHeaderSpace, useScrollHeader } from "@/components/screen-header";
+import { useHeaderSpace, useScroll } from "@/components/screen-header";
 import { TrackList } from "@/components/track-list";
 import { Key, Note } from "@/components/ui";
 import { useTRPC } from "@/lib/api";
@@ -44,7 +43,7 @@ export default function PlaylistPage() {
   const held = useDownloads((state) => state.held);
   const progress = progressOf(shelf, id);
   const from = `playlist:${id}`;
-  const { scrollY, scrollProps } = useScrollHeader();
+  const { scroll, scrollProps } = useScroll();
   const top = useHeaderSpace();
   const bottom = useBottomSpace();
 
@@ -74,9 +73,9 @@ export default function PlaylistPage() {
   );
 
   return (
-    <Screen scrollY={scrollY} title={data?.name} titleAt={130} back action={playlist.data?.canEdit ? <GlassButton label="Edit playlist" icon={Pencil} onPress={() => router.push(`/playlist/${id}/edit`)} /> : null}>
+    <Screen scroll={scroll} title={data?.name} titleAt={130} back action={playlist.data?.canEdit ? { label: "Edit playlist", sign: "pencil", onPress: () => router.push(`/playlist/${id}/edit`) } : null}>
       <Animated.ScrollView {...scrollProps} contentContainerStyle={{ paddingTop: top, paddingHorizontal: space.lg, paddingBottom: bottom, gap: space.lg }}>
-        <Backdrop type="playlist" id={id} version={data?.coverKey} />
+        <Backdrop cover={{ type: "playlist", id, version: data?.coverKey }} />
         {data ? (
           <>
             <Hero

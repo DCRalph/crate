@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, type StyleProp, type ViewStyle } from "react-nat
 
 import type { Album, Playlist } from "@/lib/api";
 import { count } from "@/lib/format";
+import type { CoverOf } from "@/lib/halo";
 import { useCurrentTrack, usePlayer } from "@/lib/player";
 import { lamp } from "@/lib/theme";
 import { Draggable } from "./drag";
@@ -11,14 +12,14 @@ import { LitCover } from "./lit-cover";
 import { Plate, Strip } from "./ui";
 
 /**
- * A tile on the glass: the cover lit in its own colours, its title strip, and
- * its selection code on a plate in the corner ("B3"), as on the website. The
- * one playing has the amber ring and its code in amber.
+ * A tile on the glass: the cover, its title strip, and its selection code on a
+ * plate in the corner ("B3"), as on the website. The one playing has the amber
+ * ring and its code in amber. Its light comes with its row (`RowLight`).
  */
-function Tile({ name, cover, band, code, lit, pinned, onPress, style }: { name: string; cover: Parameters<typeof LitCover>[0]["cover"]; band: string; code?: string; lit: boolean; pinned?: boolean; onPress: () => void; style?: StyleProp<ViewStyle> }) {
+function Tile({ name, cover, band, code, lit, pinned, onPress, style }: { name: string; cover: CoverOf; band: string; code?: string; lit: boolean; pinned?: boolean; onPress: () => void; style?: StyleProp<ViewStyle> }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={code ? `${name}, ${band}, selection ${code}` : `${name}, ${band}`} onPress={onPress} style={({ pressed }) => [{ opacity: pressed ? 0.85 : 1 }, style]}>
-      <LitCover cover={cover} size={400} lit={lit}>
+      <LitCover cover={cover} at="tile" lit={lit}>
         <Strip title={name} band={band} />
       </LitCover>
       {code ? (

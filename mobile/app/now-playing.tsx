@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useRouter } from "expo-router";
 import { X } from "lucide-react-native";
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type StyleProp, type ViewStyle } from "react-native";
@@ -6,8 +6,10 @@ import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-cont
 
 import { GlassButton } from "@/components/glass";
 import { Like } from "@/components/like";
+import { CoverPool } from "@/components/light";
 import { LitCover } from "@/components/lit-cover";
 import { GlassGround } from "@/components/screen";
+import { ScrollEdge } from "@/components/scroll-edge";
 import { MixTable } from "@/components/mix-table";
 import { MixView } from "@/components/mix-view";
 import { showTrackMenu } from "@/components/track-menu";
@@ -68,9 +70,11 @@ function Layouts() {
   const loading = usePlayer((state) => state.loading);
   const mode = useSettings((state) => state.nowPlaying);
   const link = usePlayer((state) => state.link);
+  // Detailed scrolls under the bar, which is taller while linked.
+  const [barHeight, setBarHeight] = useState(isWide ? insets.top + 58 : 58);
 
   const bar = (
-    <>
+    <View onLayout={({ nativeEvent }) => setBarHeight(nativeEvent.layout.height)}>
       <View style={[styles.bar, isWide && { paddingTop: insets.top + 10, paddingLeft: Math.max(20, corner), paddingRight: 20 }]}>
         <Segments name="Layout" options={modes} value={mode} onChange={(nowPlaying) => useSettings.getState().change({ nowPlaying })} />
         <GlassButton label="Close" icon={X} size={38} onPress={() => router.back()} />
@@ -84,7 +88,7 @@ function Layouts() {
           <Key small label="Unlink" name={`Unlink from ${link.name}`} onPress={usePlayer.getState().unlink} />
         </Inset>
       ) : null}
-    </>
+    </View>
   );
 
   if (!track) {
@@ -117,10 +121,12 @@ function Layouts() {
     return (
       <GroundContext value="glass">
         <View style={styles.page}>
-          <GlassGround />
+          <GlassGround>
+            <CoverPool cover={cover} at="player" x={width / 2} y={height * 0.4} rx={side * 1.32} ry={side * 1.5} strength={0.4} />
+          </GlassGround>
           {bar}
           <View style={[styles.minimal, { paddingBottom: insets.bottom + 24 }]}>
-            <LitCover cover={cover} size={800} lit={playing} at="around" style={{ width: side, marginBottom: 28 }} />
+            <LitCover cover={cover} lit={playing} at="player" style={{ width: side, marginBottom: 28 }} />
             <Text numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.7} style={[styles.title, { textAlign: "center", opacity: loading ? 0.55 : 1 }]}>
               {track.title}
             </Text>
@@ -137,10 +143,11 @@ function Layouts() {
     );
   }
 
+  // Never so tall on a short phone that the keys are pushed off the screen.
+  const side = isWide ? Math.min(width * 0.5 - 56, height * 0.46) : Math.min(width - 40, height * 0.4);
   const about = (
     <>
-      {/* Never so tall on a short phone that the keys are pushed off the screen. */}
-      <LitCover cover={cover} size={800} lit={playing} at="around" style={{ width: isWide ? Math.min(width * 0.5 - 56, height * 0.46) : Math.min(width - 40, height * 0.4), marginBottom: 18 }} />
+      <LitCover cover={cover} lit={playing} at="player" style={{ width: side, marginBottom: 18 }} />
       <Text numberOfLines={1} style={[label, styles.kind]}>
         {[track.trackNumber ? `Track ${track.trackNumber}` : "", track.albumName].filter(Boolean).join(" · ")}
       </Text>
@@ -163,25 +170,38 @@ function Layouts() {
   return (
     <GroundContext value="glass">
       <View style={styles.page}>
-        <GlassGround />
-        {bar}
+        <GlassGround>
+          <CoverPool cover={cover} at="player" x={(isWide ? 32 : 20) + side / 2} y={isWide && width > height ? height * 0.4 : barHeight + 23 + side / 2} rx={side * 1.32} ry={side * 1.5} strength={0.4} />
+        </GlassGround>
         {isWide ? (
           <View style={{ flex: 1, flexDirection: "row" }}>
-            <ScrollView style={{ flex: 1 }} contentContainerStyle={[styles.beside, width > height && { justifyContent: "center" }, { paddingBottom: insets.bottom + 24 }]}>
+            <About under={barHeight} style={[width > height && { justifyContent: "center" }, { paddingBottom: insets.bottom + 24 }]}>
               {about}
-            </ScrollView>
-            <QueueList style={{ flex: 1 }} />
+            </About>
+            <QueueList under={barHeight} />
           </View>
         ) : (
-          <QueueList>{about}</QueueList>
+          <QueueList under={barHeight}>{about}</QueueList>
         )}
+        <ScrollEdge style={styles.over}>{bar}</ScrollEdge>
       </View>
     </GroundContext>
   );
 }
 
-/** The whole queue, the track that is on lit, under whatever is put at its top. */
-function QueueList({ children, style }: { children?: ReactNode; style?: StyleProp<ViewStyle> }) {
+/** The track, on an iPad where the queue is beside it. It scrolls, when it must, behind the bar over its top (`under`), so that the cover's light reaches up behind that too, and over towards the queue. */
+function About({ under, children, style }: { under: number; children: ReactNode; style: StyleProp<ViewStyle> }) {
+  return (
+    <View style={{ flex: 1 }}>
+      <ScrollView style={{ overflow: "visible" }} contentContainerStyle={[styles.beside, { paddingTop: under + 24 }, style]}>
+        {children}
+      </ScrollView>
+    </View>
+  );
+}
+
+/** The whole queue, the track that is on lit, under whatever is put at its top. It scrolls behind the bar, as `About` does. */
+function QueueList({ under, children }: { under: number; children?: ReactNode }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const server = useActiveServer();
@@ -189,41 +209,42 @@ function QueueList({ children, style }: { children?: ReactNode; style?: StylePro
   const index = usePlayer((state) => state.index);
   const playing = usePlayer((state) => state.playing);
   return (
-    <FlatList
-      style={style}
-      data={queue}
-      keyExtractor={(item, position) => `${item.id}-${position}`}
-      ListHeaderComponent={
-        <View style={styles.detailed}>
-          {children}
-          <View style={[styles.queueHead, !children && { marginTop: 0 }]}>
-            <Text style={[label, { color: deck.chrome, fontSize: 11.5 }]}>Queue</Text>
-            <Text style={{ fontFamily: font.body, fontSize: 12.5, color: deck.chrome2 }}>{count(queue.length, "track")}</Text>
+    <View style={{ flex: 1 }}>
+      <FlatList
+        data={queue}
+        keyExtractor={(item, position) => `${item.id}-${position}`}
+        ListHeaderComponent={
+          <View style={[styles.detailed, { paddingTop: under + 22 }]}>
+            {children}
+            <View style={[styles.queueHead, !children && { marginTop: 0 }]}>
+              <Text style={[label, { color: deck.chrome, fontSize: 11.5 }]}>Queue</Text>
+              <Text style={{ fontFamily: font.body, fontSize: 12.5, color: deck.chrome2 }}>{count(queue.length, "track")}</Text>
+            </View>
           </View>
-        </View>
-      }
-      contentContainerStyle={{ paddingBottom: insets.bottom + 16 }}
-      renderItem={({ item, index: position }) => (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Play ${item.title}`}
-          onPress={() => usePlayer.getState().jump(position)}
-          onLongPress={({ nativeEvent }) => server && showTrackMenu({ server, track: item, router, queuePosition: position, anchor: Number(nativeEvent.target) })}
-          style={({ pressed }) => [styles.row, { backgroundColor: pressed ? "rgba(227,235,232,0.08)" : "transparent" }]}
-        >
-          <Lamp lit={position === index && playing} />
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 14.5, color: position === index ? lamp : deck.chrome }}>
-              {item.title}
-            </Text>
-            <Text numberOfLines={1} style={{ fontFamily: font.body, fontSize: 12.5, color: deck.chrome2 }}>
-              {item.artistName}
-            </Text>
-          </View>
-          <Text style={{ fontFamily: font.body, fontSize: 12.5, color: deck.chrome2, fontVariant: ["tabular-nums"] }}>{formatDuration(item.duration)}</Text>
-        </Pressable>
-      )}
-    />
+        }
+        contentContainerStyle={{ paddingBottom: insets.bottom + 16 }}
+        renderItem={({ item, index: position }) => (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Play ${item.title}`}
+            onPress={() => usePlayer.getState().jump(position)}
+            onLongPress={({ nativeEvent }) => server && showTrackMenu({ server, track: item, router, queuePosition: position, anchor: Number(nativeEvent.target) })}
+            style={({ pressed }) => [styles.row, { backgroundColor: pressed ? "rgba(227,235,232,0.08)" : "transparent" }]}
+          >
+            <Lamp lit={position === index && playing} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 14.5, color: position === index ? lamp : deck.chrome }}>
+                {item.title}
+              </Text>
+              <Text numberOfLines={1} style={{ fontFamily: font.body, fontSize: 12.5, color: deck.chrome2 }}>
+                {item.artistName}
+              </Text>
+            </View>
+            <Text style={{ fontFamily: font.body, fontSize: 12.5, color: deck.chrome2, fontVariant: ["tabular-nums"] }}>{formatDuration(item.duration)}</Text>
+          </Pressable>
+        )}
+      />
+    </View>
   );
 }
 
@@ -231,9 +252,9 @@ const styles = StyleSheet.create({
   page: { flex: 1 },
   linked: { flexDirection: "row", alignItems: "center", gap: 9, marginHorizontal: 16, marginTop: 10, marginBottom: 2, paddingLeft: 12, paddingRight: 7, paddingVertical: 7 },
   bar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingTop: 16, paddingBottom: 0 },
-  // Room above the cover for its light, which the list would otherwise cut off.
-  detailed: { paddingHorizontal: 20, paddingTop: 22 },
-  beside: { flexGrow: 1, paddingHorizontal: 32, paddingTop: 24 },
+  over: { position: "absolute", top: 0, left: 0, right: 0 },
+  detailed: { paddingHorizontal: 20 },
+  beside: { flexGrow: 1, paddingHorizontal: 32 },
   minimal: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 24 },
   kind: { color: deck.chrome2, fontSize: 11 },
   title: { fontFamily: font.num, fontSize: 40, lineHeight: 42, color: deck.chrome, textTransform: "uppercase", marginTop: 4 },

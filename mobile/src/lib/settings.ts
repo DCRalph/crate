@@ -10,6 +10,8 @@ import { onCloudChange, readCloud, writeCloud } from "./cloud";
  */
 export const qualities = [null, 320, 256, 192, 128, 96] as const;
 export type Quality = (typeof qualities)[number];
+/** The qualities a track is converted for. */
+export const bitrates = qualities.filter((quality) => quality !== null);
 const qualityNames = {
   original: "Original",
   320: "Very high",
@@ -25,6 +27,8 @@ export const qualityDetail = (quality: Quality) =>
 
 /** Seconds one track fades into the next. 0 is none: the next starts as the last one ends. */
 export const crossfades = [0, 3, 6, 9] as const;
+/** How many of the tracks played last are kept on the phone. 0 is none. */
+export const keptCounts = [0, 10, 25, 50, 100, 250] as const;
 /** Tracks downloaded at the same time. */
 export const downloadCounts = [2, 4, 6] as const;
 export const appearances = ["auto", "day", "night"] as const;
@@ -47,6 +51,10 @@ export type Preferences = {
   streamQuality: Quality;
   /** The same, while the phone is on mobile data. */
   streamQualityMobile: Quality;
+  /** On Wi-Fi, a track downloaded at a lower quality than `streamQuality` streams at that instead. */
+  streamOverDownloads: boolean;
+  /** How many of the tracks played last stay on the phone for a while (`recent.ts`). */
+  keepPlayed: (typeof keptCounts)[number];
   /** Evens out loudness from the ReplayGain in the files. */
   normalise: Normalise;
   crossfade: (typeof crossfades)[number];
@@ -75,6 +83,8 @@ export type Preferences = {
 const defaults: Preferences = {
   streamQuality: null,
   streamQualityMobile: 192,
+  streamOverDownloads: true,
+  keepPlayed: 50,
   normalise: "off",
   crossfade: 0,
   automix: false,
@@ -115,6 +125,8 @@ function parse(saved: string | null): Partial<Preferences> & { cloudSync?: boole
   return {
     ...(oneOf(qualities, found.streamQuality) ? { streamQuality: found.streamQuality } : {}),
     ...(oneOf(qualities, found.streamQualityMobile) ? { streamQualityMobile: found.streamQualityMobile } : {}),
+    ...(typeof found.streamOverDownloads === "boolean" ? { streamOverDownloads: found.streamOverDownloads } : {}),
+    ...(oneOf(keptCounts, found.keepPlayed) ? { keepPlayed: found.keepPlayed } : {}),
     ...(oneOf(["off", "track", "album"], found.normalise) ? { normalise: found.normalise } : {}),
     ...(oneOf(crossfades, found.crossfade) ? { crossfade: found.crossfade } : {}),
     ...(typeof found.automix === "boolean" ? { automix: found.automix } : {}),

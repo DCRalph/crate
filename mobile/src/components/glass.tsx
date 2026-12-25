@@ -7,7 +7,7 @@ import { Platform, Pressable, StyleSheet, View, type StyleProp, type ViewStyle }
 import { deck, useGround, usePalette } from "@/lib/theme";
 
 /** Whether this phone draws real Liquid Glass (iOS 26 and later). Read once: it can't change while the app runs. */
-const liquidGlass = Platform.OS === "ios" && isLiquidGlassAvailable() && isGlassEffectAPIAvailable();
+export const liquidGlass = Platform.OS === "ios" && isLiquidGlassAvailable() && isGlassEffectAPIAvailable();
 
 /**
  * Glass, for what floats over the cabinet: the tabs, the deck, the round

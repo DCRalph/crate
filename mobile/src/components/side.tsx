@@ -13,13 +13,14 @@ import { useMix } from "@/lib/mixer";
 import { useCurrentTrack, usePlayer } from "@/lib/player";
 import { useActiveServer } from "@/lib/servers";
 import { useSettings, type Preferences } from "@/lib/settings";
-import { deck, font, glassLine, GroundContext, label, lamp } from "@/lib/theme";
+import { deck, font, glass, glassLine, GroundContext, label, lamp } from "@/lib/theme";
 import { Draggable } from "./drag";
 import { Like } from "./like";
 import { LitCover } from "./lit-cover";
 import { DeckName, Lanes, useMixDesk } from "./mix-desk";
 import { MixCount, SmallChannel } from "./mix-view";
 import { GlassGround } from "./screen";
+import { Fade } from "./screen-header";
 import { showTrackMenu } from "./track-menu";
 import { RepeatSign, ShuffleSign } from "./transport";
 import { Cover, Inset, Key, Lamp, Note, Plate, Segments } from "./ui";
@@ -189,31 +190,35 @@ function Playing({ track }: { track: Track }) {
   const { side: width } = useLayout();
   const playing = usePlayer((state) => state.playing);
   return (
-    <ScrollView contentContainerStyle={{ padding: 18, gap: 4 }}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Open Now playing" onPress={() => router.push("/now-playing")}>
-        <LitCover cover={{ type: "album", id: track.albumId }} size={800} lit={playing} at="around" style={{ width: width - 46, marginBottom: 20 }} />
-      </Pressable>
-      <Text numberOfLines={2} style={[label, { fontSize: 11, lineHeight: 16, color: deck.chrome2 }]}>
-        {[track.trackNumber ? `Track ${track.trackNumber}` : "", track.albumName].filter(Boolean).join(" · ")}
-      </Text>
-      <Text accessibilityRole="header" numberOfLines={3} style={styles.name}>
-        {track.title}
-      </Text>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-        <Text numberOfLines={2} style={{ flex: 1, fontFamily: font.body, fontSize: 16.5, color: deck.chrome2 }}>
-          {track.artistName}
+    <View style={{ flex: 1 }}>
+      <ScrollView contentContainerStyle={{ padding: 18, gap: 4 }}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Open Now playing" onPress={() => router.push("/now-playing")}>
+          <LitCover cover={{ type: "album", id: track.albumId }} lit={playing} at="player" style={{ width: width - 46, marginBottom: 20 }} />
+        </Pressable>
+        <Text numberOfLines={2} style={[label, { fontSize: 11, lineHeight: 16, color: deck.chrome2 }]}>
+          {[track.trackNumber ? `Track ${track.trackNumber}` : "", track.albumName].filter(Boolean).join(" · ")}
         </Text>
-        <Like track={track} />
-      </View>
-      <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
-        {track.bpm ? <Plate>{Math.round(track.bpm)}</Plate> : null}
-        {track.key ? <Plate>{track.key}</Plate> : null}
-      </View>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 14 }}>
-        <Key small label="Go to album" onPress={() => router.push(`/album/${track.albumId}`)} />
-        <Key small label="Add to a playlist" onPress={() => router.push({ pathname: "/playlist/add", params: { trackId: String(track.id) } })} />
-      </View>
-    </ScrollView>
+        <Text accessibilityRole="header" numberOfLines={3} style={styles.name}>
+          {track.title}
+        </Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          <Text numberOfLines={2} style={{ flex: 1, fontFamily: font.body, fontSize: 16.5, color: deck.chrome2 }}>
+            {track.artistName}
+          </Text>
+          <Like track={track} />
+        </View>
+        <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
+          {track.bpm ? <Plate>{Math.round(track.bpm)}</Plate> : null}
+          {track.key ? <Plate>{track.key}</Plate> : null}
+        </View>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 14 }}>
+          <Key small label="Go to album" onPress={() => router.push(`/album/${track.albumId}`)} />
+          <Key small label="Add to a playlist" onPress={() => router.push({ pathname: "/playlist/add", params: { trackId: String(track.id) } })} />
+        </View>
+      </ScrollView>
+      {/* The cover's light ends here, softly, rather than being cut off under the keys. */}
+      <Fade from={glass} style={{ top: 0, height: 18 }} />
+    </View>
   );
 }
 

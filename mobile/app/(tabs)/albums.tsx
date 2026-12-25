@@ -2,8 +2,9 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { Animated, View } from "react-native";
 
 import { useBottomSpace } from "@/components/bottom";
+import { RowLight } from "@/components/light";
 import { Screen } from "@/components/screen";
-import { useHeaderSpace, useScrollHeader } from "@/components/screen-header";
+import { useHeaderSpace, useScroll } from "@/components/screen-header";
 import { AlbumTile } from "@/components/tile";
 import { Note } from "@/components/ui";
 import { useTRPC } from "@/lib/api";
@@ -18,14 +19,15 @@ export default function Albums() {
   const trpc = useTRPC();
   const albums = useInfiniteQuery(trpc.library.albums.infiniteQueryOptions({ sort: "added" }, { getNextPageParam: (last) => last.nextCursor }));
   const items = albums.data?.pages.flatMap((page) => page.items) ?? [];
-  const { scrollY, scrollProps } = useScrollHeader();
+  const covers = items.map(({ id }) => ({ type: "album", id }) as const);
+  const { scroll, scrollProps } = useScroll();
   const top = useHeaderSpace();
   const bottom = useBottomSpace(true);
   const { isWide, pane } = useLayout();
   const columns = isWide ? Math.max(2, Math.round((pane - space.lg * 2) / tileWidth)) : 2;
 
   return (
-    <Screen scrollY={scrollY} title="Albums" search settings>
+    <Screen scroll={scroll} title="Albums" search settings>
       <Animated.FlatList
         {...scrollProps}
         // A list can't change how many go in a row, so another one is made.
@@ -34,11 +36,12 @@ export default function Albums() {
         keyExtractor={(album) => String(album.id)}
         numColumns={columns}
         columnWrapperStyle={{ gap: space.md }}
-        // Room under each row for the light its tiles throw.
         contentContainerStyle={{ paddingTop: top, paddingHorizontal: space.lg, paddingBottom: bottom, gap: space.xl }}
         ListEmptyComponent={albums.isPending ? null : <Note>{albums.isError ? "Couldn't reach the server." : "No albums yet."}</Note>}
-        renderItem={({ item }) => (
+        renderItem={({ item, index }) => (
           <View style={{ flex: 1, maxWidth: `${100 / columns}%` }}>
+            {index === 0 ? <RowLight covers={covers.slice(0, columns)} /> : null}
+            {index % columns === 0 ? <RowLight below covers={covers.slice(index + columns, index + columns * 2)} /> : null}
             <AlbumTile album={item} />
           </View>
         )}
