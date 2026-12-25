@@ -4,6 +4,7 @@ import { KeyboardAvoidingView, Platform, ScrollView, Text, TextInput, View } fro
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Card, Key, Mark, Note } from "@/components/ui";
+import { device } from "@/lib/layout";
 import { usePlayer } from "@/lib/player";
 import { hello, normaliseUrl, pair, useServers } from "@/lib/servers";
 import { bad, font, ink, ink2, label, space, usePalette } from "@/lib/theme";
@@ -72,7 +73,7 @@ export default function AddServer() {
 
   return (
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, backgroundColor: palette.cab }}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: space.xl, paddingTop: (first ? insets.top : 0) + space.xl, gap: space.lg }}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ width: "100%", maxWidth: 560, alignSelf: "center", padding: space.xl, paddingTop: (first ? insets.top : 0) + space.xl, gap: space.lg }}>
         <View style={{ flexDirection: "row" }}>
           <Mark lit={false} />
         </View>
@@ -82,7 +83,7 @@ export default function AddServer() {
             <>
               <Field label="Username" value={username} onChangeText={setUsername} textContentType="username" autoFocus returnKeyType="next" />
               <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry textContentType="password" returnKeyType="go" onSubmitEditing={signIn} />
-              <Note onPrint>Your password is used once to pair this phone and isn&apos;t kept on it. The phone then shows under Music apps on the server, where it can be removed.</Note>
+              <Note onPrint>Your password is used once to pair this {device} and isn&apos;t kept on it. It then shows under Music apps on the server, where it can be removed.</Note>
             </>
           ) : (
             <>
@@ -92,7 +93,7 @@ export default function AddServer() {
           )}
           {error ? <Text style={{ fontFamily: font.medium, fontSize: 14, color: bad }}>{error}</Text> : null}
           <View style={{ flexDirection: "row", gap: space.sm }}>
-            {found ? <Key tone="brand" label="Pair this phone" disabled={busy || !username.trim() || !password} onPress={signIn} /> : <Key tone="brand" label="Find it" disabled={busy || !address.trim()} onPress={find} />}
+            {found ? <Key tone="brand" label={`Pair this ${device}`} disabled={busy || !username.trim() || !password} onPress={signIn} /> : <Key tone="brand" label="Find it" disabled={busy || !address.trim()} onPress={find} />}
             {found ? <Key label="Another address" disabled={busy} onPress={() => setFound(null)} /> : first ? null : <Key label="Cancel" onPress={() => router.back()} />}
           </View>
         </Card>

@@ -170,7 +170,10 @@ export function drawLanes(
       g.fillStyle = colours.muted;
       g.letterSpacing = "0em";
       g.font = `400 14px ${colours.font}`;
-      g.fillText(waiting, half + 16, box.top + box.height / 2);
+      // In a narrow lane the time is on a line of its own.
+      const room = half - 24;
+      const lines = g.measureText(waiting).width > room ? waiting.split(/ (?=until)/) : [waiting];
+      lines.forEach((line, index) => g.fillText(line, half + 16, box.top + box.height / 2 + (index - (lines.length - 1) / 2) * 19, room));
       g.letterSpacing = "0.06em";
     }
     g.restore();

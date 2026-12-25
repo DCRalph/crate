@@ -10,6 +10,7 @@ import { Cover, Inset, Key, Lamp, Note, Strip } from "@/components/ui";
 import { Waveform } from "@/components/waveform";
 import { useTRPC } from "@/lib/api";
 import { useRack } from "@/lib/decks";
+import { device } from "@/lib/layout";
 import { positionNow, useCurrentTrack, usePlayer } from "@/lib/player";
 import { useActiveServer } from "@/lib/servers";
 import { useSettings } from "@/lib/settings";
@@ -40,7 +41,7 @@ export default function Decks() {
           {volume < 1 ? (
             <View style={[styles.deck, styles.row]}>
               <Smartphone size={15} color={cabinet.chrome2} />
-              <Text style={[styles.word, { color: cabinet.chrome }]}>This phone was turned down to {Math.round(volume * 100)}%</Text>
+              <Text style={[styles.word, { color: cabinet.chrome }]}>This {device} was turned down to {Math.round(volume * 100)}%</Text>
               <Key small label="Full volume" onPress={() => usePlayer.getState().setVolume(1)} />
             </View>
           ) : null}
@@ -48,7 +49,7 @@ export default function Decks() {
           {!shares ? (
             <Note>Turn on Share the queue between devices, in Settings, to see and control your other devices here.</Note>
           ) : decks?.length === 0 ? (
-            <Note>Nothing else is on. Open Crate in a browser or on another phone, or play something in a music app, and its deck shows up here.</Note>
+            <Note>Nothing else is on. Open Crate in a browser or on another device, or play something in a music app, and its deck shows up here.</Note>
           ) : decks === null && at ? (
             <Note>Can&apos;t reach the server. Trying again.</Note>
           ) : null}
@@ -147,10 +148,10 @@ function Deck({ deck, at }: { deck: RackDeck; at: number }) {
         </View>
       ) : null}
       <View style={[styles.row, { justifyContent: "flex-end" }]}>
-        {controls && track ? null : <Text style={[styles.word, { flex: 1 }]}>{linkedTo ? `Linked to ${linkedTo.name ?? "this phone"}` : track ? (deck.kind === "phone" ? "Asleep" : deck.positionMs === null ? "Track only" : "Position only") : "Nothing on the deck"}</Text>}
+        {controls && track ? null : <Text style={[styles.word, { flex: 1 }]}>{linkedTo ? `Linked to ${linkedTo.name ?? `this ${device}`}` : track ? (deck.kind === "phone" ? "Asleep" : deck.positionMs === null ? "Track only" : "Position only") : "Nothing on the deck"}</Text>}
         {controls ? <Key small label={linked ? "Unlink" : "Link"} name={linked ? `Unlink from ${name}` : `Link to ${name}`} onPress={linked ? usePlayer.getState().unlink : link} /> : null}
         {controls && here && !linked ? <Key small label="Play there" name={`Play ${here.title} on ${name}`} disabled={send.isPending} onPress={playThere} /> : null}
-        {track ? <Key small label={deck.kind === "app" ? "Pick up" : "Play here"} name={`${track.title} from ${name}, on this phone`} disabled={pickUp.isPending} onPress={() => pickUp.mutate({ id: deck.id })} /> : null}
+        {track ? <Key small label={deck.kind === "app" ? "Pick up" : "Play here"} name={`${track.title} from ${name}, on this ${device}`} disabled={pickUp.isPending} onPress={() => pickUp.mutate({ id: deck.id })} /> : null}
       </View>
       {controls?.blocked ? <Text style={styles.word}>That browser wants a click on its own page before it will play.</Text> : null}
     </View>

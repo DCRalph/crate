@@ -10,6 +10,7 @@ import { AlbumTile } from "@/components/tile";
 import { TrackList } from "@/components/track-list";
 import { Inset, Note, SectionHeading } from "@/components/ui";
 import { useTRPC } from "@/lib/api";
+import { useLayout } from "@/lib/layout";
 import { deck, font, space } from "@/lib/theme";
 
 /** How long typing has to stop for before the server is asked. */
@@ -33,6 +34,7 @@ export default function SearchPage() {
   const { scrollY, scrollProps } = useScrollHeader();
   const top = useHeaderSpace();
   const bottom = useBottomSpace();
+  const { isWide } = useLayout();
 
   return (
     <Screen scrollY={scrollY} title="Search" back>
@@ -73,7 +75,7 @@ export default function SearchPage() {
             </View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginTop: -24 }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingTop: 24, paddingBottom: 30, gap: space.md }}>
               {data.albums.map((album) => (
-                <AlbumTile key={album.id} album={album} style={{ width: 132 }} />
+                <AlbumTile key={album.id} album={album} style={{ width: isWide ? 150 : 132 }} />
               ))}
             </ScrollView>
           </View>

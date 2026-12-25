@@ -6,18 +6,36 @@ import { Animated, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useBottomSpace } from "@/components/bottom";
 import { Screen } from "@/components/screen";
 import { useHeaderSpace, useScrollHeader } from "@/components/screen-header";
-import { AlbumTile, PlaylistTile, rowLetters } from "@/components/tile";
+import { AlbumTile, PlaylistTile } from "@/components/tile";
 import { Card, Key, Note, SectionHeading } from "@/components/ui";
-import { useTRPC, type Album } from "@/lib/api";
+import { useTRPC, type Album, type Playlist } from "@/lib/api";
+import { playAll } from "@/lib/cargo";
 import { formatDuration } from "@/lib/format";
+import { useLayout } from "@/lib/layout";
 import { usePlayer } from "@/lib/player";
+import { rowLetters, tileCode, useSelectable, type RowLetter } from "@/lib/selection";
 import { useActiveServer } from "@/lib/servers";
 import { deck, font, ink, ink2, label, space } from "@/lib/theme";
 
-const tileWidth = 140;
+type Tile = { kind: "album"; album: Album } | { kind: "playlist"; playlist: Playlist };
+const ofAlbums = (albums: Album[]) => albums.map((album): Tile => ({ kind: "album", album }));
+const ofPlaylists = (playlists: Playlist[]) => playlists.map((playlist): Tile => ({ kind: "playlist", playlist }));
 
-/** One lettered row of tiles that scrolls sideways. Room is left round it for the light the tiles throw, which the row would otherwise cut off. */
-function Row({ title, letter, onMore, children }: { title: string; letter: string; onMore?: () => void; children: React.ReactNode }) {
+/**
+ * One lettered row of tiles that scrolls sideways, and that a keyboard can
+ * pick from ("B3" and Enter plays it). Room is left round it for the light the
+ * tiles throw, which the row would otherwise cut off.
+ */
+function Row({ title, letter, tiles, onMore }: { title: string; letter: RowLetter; tiles: Tile[]; onMore?: () => void }) {
+  const server = useActiveServer();
+  const { isWide } = useLayout();
+  const width = isWide ? 150 : 140;
+  useSelectable(
+    tiles,
+    (tile) => (tile.kind === "album" ? { title: tile.album.name, by: tile.album.artistName } : { title: tile.playlist.name, by: "Playlist" }),
+    (index) => server && tiles[index] && void playAll(server, tiles[index]),
+    letter,
+  );
   return (
     <View>
       {/* Over the row, which reaches up behind it, so See all still takes a touch. */}
@@ -25,7 +43,10 @@ function Row({ title, letter, onMore, children }: { title: string; letter: strin
         <SectionHeading title={title} letter={letter} onMore={onMore} />
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: -24 }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingTop: 24, paddingBottom: 30, gap: space.md }}>
-        {children}
+        {tiles.map((tile, index) => {
+          const code = tileCode(letter, index);
+          return tile.kind === "album" ? <AlbumTile key={tile.album.id} album={tile.album} code={code} style={{ width }} /> : <PlaylistTile key={tile.playlist.id} playlist={tile.playlist} code={code} style={{ width }} />;
+        })}
       </ScrollView>
     </View>
   );
@@ -59,8 +80,6 @@ function CarryOn() {
   );
 }
 
-const albums = (list: Album[], letter: string) => list.map((album, index) => <AlbumTile key={album.id} album={album} code={`${letter}${index + 1}`} style={{ width: tileWidth }} />);
-
 /**
  * Where the app opens: the playlists this person pinned, the albums they last
  * played, what is newest, and what they play most, each a row lettered in
@@ -75,10 +94,10 @@ export default function Home() {
   const pinned = (playlists.data?.playlists ?? []).filter((playlist) => playlist.pinnedAt);
   const data = home.data;
   const rows = [
-    pinned.length ? { key: "pinned", title: "Pinned", tiles: (letter: string) => pinned.map((playlist, index) => <PlaylistTile key={playlist.id} playlist={playlist} code={`${letter}${index + 1}`} style={{ width: tileWidth }} />) } : null,
-    data?.recent.length ? { key: "recent", title: "Jump back in", tiles: (letter: string) => albums(data.recent, letter) } : null,
-    data?.added.length ? { key: "added", title: "Recently added", onMore: () => router.navigate("/albums"), tiles: (letter: string) => albums(data.added, letter) } : null,
-    data?.frequent.length ? { key: "frequent", title: "Most played", onMore: () => router.push("/most-played"), tiles: (letter: string) => albums(data.frequent, letter) } : null,
+    pinned.length ? { key: "pinned", title: "Pinned", tiles: ofPlaylists(pinned) } : null,
+    data?.recent.length ? { key: "recent", title: "Jump back in", tiles: ofAlbums(data.recent) } : null,
+    data?.added.length ? { key: "added", title: "Recently added", onMore: () => router.navigate("/albums"), tiles: ofAlbums(data.added) } : null,
+    data?.frequent.length ? { key: "frequent", title: "Most played", onMore: () => router.push("/most-played"), tiles: ofAlbums(data.frequent) } : null,
   ].filter((row) => row !== null);
   const { scrollY, scrollProps } = useScrollHeader();
   const top = useHeaderSpace();
@@ -105,12 +124,8 @@ export default function Home() {
           </View>
         ) : null}
         {rows.map((row, index) => {
-          const letter = rowLetters[index] ?? "";
-          return (
-            <Row key={row.key} title={row.title} letter={letter} onMore={row.onMore}>
-              {row.tiles(letter)}
-            </Row>
-          );
+          const letter = rowLetters[index];
+          return letter ? <Row key={row.key} title={row.title} letter={letter} tiles={row.tiles} onMore={row.onMore} /> : null;
         })}
         {home.data && !home.data.added.length ? (
           <View style={{ paddingHorizontal: space.lg }}>

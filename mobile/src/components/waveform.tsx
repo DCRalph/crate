@@ -9,7 +9,7 @@ import { useTRPC } from "@/lib/api";
 const pitch = 1.5;
 
 /** The bars as one path, about a centre line. */
-const Bars = memo(function Bars({ peaks, count, color, opacity }: { peaks: number[]; count: number; color: string; opacity: number }) {
+export const Bars = memo(function Bars({ peaks, count, color, opacity }: { peaks: number[]; count: number; color: string; opacity: number }) {
   const path = useMemo(() => {
     let d = "";
     for (let bar = 0; bar < count; bar++) {

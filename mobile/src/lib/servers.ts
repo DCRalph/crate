@@ -2,6 +2,7 @@ import * as Device from "expo-device";
 import * as SecureStore from "expo-secure-store";
 import { create } from "zustand";
 
+import { device } from "./layout";
 import { agreeKey } from "./sealed";
 
 /** A server this phone is paired with, and whose account it is paired as. */
@@ -79,7 +80,7 @@ type Hello = { app: string; name: string; version: string; protocol: number; key
 /** Asks an address whether it is one of our servers. Throws with words a person can read when it isn't, or can't be reached. */
 export async function hello(url: string): Promise<Hello> {
   const response = await fetch(`${url}/api/app/hello`).catch(() => null);
-  if (!response) throw new Error("Couldn't reach that address. Check it, and that this phone is on the same network.");
+  if (!response) throw new Error(`Couldn't reach that address. Check it, and that this ${device} is on the same network.`);
   const found = response.ok ? ((await response.json().catch(() => null)) as Hello | null) : null;
   if (found?.app !== "crate") throw new Error("That address answered, but it isn't a Crate server.");
   if (found.protocol !== 1) throw new Error("That server needs a newer version of this app.");

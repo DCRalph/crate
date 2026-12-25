@@ -14,6 +14,7 @@ import { Key, Note } from "@/components/ui";
 import { useTRPC } from "@/lib/api";
 import { progressOf, useDownloads } from "@/lib/downloads";
 import { count, formatBytes, formatLength } from "@/lib/format";
+import { device } from "@/lib/layout";
 import { useActiveServer } from "@/lib/servers";
 import { deck, space } from "@/lib/theme";
 
@@ -64,7 +65,7 @@ export default function PlaylistPage() {
       icon={progress.done === progress.total ? Check : ArrowDownToLine}
       label={progress.done === progress.total ? "Downloaded" : `${progress.done} of ${progress.total}`}
       onPress={() =>
-        Alert.alert(`Remove ${data.name} from this phone?`, "The playlist stays on the server. Only the download goes.", [
+        Alert.alert(`Remove ${data.name} from this ${device}?`, "The playlist stays on the server. Only the download goes.", [
           { text: "Cancel", style: "cancel" },
           { text: "Remove", style: "destructive", onPress: () => useDownloads.getState().remove(server, id) },
         ])

@@ -18,3 +18,13 @@ test("with a mix, it says how long until it is heard, and nothing after", () => 
   expect(at(80, plan)).toMatchObject({ into: { at: -116 }, waiting: "2:00 until it comes in" });
   expect(at(204, plan).waiting).toBeNull();
 });
+
+test("a knob in someone's hand stays where they put it, and the rest are the mix's", () => {
+  const read = deskReader();
+  const heard = { now: 216, next: null, duration: 240, speed: 1, channels: null, hands: [{ filter: 0.4 }, {}] as const, playing: true };
+  const { shown } = read({ mix: { plan, swapped: false }, cues: [], out: 0, heard, time: 0 });
+  expect(shown.strips[0].filter).toEqual({ value: 0.4, lit: false, held: true, next: null });
+  expect(shown.strips[0].low.held).toBe(false);
+  // The bass has swapped, as planned.
+  expect(shown.strips[1].low.value).toBe(0);
+});

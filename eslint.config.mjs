@@ -9,6 +9,8 @@ const eslintConfig = defineConfig([
   globalIgnores([
     // The native app has its own project and checks.
     "mobile/**",
+    // Someone else's code, served as it came.
+    "public/signalsmith-stretch/**",
     // Default ignores of eslint-config-next:
     ".next/**",
     "out/**",

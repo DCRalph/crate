@@ -6,6 +6,7 @@ import type { Album, Playlist } from "@/lib/api";
 import { count } from "@/lib/format";
 import { useCurrentTrack, usePlayer } from "@/lib/player";
 import { lamp } from "@/lib/theme";
+import { Draggable } from "./drag";
 import { LitCover } from "./lit-cover";
 import { Plate, Strip } from "./ui";
 
@@ -34,28 +35,34 @@ function Tile({ name, cover, band, code, lit, pinned, onPress, style }: { name: 
   );
 }
 
-/** An album as a tile. Opens the album. */
+/** An album as a tile. Opens the album. On an iPad it can be picked up and dropped in the queue or on a playlist. */
 export function AlbumTile({ album, code, style }: { album: Pick<Album, "id" | "name" | "artistName" | "year">; code?: string; style?: StyleProp<ViewStyle> }) {
   const router = useRouter();
   const lit = useCurrentTrack()?.albumId === album.id;
-  return <Tile name={album.name} cover={{ type: "album", id: album.id }} band={[album.artistName, album.year].filter(Boolean).join(" · ")} code={code} lit={lit} onPress={() => router.push(`/album/${album.id}`)} style={style} />;
+  return (
+    <Draggable cargo={{ kind: "album", album }}>
+      <Tile name={album.name} cover={{ type: "album", id: album.id }} band={[album.artistName, album.year].filter(Boolean).join(" · ")} code={code} lit={lit} onPress={() => router.push(`/album/${album.id}`)} style={style} />
+    </Draggable>
+  );
 }
 
-/** A playlist as a tile. A pinned one carries its pin on a plate. */
+/** A playlist as a tile, which can be picked up as an album can. A pinned one carries its pin on a plate. */
 export function PlaylistTile({ playlist, code, style }: { playlist: Pick<Playlist, "id" | "name" | "coverKey" | "trackCount" | "pinnedAt">; code?: string; style?: StyleProp<ViewStyle> }) {
   const router = useRouter();
   const lit = usePlayer((state) => state.from === `playlist:${playlist.id}` && state.queue.length > 0);
   return (
-    <Tile
-      name={playlist.name}
-      cover={{ type: "playlist", id: playlist.id, version: playlist.coverKey }}
-      band={count(playlist.trackCount, "track")}
-      code={code}
-      lit={lit}
-      pinned={!!playlist.pinnedAt}
-      onPress={() => router.push(`/playlist/${playlist.id}`)}
-      style={style}
-    />
+    <Draggable cargo={{ kind: "playlist", playlist }}>
+      <Tile
+        name={playlist.name}
+        cover={{ type: "playlist", id: playlist.id, version: playlist.coverKey }}
+        band={count(playlist.trackCount, "track")}
+        code={code}
+        lit={lit}
+        pinned={!!playlist.pinnedAt}
+        onPress={() => router.push(`/playlist/${playlist.id}`)}
+        style={style}
+      />
+    </Draggable>
   );
 }
 
@@ -63,6 +70,3 @@ const styles = StyleSheet.create({
   code: { position: "absolute", top: 6, left: 6 },
   pin: { position: "absolute", top: 6, right: 6, paddingVertical: 4 },
 });
-
-/** The letters rows of tiles take, in order, as on the website, which leaves out the letters its keyboard shortcuts use. */
-export const rowLetters = ["A", "B", "C", "D", "E", "G", "H", "J", "K"] as const;

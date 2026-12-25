@@ -1,20 +1,21 @@
-import { useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import { useRouter } from "expo-router";
-import { Heart, X } from "lucide-react-native";
-import { FlatList, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { X } from "lucide-react-native";
+import { FlatList, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type StyleProp, type ViewStyle } from "react-native";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { GlassButton } from "@/components/glass";
+import { Like } from "@/components/like";
 import { LitCover } from "@/components/lit-cover";
 import { GlassGround } from "@/components/screen";
+import { MixTable } from "@/components/mix-table";
 import { MixView } from "@/components/mix-view";
 import { showTrackMenu } from "@/components/track-menu";
 import { Seek, Transport } from "@/components/transport";
 import { Inset, Key, Lamp, Note, Segments } from "@/components/ui";
 import { VisualView } from "@/components/visual-view";
-import { useTRPC, type Track } from "@/lib/api";
 import { count, formatDuration } from "@/lib/format";
+import { useLayout } from "@/lib/layout";
 import { useCurrentTrack, usePlayer } from "@/lib/player";
 import { useActiveServer } from "@/lib/servers";
 import { useSettings, type Preferences } from "@/lib/settings";
@@ -26,35 +27,6 @@ const modes = [
   { value: "visual", label: "Visual" },
   { value: "mix", label: "Mix" },
 ] as const satisfies { value: Preferences["nowPlaying"]; label: string }[];
-
-/** Likes changed on this phone since the queue was made, which still carries what the server said then. */
-const likedHere = new Map<number, boolean>();
-
-/** The heart: liked or not, kept on the server. It shows the change at once, and goes back if the server says no. */
-function Like({ track }: { track: Track }) {
-  const trpc = useTRPC();
-  const [, redraw] = useState(0);
-  const set = (id: number, starred: boolean) => {
-    likedHere.set(id, starred);
-    redraw((n) => n + 1);
-  };
-  const star = useMutation(trpc.library.star.mutationOptions({ onError: (_error, input) => set(input.id, !input.starred) }));
-  const on = likedHere.get(track.id) ?? track.starred;
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={on ? `Unlike ${track.title}` : `Like ${track.title}`}
-      accessibilityState={{ selected: on }}
-      hitSlop={10}
-      onPress={() => {
-        set(track.id, !on);
-        star.mutate({ type: "track", id: track.id, starred: !on });
-      }}
-    >
-      <Heart size={20} color={on ? lamp : deck.chrome2} fill={on ? lamp : "transparent"} />
-    </Pressable>
-  );
-}
 
 /**
  * Now playing, as on the website, in four layouts that the keys at the top
@@ -70,16 +42,28 @@ function Like({ track }: { track: Track }) {
  *  - Mix: both decks beat by beat and the mixer between them, as Automix
  *    works it, with what it does next.
  * Linked to another device, a line at the top says which, with the way out.
- * It is a sheet on the glass, and pulling it down closes it.
+ * It is a sheet on the glass, and pulling it down closes it. On an iPad it
+ * covers the whole window: Detailed has the queue beside the track, and Mix
+ * a mixer big enough to use (`mix-table.tsx`).
  */
 export default function NowPlaying() {
+  const { isWide } = useLayout();
+  // Over the whole window it is no longer inside the pane, which has nothing to keep clear of.
+  return isWide ? (
+    <SafeAreaProvider>
+      <Layouts />
+    </SafeAreaProvider>
+  ) : (
+    <Layouts />
+  );
+}
+
+function Layouts() {
   const router = useRouter();
+  const { isWide, corner } = useLayout();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const server = useActiveServer();
   const track = useCurrentTrack();
-  const queue = usePlayer((state) => state.queue);
-  const index = usePlayer((state) => state.index);
   const playing = usePlayer((state) => state.playing);
   const loading = usePlayer((state) => state.loading);
   const mode = useSettings((state) => state.nowPlaying);
@@ -87,7 +71,7 @@ export default function NowPlaying() {
 
   const bar = (
     <>
-      <View style={styles.bar}>
+      <View style={[styles.bar, isWide && { paddingTop: insets.top + 10, paddingLeft: Math.max(20, corner), paddingRight: 20 }]}>
         <Segments name="Layout" options={modes} value={mode} onChange={(nowPlaying) => useSettings.getState().change({ nowPlaying })} />
         <GlassButton label="Close" icon={X} size={38} onPress={() => router.back()} />
       </View>
@@ -106,7 +90,7 @@ export default function NowPlaying() {
   if (!track) {
     return (
       <GroundContext value="glass">
-        <View style={[styles.page, { padding: 20, gap: 12 }]}>
+        <View style={[styles.page, { padding: 20, paddingTop: 20 + (isWide ? insets.top : 0), gap: 12 }]}>
           <GlassGround />
           <Note>Nothing on the deck.</Note>
           <Key label="Close" onPress={() => router.back()} />
@@ -118,7 +102,7 @@ export default function NowPlaying() {
   const cover = { type: "album", id: track.albumId } as const;
 
   if (mode === "visual" || mode === "mix") {
-    const View = mode === "visual" ? VisualView : MixView;
+    const View = mode === "visual" ? VisualView : isWide ? MixTable : MixView;
     return (
       <GroundContext value="glass">
         <GlassGround />
@@ -128,8 +112,8 @@ export default function NowPlaying() {
   }
 
   if (mode === "minimal") {
-    // As big as the phone allows, leaving the name, the waveform and the keys on screen.
-    const side = Math.min(width - 64, height - 400);
+    // As big as there is room for, leaving the name, the waveform and the keys on screen.
+    const side = Math.min(width - 64, height - (isWide ? 440 : 400));
     return (
       <GroundContext value="glass">
         <View style={styles.page}>
@@ -143,20 +127,20 @@ export default function NowPlaying() {
             <Text numberOfLines={1} style={[styles.artist, { textAlign: "center" }]}>
               {track.artistName}
             </Text>
-            <View style={{ alignSelf: "stretch", marginVertical: 22 }}>
+            <View style={[{ alignSelf: "stretch", marginVertical: 22 }, isWide && { alignSelf: "center", width: Math.min(width - 96, 720) }]}>
               <Seek track={track} bare />
             </View>
-            <Transport withModes={false} />
+            <Transport />
           </View>
         </View>
       </GroundContext>
     );
   }
 
-  const top = (
-    <View style={styles.detailed}>
+  const about = (
+    <>
       {/* Never so tall on a short phone that the keys are pushed off the screen. */}
-      <LitCover cover={cover} size={800} lit={playing} at="around" style={{ width: Math.min(width - 40, height * 0.4), marginBottom: 18 }} />
+      <LitCover cover={cover} size={800} lit={playing} at="around" style={{ width: isWide ? Math.min(width * 0.5 - 56, height * 0.46) : Math.min(width - 40, height * 0.4), marginBottom: 18 }} />
       <Text numberOfLines={1} style={[label, styles.kind]}>
         {[track.trackNumber ? `Track ${track.trackNumber}` : "", track.albumName].filter(Boolean).join(" · ")}
       </Text>
@@ -170,14 +154,10 @@ export default function NowPlaying() {
         <Like track={track} />
       </View>
       <View style={{ marginTop: 16, marginBottom: 14 }}>
-        <Seek track={track} bare={false} />
+        <Seek track={track} />
       </View>
       <Transport withModes />
-      <View style={styles.queueHead}>
-        <Text style={[label, { color: deck.chrome, fontSize: 11.5 }]}>Queue</Text>
-        <Text style={{ fontFamily: font.body, fontSize: 12.5, color: deck.chrome2 }}>{count(queue.length, "track")}</Text>
-      </View>
-    </View>
+    </>
   );
 
   return (
@@ -185,34 +165,65 @@ export default function NowPlaying() {
       <View style={styles.page}>
         <GlassGround />
         {bar}
-        <FlatList
-          data={queue}
-          keyExtractor={(item, position) => `${item.id}-${position}`}
-          ListHeaderComponent={top}
-          contentContainerStyle={{ paddingBottom: insets.bottom + 16 }}
-          renderItem={({ item, index: position }) => (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Play ${item.title}`}
-              onPress={() => usePlayer.getState().jump(position)}
-              onLongPress={() => server && showTrackMenu({ server, track: item, router, queuePosition: position })}
-              style={({ pressed }) => [styles.row, { backgroundColor: pressed ? "rgba(227,235,232,0.08)" : "transparent" }]}
-            >
-              <Lamp lit={position === index && playing} />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 14.5, color: position === index ? lamp : deck.chrome }}>
-                  {item.title}
-                </Text>
-                <Text numberOfLines={1} style={{ fontFamily: font.body, fontSize: 12.5, color: deck.chrome2 }}>
-                  {item.artistName}
-                </Text>
-              </View>
-              <Text style={{ fontFamily: font.body, fontSize: 12.5, color: deck.chrome2, fontVariant: ["tabular-nums"] }}>{formatDuration(item.duration)}</Text>
-            </Pressable>
-          )}
-        />
+        {isWide ? (
+          <View style={{ flex: 1, flexDirection: "row" }}>
+            <ScrollView style={{ flex: 1 }} contentContainerStyle={[styles.beside, width > height && { justifyContent: "center" }, { paddingBottom: insets.bottom + 24 }]}>
+              {about}
+            </ScrollView>
+            <QueueList style={{ flex: 1 }} />
+          </View>
+        ) : (
+          <QueueList>{about}</QueueList>
+        )}
       </View>
     </GroundContext>
+  );
+}
+
+/** The whole queue, the track that is on lit, under whatever is put at its top. */
+function QueueList({ children, style }: { children?: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const server = useActiveServer();
+  const queue = usePlayer((state) => state.queue);
+  const index = usePlayer((state) => state.index);
+  const playing = usePlayer((state) => state.playing);
+  return (
+    <FlatList
+      style={style}
+      data={queue}
+      keyExtractor={(item, position) => `${item.id}-${position}`}
+      ListHeaderComponent={
+        <View style={styles.detailed}>
+          {children}
+          <View style={[styles.queueHead, !children && { marginTop: 0 }]}>
+            <Text style={[label, { color: deck.chrome, fontSize: 11.5 }]}>Queue</Text>
+            <Text style={{ fontFamily: font.body, fontSize: 12.5, color: deck.chrome2 }}>{count(queue.length, "track")}</Text>
+          </View>
+        </View>
+      }
+      contentContainerStyle={{ paddingBottom: insets.bottom + 16 }}
+      renderItem={({ item, index: position }) => (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Play ${item.title}`}
+          onPress={() => usePlayer.getState().jump(position)}
+          onLongPress={({ nativeEvent }) => server && showTrackMenu({ server, track: item, router, queuePosition: position, anchor: Number(nativeEvent.target) })}
+          style={({ pressed }) => [styles.row, { backgroundColor: pressed ? "rgba(227,235,232,0.08)" : "transparent" }]}
+        >
+          <Lamp lit={position === index && playing} />
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 14.5, color: position === index ? lamp : deck.chrome }}>
+              {item.title}
+            </Text>
+            <Text numberOfLines={1} style={{ fontFamily: font.body, fontSize: 12.5, color: deck.chrome2 }}>
+              {item.artistName}
+            </Text>
+          </View>
+          <Text style={{ fontFamily: font.body, fontSize: 12.5, color: deck.chrome2, fontVariant: ["tabular-nums"] }}>{formatDuration(item.duration)}</Text>
+        </Pressable>
+      )}
+    />
   );
 }
 
@@ -222,6 +233,7 @@ const styles = StyleSheet.create({
   bar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingTop: 16, paddingBottom: 0 },
   // Room above the cover for its light, which the list would otherwise cut off.
   detailed: { paddingHorizontal: 20, paddingTop: 22 },
+  beside: { flexGrow: 1, paddingHorizontal: 32, paddingTop: 24 },
   minimal: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 24 },
   kind: { color: deck.chrome2, fontSize: 11 },
   title: { fontFamily: font.num, fontSize: 40, lineHeight: 42, color: deck.chrome, textTransform: "uppercase", marginTop: 4 },

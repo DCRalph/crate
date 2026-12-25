@@ -30,6 +30,8 @@ export const downloadCounts = [2, 4, 6] as const;
 export const appearances = ["auto", "day", "night"] as const;
 /** How Now playing is laid out: everything (with the queue), the cover, the name and the keys alone, a visualiser, or both decks and the mixer. */
 export const nowPlayingModes = ["detailed", "minimal", "visual", "mix"] as const;
+/** What an iPad has beside the page: the queue, the track that is playing, the mix, or nothing. */
+export const sides = ["queue", "playing", "mix", "none"] as const;
 /** The colour of the band: title strips, the Play key, switches. Each is light enough to carry ink. */
 export const accents = {
   coral: { band: "#ef5b34", bandDown: "#c94522" },
@@ -67,6 +69,7 @@ export type Preferences = {
   nowPlaying: (typeof nowPlayingModes)[number];
   /** The visualiser Now playing shows, by its id. */
   visualiser: string;
+  side: (typeof sides)[number];
 };
 // Wi-Fi gets the file as it is; mobile data and downloads are converted, to spare the data plan and the phone's room.
 const defaults: Preferences = {
@@ -85,6 +88,7 @@ const defaults: Preferences = {
   accent: "coral",
   nowPlaying: "detailed",
   visualiser: "ribbons",
+  side: "queue",
 };
 
 type Settings = Preferences & {
@@ -121,6 +125,7 @@ function parse(saved: string | null): Partial<Preferences> & { cloudSync?: boole
     ...(oneOf(accentNames, found.accent) ? { accent: found.accent } : {}),
     ...(oneOf(nowPlayingModes, found.nowPlaying) ? { nowPlaying: found.nowPlaying } : {}),
     ...(typeof found.visualiser === "string" ? { visualiser: found.visualiser } : {}),
+    ...(oneOf(sides, found.side) ? { side: found.side } : {}),
     ...(typeof found.sealStreams === "boolean" ? { sealStreams: found.sealStreams } : {}),
     ...(found.downloadOver === "wifi" || found.downloadOver === "any" ? { downloadOver: found.downloadOver } : {}),
     ...(typeof found.syncDownloads === "boolean" ? { syncDownloads: found.syncDownloads } : {}),

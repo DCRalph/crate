@@ -28,16 +28,21 @@ const litMs = 400;
 const warnBeats = 32;
 const knobs = ["high", "mid", "low", "filter", "fader"] as const satisfies (keyof Channel)[];
 
-/** A knob: where it is, whether it is moving, and where it goes next, in how many beats. */
-export type Setting = { value: number; lit: boolean; next: ReturnType<typeof headedFor> };
+/** A knob: where it is, whether it is moving, whether a hand has it, and where the mix turns it next, in how many beats. */
+export type Setting = { value: number; lit: boolean; held: boolean; next: ReturnType<typeof headedFor> };
 export type Strip = Record<(typeof knobs)[number], Setting>;
 /** What of the desk isn't drawn afresh every frame: only what has changed enough to see. */
 export type Shown = { strips: [Strip, Strip]; count: ReturnType<typeof countdown> | null; moves: MoveAhead[] };
 
 const round = (value: number, step: number) => Math.round(value / step) * step;
-const stripOf = (channel: Channel, before: Channel | undefined, nextOf: (knob: keyof Channel) => Setting["next"] = () => null) =>
+const stripOf = (channel: Channel, before: Channel | undefined, nextOf: (knob: keyof Channel) => Setting["next"] = () => null, hand: Partial<Channel> = {}) =>
   Object.fromEntries(
-    knobs.map((knob) => [knob, { value: round(channel[knob], knob === "filter" || knob === "fader" ? 0.01 : 0.25), lit: !!before && Math.abs(channel[knob] - before[knob]) > 1e-4, next: nextOf(knob) }]),
+    knobs.map((knob) => {
+      const held = hand[knob] !== undefined;
+      // Only what the mix turns is lit. One a hand has stays where it is, whatever was coming.
+      const lit = !held && !!before && Math.abs(channel[knob] - before[knob]) > 1e-4;
+      return [knob, { value: round(channel[knob], knob === "filter" || knob === "fader" ? 0.01 : 0.25), lit, held, next: held ? null : nextOf(knob) }];
+    }),
   ) as Strip;
 /** A desk with nothing on it. */
 export const nothingShown: Shown = { strips: [stripOf(silent, undefined), stripOf(silent, undefined)], count: null, moves: [] };
@@ -53,6 +58,8 @@ export type Heard = {
   speed: number;
   /** Where the mixer's own knobs are, if there is one. */
   channels: readonly [Channel, Channel] | null;
+  /** The knobs a hand has, where it put them. Only the iPad app has a mixer that can be used. */
+  hands?: readonly [Partial<Channel>, Partial<Channel>];
   playing: boolean;
 };
 
@@ -72,6 +79,13 @@ export function deskReader() {
     // The mixer's own word for it once a mix is running: one cut short by hand doesn't go by the plan.
     if (heard.channels && mix && (mix.swapped || heard.next !== null)) channels = heard.channels;
 
+    // What a hand has is where the hand put it, mix or no mix.
+    const hands = heard.hands ?? [{}, {}];
+    channels = [
+      { ...channels[0], ...hands[0] },
+      { ...channels[1], ...hands[1] },
+    ];
+
     // Another plan sets the knobs elsewhere, which isn't turning them.
     if (plan !== planBefore) before = [];
     planBefore = plan;
@@ -82,7 +96,7 @@ export function deskReader() {
       return next && next.beats <= warnBeats ? next : null;
     };
     const next: Shown = {
-      strips: [stripOf(channels[0], heard.playing ? then?.channels[0] : undefined, headed(0)), stripOf(channels[1], heard.playing ? then?.channels[1] : undefined, headed(1))],
+      strips: [stripOf(channels[0], heard.playing ? then?.channels[0] : undefined, headed(0), hands[0]), stripOf(channels[1], heard.playing ? then?.channels[1] : undefined, headed(1), hands[1])],
       count: moment?.count ?? null,
       moves: plan ? movesAhead(cues, plan, outAt, 4) : [],
     };
