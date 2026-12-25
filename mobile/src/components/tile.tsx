@@ -1,6 +1,6 @@
 import { useRouter } from "expo-router";
 import { Pin } from "lucide-react-native";
-import { Pressable, StyleSheet, type StyleProp, type ViewStyle } from "react-native";
+import { StyleSheet, type StyleProp, type ViewStyle } from "react-native";
 
 import type { Album, Playlist } from "@/lib/api";
 import { count } from "@/lib/format";
@@ -9,6 +9,7 @@ import { useCurrentTrack, usePlayer } from "@/lib/player";
 import { lamp } from "@/lib/theme";
 import { Draggable } from "./drag";
 import { LitCover } from "./lit-cover";
+import { Press } from "./press";
 import { Plate, Strip } from "./ui";
 
 /**
@@ -18,7 +19,7 @@ import { Plate, Strip } from "./ui";
  */
 function Tile({ name, cover, band, code, lit, pinned, onPress, style }: { name: string; cover: CoverOf; band: string; code?: string; lit: boolean; pinned?: boolean; onPress: () => void; style?: StyleProp<ViewStyle> }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={code ? `${name}, ${band}, selection ${code}` : `${name}, ${band}`} onPress={onPress} style={({ pressed }) => [{ opacity: pressed ? 0.85 : 1 }, style]}>
+    <Press accessibilityRole="button" accessibilityLabel={code ? `${name}, ${band}, selection ${code}` : `${name}, ${band}`} onPress={onPress} style={({ pressed }) => [{ opacity: pressed ? 0.85 : 1 }, style]}>
       <LitCover cover={cover} at="tile" lit={lit}>
         <Strip title={name} band={band} />
       </LitCover>
@@ -32,7 +33,7 @@ function Tile({ name, cover, band, code, lit, pinned, onPress, style }: { name: 
           <Pin size={12} color={lamp} fill={lamp} />
         </Plate>
       ) : null}
-    </Pressable>
+    </Press>
   );
 }
 

@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Search as SearchIcon } from "lucide-react-native";
-import { Animated, ScrollView, TextInput, View } from "react-native";
+import { Animated, ScrollView, View } from "react-native";
 
 import { useBottomSpace } from "@/components/bottom";
+import { Input } from "@/components/input";
 import { Screen } from "@/components/screen";
 import { useHeaderSpace, useScroll } from "@/components/screen-header";
 import { RowLight } from "@/components/light";
@@ -12,7 +13,7 @@ import { TrackList } from "@/components/track-list";
 import { Inset, Note, SectionHeading } from "@/components/ui";
 import { useTRPC } from "@/lib/api";
 import { useLayout } from "@/lib/layout";
-import { deck, font, space } from "@/lib/theme";
+import { deck, font, radius, space } from "@/lib/theme";
 
 /** How long typing has to stop for before the server is asked. */
 const settle = 250;
@@ -43,7 +44,7 @@ export default function SearchPage() {
         <View style={{ paddingHorizontal: space.lg }}>
           <Inset style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, height: 46 }}>
             <SearchIcon size={18} color={deck.chrome2} />
-            <TextInput
+            <Input
               autoFocus
               value={typed}
               onChangeText={setTyped}
@@ -55,7 +56,8 @@ export default function SearchPage() {
               clearButtonMode="while-editing"
               keyboardAppearance="dark"
               accessibilityLabel="Search"
-              style={{ flex: 1, height: 46, fontFamily: font.body, fontSize: 16.5, color: deck.chrome }}
+              box={{ flex: 1, height: 46, paddingHorizontal: 9, marginHorizontal: -9, borderRadius: radius.md }}
+              text={{ fontFamily: font.body, fontSize: 16.5, color: deck.chrome }}
             />
           </Inset>
         </View>

@@ -1,26 +1,28 @@
 import { useState } from "react";
 import { useRouter } from "expo-router";
-import { KeyboardAvoidingView, Platform, ScrollView, Text, TextInput, View } from "react-native";
+import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { Input, type InputProps } from "@/components/input";
 import { Card, Key, Mark, Note } from "@/components/ui";
 import { device } from "@/lib/layout";
 import { usePlayer } from "@/lib/player";
 import { hello, normaliseUrl, pair, useServers } from "@/lib/servers";
 import { bad, font, ink, ink2, label, space, usePalette } from "@/lib/theme";
 
-function Field({ label: text, ...input }: { label: string } & React.ComponentProps<typeof TextInput>) {
+function Field({ label: text, ...input }: { label: string } & Omit<InputProps, "box" | "text">) {
   const palette = usePalette();
   return (
     <View style={{ gap: 5 }}>
       <Text style={[label, { color: ink2, fontSize: 11 }]}>{text}</Text>
-      <TextInput
+      <Input
         accessibilityLabel={text}
         autoCapitalize="none"
         autoCorrect={false}
         placeholderTextColor="#a89f86"
         {...input}
-        style={{ fontFamily: font.body, fontSize: 16, color: ink, backgroundColor: "#fffbf0", borderWidth: 1, borderColor: palette.stripLine, borderRadius: 6, paddingHorizontal: 12, height: 44 }}
+        box={{ backgroundColor: "#fffbf0", borderWidth: 1, borderColor: palette.stripLine, borderRadius: 6, paddingHorizontal: 12, height: 44 }}
+        text={{ fontFamily: font.body, fontSize: 16, color: ink }}
       />
     </View>
   );

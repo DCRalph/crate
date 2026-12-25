@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Screen } from "@/components/screen";
 import { useHeaderSpace, useScroll } from "@/components/screen-header";
+import { crossfadeChoices, keptChoices, normaliseChoices, Row, Setting } from "@/components/setting";
 import { Card, Choice, Key, Note, SectionHeading } from "@/components/ui";
 import { useTRPC } from "@/lib/api";
 import { cloudAvailable, cloudBuiltIn } from "@/lib/cloud";
@@ -20,36 +21,17 @@ import { canMix } from "@/lib/mixer";
 import { usePlayer } from "@/lib/player";
 import { forgetRecent, useRecent } from "@/lib/recent";
 import { unpair, useActiveServer, useServers } from "@/lib/servers";
-import { accents, appearances, crossfades, downloadCounts, keptCounts, nowPlayingModes, qualityName, useSettings, type Accent, type Quality } from "@/lib/settings";
+import { accents, appearances, downloadCounts, nowPlayingModes, qualityName, useSettings, type Accent, type Quality } from "@/lib/settings";
 import { font, ink, ink2, space, usePalette } from "@/lib/theme";
 
 const connectionChoices = [
   { value: "wifi", label: "Wi-Fi only" },
   { value: "any", label: "Any connection" },
 ] as const;
-const keptChoices = keptCounts.map((value) => ({ value, label: value ? String(value) : "Off" }));
-const crossfadeChoices = crossfades.map((value) => ({ value, label: value ? `${value} s` : "Off" }));
-const normaliseChoices = [
-  { value: "off", label: "Off" },
-  { value: "track", label: "Each track" },
-  { value: "album", label: "Each album" },
-] as const;
 const countChoices = downloadCounts.map((value) => ({ value, label: String(value) }));
 const appearanceChoices = appearances.map((value) => ({ value, label: value }));
 const nowPlayingChoices = nowPlayingModes.map((value) => ({ value, label: value }));
 const accentNames = Object.keys(accents) as Accent[];
-
-function Row({ label: text, value, last = false }: { label: string; value: string; last?: boolean }) {
-  const palette = usePalette();
-  return (
-    <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 12, paddingVertical: 9, borderBottomWidth: last ? 0 : 1, borderBottomColor: palette.stripLine }}>
-      <Text style={{ fontFamily: font.body, fontSize: 14.5, color: ink2 }}>{text}</Text>
-      <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 14.5, color: ink, flexShrink: 1 }}>
-        {value}
-      </Text>
-    </View>
-  );
-}
 
 /** A setting chosen on a page of its own: its name, what it is now, and the way there. */
 function LinkRow({ title, value, onPress, last = false }: { title: string; value: string; onPress: () => void; last?: boolean }) {
@@ -77,23 +59,6 @@ function LinkRow({ title, value, onPress, last = false }: { title: string; value
       </Text>
       <ChevronRight size={17} color={ink2} strokeWidth={2.2} />
     </Pressable>
-  );
-}
-
-/** One setting on a card: its name, a line about it, and its control. A switch sits beside them (`aside`); anything wider goes under. */
-function Setting({ title, note, aside, children, last = false }: { title: string; note?: string; aside?: ReactNode; children?: ReactNode; last?: boolean }) {
-  const palette = usePalette();
-  return (
-    <View style={{ gap: 8, paddingVertical: 12, borderBottomWidth: last ? 0 : 1, borderBottomColor: palette.stripLine }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text style={{ fontFamily: font.medium, fontSize: 15, color: ink }}>{title}</Text>
-          {note ? <Note onPrint>{note}</Note> : null}
-        </View>
-        {aside}
-      </View>
-      {children}
-    </View>
   );
 }
 

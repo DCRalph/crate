@@ -3,24 +3,14 @@ import { useIsFocused, useNavigation, useRouter, type NativeStackHeaderItemButto
 import { StyleSheet, Text, View } from "react-native";
 
 import { useLayout } from "@/lib/layout";
-import { GroundContext, font, glass, usePalette, type Ground } from "@/lib/theme";
-import { falloff } from "./light";
+import { GroundContext, font, usePalette, type Ground } from "@/lib/theme";
 import { SystemScrollEdge } from "./scroll-edge";
+import { glassGround } from "./window";
 import { useScrolledPast, type Scroll } from "./screen-header";
-
-/** The glass window's own light: a faint sheen across its top, as the website's `glass-window`, tapering away with no edge. Still, and under everything. */
-export function GlassGround({ children }: { children?: ReactNode }) {
-  return (
-    <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.glass]}>
-      {children}
-    </View>
-  );
-}
 
 const styles = StyleSheet.create({
   name: { fontFamily: font.title, fontSize: 22 },
   hidden: { position: "absolute", opacity: 0 },
-  glass: { backgroundColor: glass, overflow: "hidden", experimental_backgroundImage: `radial-gradient(120% 360px at 50% 0%, ${falloff("60, 120, 125", 0.2)})` },
 });
 
 type SFSymbol = Extract<NonNullable<NativeStackHeaderItemButton["icon"]>, { type: "sfSymbol" }>["name"];
@@ -106,7 +96,7 @@ export function Screen({
 
   return (
     <GroundContext value={ground}>
-      <View style={[{ flex: 1 }, ground === "glass" ? styles.glass : { backgroundColor: palette.cab }]}>
+      <View style={[{ flex: 1 }, ground === "glass" ? glassGround : { backgroundColor: palette.cab }]}>
         {children}
         <SystemScrollEdge isFocused={isFocused} pointerEvents="none" style={styles.hidden} />
         {full && titleAt !== undefined ? (

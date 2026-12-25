@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { PanResponder, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { PanResponder, Platform, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 
 import { phraseLights } from "~/lib/automix/countdown";
 import { cuesOf } from "~/lib/automix/cues";
@@ -70,7 +70,7 @@ const handOn = ({ held, channel }: DeckLook): Partial<Channel> => Object.fromEnt
  * phone (`mix-view.tsx`), the whole of an iPad (`mix-table.tsx`) and the
  * column beside the page (`side.tsx`). A track stays on its deck: once it has
  * taken over, the next one is put on the other. `hands` is for the desk that
- * can be used and not only watched; it is null where Automix isn't running.
+ * can be used and not only watched; it is null where Automix isn't running, and on a TV.
  */
 export function useMixDesk(track: Track) {
   const palette = usePalette();
@@ -167,7 +167,7 @@ export function useMixDesk(track: Track) {
     message,
     action,
     hands:
-      canMix && automix && !isLinked
+      canMix && automix && !isLinked && !Platform.isTV
         ? {
             hold: (slot: Slot, knob: keyof Channel, value: number) => {
               holdKnob(slot, knob, value);

@@ -1,41 +1,16 @@
-import { memo, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PanResponder, View } from "react-native";
-import Svg, { Path } from "react-native-svg";
 
 import { useTRPC } from "@/lib/api";
-
-/** A bar and the gap after it, in points: a bar one wide, then half a point of gap, as on the website. */
-const pitch = 1.5;
-
-/** The bars as one path, about a centre line. */
-export const Bars = memo(function Bars({ peaks, count, color, opacity }: { peaks: number[]; count: number; color: string; opacity: number }) {
-  const path = useMemo(() => {
-    let d = "";
-    for (let bar = 0; bar < count; bar++) {
-      const from = Math.floor((bar * peaks.length) / count);
-      const to = Math.max(from + 1, Math.floor(((bar + 1) * peaks.length) / count));
-      let peak = 0;
-      for (let i = from; i < to; i++) peak = Math.max(peak, peaks[i] ?? 0);
-      // Never nothing: silence is still a thin line.
-      const height = Math.max(4, (peak / 255) * 100);
-      d += `M${bar * pitch} ${(100 - height) / 2}h1v${height}h-1z`;
-    }
-    return d;
-  }, [peaks, count]);
-  return (
-    <Svg width="100%" height="100%" viewBox={`0 0 ${count * pitch} 100`} preserveAspectRatio="none">
-      <Path d={path} fill={color} opacity={opacity} />
-    </Svg>
-  );
-});
+import { Bars, pitch } from "./bars";
 
 /**
  * A track drawn as its waveform, one colour (or its played part in `lit`): the
  * played part solid, the rest faint. Touch or drag along it to move through the track; the move happens
  * when the finger lifts. With no waveform to draw it is a plain line.
  */
-export function Waveform({ trackId, position, duration, color, lit = color, onSeek, height = 40 }: { trackId: number | undefined; position: number; duration: number; color: string; lit?: string; onSeek: (seconds: number) => void; height?: number }) {
+export function Waveform({ trackId, position, duration, color, lit = color, onSeek, height = 40 }: { trackId: number | undefined; position: number; duration: number; color: string; lit?: string; onSeek?: (seconds: number) => void; height?: number }) {
   const trpc = useTRPC();
   const waveform = useQuery(trpc.library.waveform.queryOptions({ trackId: trackId ?? 0 }, { enabled: trackId !== undefined, staleTime: Infinity, retry: false }));
   const [width, setWidth] = useState(0);
@@ -53,7 +28,7 @@ export function Waveform({ trackId, position, duration, color, lit = color, onSe
       onPanResponderGrant: (event) => setTouched(share(event.nativeEvent.locationX)),
       onPanResponderMove: (event) => setTouched(share(event.nativeEvent.locationX)),
       onPanResponderRelease: (event) => {
-        onSeek(share(event.nativeEvent.locationX) * duration);
+        onSeek?.(share(event.nativeEvent.locationX) * duration);
         setTouched(null);
       },
       onPanResponderTerminate: () => setTouched(null),
@@ -62,7 +37,8 @@ export function Waveform({ trackId, position, duration, color, lit = color, onSe
 
   return (
     <View
-      accessibilityRole="adjustable"
+      accessibilityRole={onSeek ? "adjustable" : undefined}
+      pointerEvents={onSeek ? "auto" : "none"}
       accessibilityLabel="Seek"
       style={{ flex: 1, height, justifyContent: "center" }}
       onLayout={(event) => setWidth(Math.round(event.nativeEvent.layout.width))}

@@ -1,5 +1,6 @@
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from "expo-audio";
 import { Directory, File, Paths } from "expo-file-system";
+import { Platform } from "react-native";
 import { create } from "zustand";
 
 import type { NoMix } from "~/lib/automix/desk";
@@ -228,7 +229,8 @@ function tidy(keep: string[]) {
 
 // The queue as it was when the app was last open, and what this phone knows of the queue saved on the server.
 type Saved = Pick<Player, "queue" | "index" | "serverId" | "from" | "repeat" | "unshuffled" | "position"> & { syncedAt?: string; dismissedAt?: string; link?: Linked };
-const savedFile = () => new File(Paths.document, "queue.json");
+/** A TV app has no folder of its own that lasts: only its cache, which tvOS may clear. The server has the queue too. */
+const savedFile = () => new File(Platform.isTV ? Paths.cache : Paths.document, "queue.json");
 /** When the server last took this phone's queue, by the server's clock. A later time there means another device has saved since. */
 let syncedAt: string | undefined;
 /** An offer the person turned down, so it isn't made again. */

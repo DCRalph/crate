@@ -17,7 +17,7 @@ export const phrase = defineVisualiser({
   },
   create(canvas) {
     const g = canvas.getContext("2d")!;
-    const font = getComputedStyle(document.body).fontFamily || "system-ui, sans-serif";
+    const font = canvas.ownerDocument.defaultView?.getComputedStyle(canvas.ownerDocument.body).fontFamily || "system-ui, sans-serif";
     let width = 1;
     let height = 1;
     return {

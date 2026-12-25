@@ -1,4 +1,4 @@
-# Crate for iOS and iPadOS
+# Crate for iOS, iPadOS and Apple TV
 
 The native app for a Crate server. Expo (SDK 57), expo-router, tRPC with TanStack Query, Zustand. It lives in the server's repo so it can share the API's types and a few plain modules with it.
 
@@ -24,6 +24,10 @@ The native app for a Crate server. Expo (SDK 57), expo-router, tRPC with TanStac
   - Now playing covers the window. Detailed has the queue beside the track. Mix has a mixer to use: touch a knob or a fader and it is yours, ringed in ivory, while Automix works the rest. Hand back returns them all, and a deck's own go back when its next track is put on.
   - Rest a finger on a track, an album or a playlist to pick it up, then drop it anywhere in the queue or on a playlist in the rail. Rows of the queue are moved the same way, and a playlist's tracks by their grips on its Edit page.
   - With a keyboard, hold ⌘ for the shortcuts, which the menu bar has too. Space plays and pauses, and a tile's code and Enter plays it ("B3").
+- **Apple TV.** The same app with fewer pages, for playing music from the sofa: Home, Albums, Playlists, Most played, Search and a short page of settings, in the iPad's cabinet. Everything is worked with the remote.
+  - Now playing has the same four layouts. Detailed has the queue beside the track; over Minimal and the visualisers the keys fade once the remote is put down; Mix shows the mixer at work, and turns Automix on or calls a mix off, but its knobs are only to be watched.
+  - Left and Right on a waveform move through the track, ten seconds a press or on and on while held. Play/Pause on the remote works on every page.
+  - Settings have the streaming quality, how many played tracks are kept, Automix, crossfade, volume and appearance. Downloads, editing playlists and the rack of decks are left to the phone, which sees the TV as one of its decks.
 
 ## How audio is sealed
 
@@ -59,6 +63,19 @@ To send it to TestFlight, with Xcode signed in to the team:
 TEAM_ID=XXXXXXXXXX ./scripts/testflight.sh
 ```
 
+### Apple TV
+
+`EXPO_TV=1` makes the TV app. It has to be there for every step, and `ios/` holds one of the two apps at a time, so clear it when changing over:
+
+```sh
+EXPO_TV=1 ICLOUD=0 bunx expo prebuild -p ios --clean
+EXPO_TV=1 ICLOUD=0 bunx expo run:ios --device   # then pick an Apple TV
+```
+
+`EXPO_TV=1` in front of `./scripts/testflight.sh` sends the TV app to TestFlight. Its icon and Top Shelf picture are in `assets/tv/`, the icon in two layers.
+
+React Native comes from `react-native-tvos` for all of them; on a phone it is React Native as it is.
+
 ## Layout
 
 - `app/` the pages (expo-router), on a native stack. `(tabs)` holds the library's four pages; an album, a playlist and the settings are pushed over them, and the deck floats over all of it.
@@ -87,3 +104,11 @@ TEAM_ID=XXXXXXXXXX ./scripts/testflight.sh
 - `modules/car` and `src/lib/car.ts` CarPlay: the native side builds the templates, JavaScript fills them and plays what is chosen.
 - `patches/` a fix to expo-audio, which added another set of play/pause handlers each track, so a car's Play key toggled several times a press; and one to react-native-screens, which swapped what is on the bar all at once, so that a playlist's name arrives the way the system animates it.
 - `plugins/with-scene-lifecycle.js` goes when the app moves to Expo SDK 58.
+
+For the TV:
+
+- `tv/` its pages (expo-router), in place of `app/`. `tv/_layout.tsx` lays all of it out in 1200 by 675 points and draws it 1.6 times bigger, so that an iPad's parts are the right size from a sofa.
+- `*.tv.ts` and `*.tv.tsx` are taken instead of the file of the same name on a TV (`metro.config.js`): track lists, waveforms, text fields and pages are other parts there. `src/components/tv/` has what only a TV has.
+- `src/components/press.tsx` anything that can be pressed. On a TV it is what the remote moves between, framed in ivory while the remote is on it. A `TVFocusGuideView` round a row lets the remote find it from further along; on a phone it is a plain view.
+- `src/lib/canvas.ts` a TV has no web view, so the visualisers and Mix's waveforms, the website's own canvas code, are drawn on this stand-in for a `<canvas>` over Skia. `../src/lib/visualisers/shader.ts` is where a shader runs on WebGL or on it. Only the TV app has Skia in it (`react-native.config.js`).
+- `modules/sharpness` text, icons and borders drawn with the pixels they are seen at, not stretched to them.

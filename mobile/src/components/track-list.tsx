@@ -11,10 +11,11 @@ import { useCurrentTrack, usePlayer } from "@/lib/player";
 import { useSelectable } from "@/lib/selection";
 import { useActiveServer } from "@/lib/servers";
 import { font, ink, ink2, label, usePalette } from "@/lib/theme";
+import { Bars } from "./bars";
 import { Draggable } from "./drag";
 import { showTrackMenu } from "./track-menu";
 import { Card, Cover, Lamp } from "./ui";
-import { Bars, Waveform } from "./waveform";
+import { Waveform } from "./waveform";
 
 /** Width of the first column: the lamp and the row's number. */
 const numberWidth = 40;

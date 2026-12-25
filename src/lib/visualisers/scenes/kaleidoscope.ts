@@ -19,7 +19,7 @@ export const kaleidoscope = defineVisualiser({
   },
   create(canvas) {
     const g = canvas.getContext("2d")!;
-    const wedge = document.createElement("canvas");
+    const wedge = canvas.ownerDocument.createElement("canvas");
     const w = wedge.getContext("2d")!;
     let width = 1;
     let height = 1;

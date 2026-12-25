@@ -11,7 +11,8 @@ import { useTRPC } from "@/lib/api";
 import { space } from "@/lib/theme";
 import type { PlayRange } from "~/lib/most-played";
 
-const ranges = [
+/** The times it can be counted over. */
+export const ranges = [
   { value: "30d", label: "30 days" },
   { value: "90d", label: "90 days" },
   { value: "all", label: "All time" },

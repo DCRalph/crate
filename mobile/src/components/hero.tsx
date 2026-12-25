@@ -37,10 +37,7 @@ export function Backdrop({ cover }: { cover: CoverOf }) {
  * of the page's own (`children`).
  */
 export function Hero({ cover, kind, title, by, facts, from, tracks, children }: { cover: CoverOf; kind: string; title: string; by?: string; facts: string[]; from: string; tracks: Track[]; children?: ReactNode }) {
-  const server = useActiveServer();
-  const mine = usePlayer((state) => state.from === from && state.serverId === server?.id && state.queue.length > 0);
-  const sounding = usePlayer((state) => state.playing) && mine;
-  const { play, toggle, toggleShuffle } = usePlayer.getState();
+  const mine = useIsOn(from);
   const { pane } = useLayout();
   const isBig = isRoomy(pane);
 
@@ -64,21 +61,40 @@ export function Hero({ cover, kind, title, by, facts, from, tracks, children }: 
         </View>
       </View>
       <View style={styles.keys}>
-        <Key tone="brand" icon={sounding ? Pause : Play} fill label={sounding ? "Pause" : "Play"} disabled={!tracks.length} onPress={() => (mine ? toggle() : server && play(server, tracks, 0, from))} />
-        <Key
-          icon={Shuffle}
-          name="Shuffle"
-          disabled={tracks.length < 2}
-          onPress={() => {
-            if (!server) return;
-            // Any track first, then the rest mixed after it.
-            play(server, tracks, Math.floor(Math.random() * tracks.length), from);
-            toggleShuffle();
-          }}
-        />
+        <PlayKeys from={from} tracks={tracks} />
         {children}
       </View>
     </View>
+  );
+}
+
+/** Whether what is playing was played from here. */
+export function useIsOn(from: string) {
+  const server = useActiveServer();
+  return usePlayer((state) => state.from === from && state.serverId === server?.id && state.queue.length > 0);
+}
+
+/** The keys that play a list of tracks: Play, which is Pause while it is what is playing, and Shuffle. */
+export function PlayKeys({ from, tracks }: { from: string; tracks: Track[] }) {
+  const server = useActiveServer();
+  const mine = useIsOn(from);
+  const sounding = usePlayer((state) => state.playing) && mine;
+  const { play, toggle, toggleShuffle } = usePlayer.getState();
+  return (
+    <>
+      <Key first tone="brand" icon={sounding ? Pause : Play} fill label={sounding ? "Pause" : "Play"} disabled={!tracks.length} onPress={() => (mine ? toggle() : server && play(server, tracks, 0, from))} />
+      <Key
+        icon={Shuffle}
+        name="Shuffle"
+        disabled={tracks.length < 2}
+        onPress={() => {
+          if (!server) return;
+          // Any track first, then the rest mixed after it.
+          play(server, tracks, Math.floor(Math.random() * tracks.length), from);
+          toggleShuffle();
+        }}
+      />
+    </>
   );
 }
 

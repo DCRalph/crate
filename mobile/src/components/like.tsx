@@ -1,10 +1,10 @@
 import { useMutation } from "@tanstack/react-query";
 import { Heart } from "lucide-react-native";
-import { Pressable } from "react-native";
 import { create } from "zustand";
 
 import { useTRPC, type Track } from "@/lib/api";
 import { deck, lamp } from "@/lib/theme";
+import { Press } from "./press";
 
 /** Likes changed on this device since the queue was made, which still carries what the server said then. */
 const useLikedHere = create<Record<number, boolean>>()(() => ({}));
@@ -16,7 +16,7 @@ export function Like({ track }: { track: Track }) {
   const set = (id: number, starred: boolean) => useLikedHere.setState({ [id]: starred });
   const star = useMutation(trpc.library.star.mutationOptions({ onError: (_error, input) => set(input.id, !input.starred) }));
   return (
-    <Pressable
+    <Press
       accessibilityRole="button"
       accessibilityLabel={on ? `Unlike ${track.title}` : `Like ${track.title}`}
       accessibilityState={{ selected: on }}
@@ -27,6 +27,6 @@ export function Like({ track }: { track: Track }) {
       }}
     >
       <Heart size={20} color={on ? lamp : deck.chrome2} fill={on ? lamp : "transparent"} />
-    </Pressable>
+    </Press>
   );
 }

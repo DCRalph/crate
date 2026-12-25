@@ -60,6 +60,9 @@ export const deck = night;
 export type Ground = "glass" | "cabinet";
 export const GroundContext = createContext<Ground>("cabinet");
 
+/** Whether a part is on a card of ivory print, where a TV's ivory frame round a key would not show and is ink instead. */
+export const PrintContext = createContext(false);
+
 /** The colours of the ground a part is on: its colour, the lettering on it and the quieter lettering. */
 export function useGround() {
   const ground = useContext(GroundContext);

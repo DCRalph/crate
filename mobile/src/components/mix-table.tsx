@@ -1,5 +1,5 @@
 import { memo, useRef, type ReactNode } from "react";
-import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { StyleSheet, Text, TVFocusGuideView, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Svg, { Circle, Path } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -8,9 +8,10 @@ import type { Setting, Slot, Strip } from "~/lib/automix/desk";
 import type { Channel } from "~/lib/automix/moves";
 import { DeckName, Lanes, PhraseLights, useMixDesk } from "@/components/mix-desk";
 import { arc, decibels, eqAt, eqTurn, filterReads, wholeArc } from "@/components/mix-view";
-import { Seek, Transport } from "@/components/transport";
+import { TransportLine } from "@/components/transport";
 import { Key } from "@/components/ui";
 import type { Track } from "@/lib/api";
+import { useLayout } from "@/lib/layout";
 import { deck, font, glass, glassLine, ink, label, lamp } from "@/lib/theme";
 
 type Hold = NonNullable<ReturnType<typeof useMixDesk>["hands"]>["hold"];
@@ -20,12 +21,14 @@ type Hold = NonNullable<ReturnType<typeof useMixDesk>["hands"]>["hold"];
  * mixer big enough to use. Automix works it until a knob or a fader is
  * touched, which is then the hand's, ringed in ivory, while Automix carries
  * on with the rest. Hand back gives them all back, and a deck's own go back
- * when its next track is put on. On its side the two channels are either side
- * of the count; upright they are under it.
+ * when its next track is put on. On a TV it is only watched. On its side the
+ * two channels are either side of the count; upright they are under it.
  */
 export function MixTable({ track, bar }: { track: Track; bar: ReactNode }) {
   const insets = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
+  const { width, height } = useLayout();
+  // Clear of a TV's edges, which has more of an inset than this.
+  const side = Math.max(20, insets.left);
   const isAcross = width > height && width >= 960;
   const { decks, lanes, scrubbed, strips, count, message, action, hands } = useMixDesk(track);
 
@@ -53,21 +56,19 @@ export function MixTable({ track, bar }: { track: Track; bar: ReactNode }) {
   return (
     <View style={{ flex: 1 }}>
       {bar}
-      <DeckName {...decks[0]} style={styles.name} />
-      <Lanes {...lanes} style={{ marginHorizontal: 20 }} />
-      <DeckName {...decks[1]} style={styles.name} />
-      <View style={styles.desk}>
+      <DeckName {...decks[0]} style={[styles.name, { paddingHorizontal: side }]} />
+      <Lanes {...lanes} style={{ marginHorizontal: side }} />
+      <DeckName {...decks[1]} style={[styles.name, { paddingHorizontal: side }]} />
+      {/* A TV's remote finds the one key here from anywhere above or below it. */}
+      <TVFocusGuideView autoFocus style={[styles.desk, { paddingHorizontal: side }]}>
         {isAcross ? null : middle}
         <View style={{ flexDirection: "row", gap: isAcross ? 8 : 20 }}>
           {channel(0)}
           {isAcross ? middle : null}
           {channel(1)}
         </View>
-      </View>
-      <View style={[styles.foot, { paddingBottom: 14 + insets.bottom / 2 }]}>
-        <Transport small />
-        <Seek track={track} lit={lamp} at={scrubbed} style={{ flex: 1, height: 50 }} />
-      </View>
+      </TVFocusGuideView>
+      <TransportLine track={track} lit={lamp} at={scrubbed} style={[styles.foot, { paddingHorizontal: side, paddingBottom: 14 + insets.bottom / 2 }]} />
     </View>
   );
 }
@@ -189,8 +190,8 @@ const Fader = memo(function Fader({ setting, slot, hold }: ControlProps) {
 });
 
 const styles = StyleSheet.create({
-  name: { height: 60, paddingHorizontal: 20 },
-  desk: { backgroundColor: deck.cab2, experimental_backgroundImage: "linear-gradient(180deg, #22505a, #143a40)", borderTopWidth: 1, borderTopColor: glassLine, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 12, gap: 14 },
+  name: { height: 60 },
+  desk: { backgroundColor: deck.cab2, experimental_backgroundImage: "linear-gradient(180deg, #22505a, #143a40)", borderTopWidth: 1, borderTopColor: glassLine, paddingTop: 16, paddingBottom: 12, gap: 14 },
   middle: { alignItems: "center", justifyContent: "center", minHeight: 158 },
   // Its own height, whatever is in it, so that nothing moves as a mix comes and goes.
   count: { fontFamily: font.num, fontSize: 66, lineHeight: 70, color: deck.chrome, fontVariant: ["tabular-nums"] },
@@ -203,5 +204,5 @@ const styles = StyleSheet.create({
   cap: { position: "absolute", left: -15, width: 35, height: 16, borderRadius: 3, backgroundColor: deck.strip, justifyContent: "center", shadowColor: "#000", shadowOpacity: 0.5, shadowRadius: 3, shadowOffset: { width: 0, height: 2 } },
   heldCap: { borderWidth: 2, borderColor: "#ffffff", height: 18 },
   goes: { position: "absolute", left: 9, width: 8, height: 2, borderRadius: 1, backgroundColor: deck.chrome },
-  foot: { flexDirection: "row", alignItems: "center", gap: 16, paddingHorizontal: 20, paddingTop: 14, backgroundColor: "#143a40", borderTopWidth: 1, borderTopColor: "rgba(0,0,0,0.25)" },
+  foot: { paddingTop: 14, backgroundColor: "#143a40", borderTopWidth: 1, borderTopColor: "rgba(0,0,0,0.25)" },
 });

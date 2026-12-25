@@ -19,7 +19,7 @@ import { Like } from "./like";
 import { LitCover } from "./lit-cover";
 import { DeckName, Lanes, useMixDesk } from "./mix-desk";
 import { MixCount, SmallChannel } from "./mix-view";
-import { GlassGround } from "./screen";
+import { GlassGround } from "./window";
 import { Fade } from "./screen-header";
 import { showTrackMenu } from "./track-menu";
 import { RepeatSign, ShuffleSign } from "./transport";

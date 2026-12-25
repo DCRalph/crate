@@ -1,5 +1,6 @@
 import * as Device from "expo-device";
 import * as SecureStore from "expo-secure-store";
+import { Platform } from "react-native";
 import { create } from "zustand";
 
 import { device } from "./layout";
@@ -66,7 +67,7 @@ export const activeServer = () => useServers.getState().servers.find((server) =>
 /** What every request to a server carries: who this device is, and what it is. */
 export const authHeaders = (server: Pick<Server, "token">) => ({
   Authorization: `Bearer ${server.token}`,
-  "x-crate-client": `Crate for iOS${Device.modelName ? `, ${Device.modelName}` : ""}`,
+  "x-crate-client": `Crate for ${Platform.isTV ? "tvOS" : "iOS"}${Device.modelName ? `, ${Device.modelName}` : ""}`,
 });
 
 /** An address as typed, made whole: "192.168.1.20:3000" becomes "http://192.168.1.20:3000". */
@@ -98,7 +99,7 @@ export async function pair(url: string, username: string, password: string): Pro
   const response = await fetch(`${url}/api/app/pair`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ username, password, device: Device.deviceName ?? Device.modelName ?? "iPhone" }),
+    body: JSON.stringify({ username, password, device: Device.deviceName ?? Device.modelName ?? (Platform.isTV ? device : "iPhone") }),
   }).catch(() => null);
   if (!response) throw new Error("Couldn't reach the server.");
   const body = (await response.json().catch(() => null)) as { token?: string; user?: Server["user"]; message?: string } | null;

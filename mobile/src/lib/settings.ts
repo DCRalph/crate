@@ -1,4 +1,6 @@
 import { File, Paths } from "expo-file-system";
+import * as SecureStore from "expo-secure-store";
+import { Platform } from "react-native";
 import { create } from "zustand";
 
 import type { Normalise } from "~/lib/replay-gain";
@@ -149,6 +151,19 @@ function parse(saved: string | null): Partial<Preferences> & { cloudSync?: boole
 const preferencesOf = (state: Preferences) => Object.fromEntries((Object.keys(defaults) as (keyof Preferences)[]).map((key) => [key, state[key]])) as Preferences;
 
 const file = () => new File(Paths.document, "settings.json");
+/** Where they are on a TV, which has no folder that lasts for a file to be in. */
+const tvKey = "crate.settings.v1";
+function readSaved() {
+  if (Platform.isTV) return SecureStore.getItem(tvKey);
+  const saved = file();
+  return saved.exists ? saved.textSync() : null;
+}
+function writeSaved(text: string) {
+  if (Platform.isTV) return SecureStore.setItem(tvKey, text);
+  const saved = file();
+  if (!saved.exists) saved.create();
+  saved.write(text);
+}
 
 /**
  * The app's settings. Saved on the phone, and, when the person turns iCloud
@@ -156,11 +171,7 @@ const file = () => new File(Paths.document, "settings.json");
  * another device arrives here while the app runs.
  */
 export const useSettings = create<Settings>()((set, get) => {
-  const saveHere = () => {
-    const saved = file();
-    if (!saved.exists) saved.create();
-    saved.write(JSON.stringify({ ...preferencesOf(get()), cloudSync: get().cloudSync }));
-  };
+  const saveHere = () => writeSaved(JSON.stringify({ ...preferencesOf(get()), cloudSync: get().cloudSync }));
   /** Takes on what iCloud holds. Only preferences: whether to use iCloud at all is this phone's own choice. */
   const adopt = (fromCloud: string | null) => {
     const { cloudSync: _theirs, ...preferences } = parse(fromCloud);
@@ -176,8 +187,7 @@ export const useSettings = create<Settings>()((set, get) => {
     ...defaults,
     cloudSync: false,
     load: () => {
-      const saved = file();
-      set(parse(saved.exists ? saved.textSync() : null));
+      set(parse(readSaved()));
       if (get().cloudSync) adopt(readCloud());
     },
     change: (patch) => {

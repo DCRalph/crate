@@ -18,4 +18,7 @@ config.resolver.nodeModulesPaths = [path.resolve(projectRoot, "node_modules")];
 config.watchFolders = [projectRoot, serverSrc];
 config.resolver.extraNodeModules = { ...config.resolver.extraNodeModules, "~": serverSrc };
 
+// The Apple TV app takes `thing.tv.tsx` where there is one.
+if (process.env.EXPO_TV === "1") config.resolver.sourceExts = [...config.resolver.sourceExts.map((ext) => `tv.${ext}`), ...config.resolver.sourceExts];
+
 module.exports = config;

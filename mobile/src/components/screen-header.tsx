@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Animated, FlatList, ScrollView, StyleSheet } from "react-native";
+import { Animated, FlatList, Platform, ScrollView, StyleSheet } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 
@@ -10,6 +10,8 @@ import { glass } from "@/lib/theme";
 const headerHeight = 72;
 /** The system starts its bar lower in a pane, which has no status bar over it. */
 const paneHeaderHeight = 88;
+/** A TV's page has its name there and no bar (`screen.tv.tsx`). */
+const tvHeaderHeight = 70;
 
 /** What a page tells its bar: how far it has scrolled, and the way back to its top. */
 export type Scroll = { y: Animated.Value; toTop: () => void };
@@ -44,7 +46,7 @@ export function useScrolledPast({ y }: Scroll, at?: number) {
 /** Room a page leaves above its content, for the bar. */
 export function useHeaderSpace() {
   const { isWide } = useLayout();
-  return useSafeAreaInsets().top + (isWide ? paneHeaderHeight : headerHeight);
+  return useSafeAreaInsets().top + (Platform.isTV ? tvHeaderHeight : isWide ? paneHeaderHeight : headerHeight);
 }
 
 /** Content dissolving into the glass at the bottom edge, under the floating tabs and deck. Fixed, and ignores touches. */

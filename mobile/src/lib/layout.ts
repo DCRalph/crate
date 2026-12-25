@@ -4,7 +4,7 @@ import { useSettings } from "./settings";
 
 /** Whether this is an iPad, and what the app calls the device it is on. */
 export const isPad = Platform.OS === "ios" && Platform.isPad;
-export const device = isPad ? "iPad" : "phone";
+export const device: string = isPad ? "iPad" : "phone";
 
 /** A window this wide is the cabinet: the rail, the page and the queue side by side. An iPad mini held upright is 744. Anything narrower is laid out as on a phone. */
 const wideFrom = 700;
@@ -33,5 +33,5 @@ export function useLayout() {
   const side = isRoomy ? 296 : 262;
   const pane = isWide ? width - rail - glassGap - (hasSide ? side + glassGap : 0) : width;
   const corner = width < screen.width || height < screen.height ? buttons : 0;
-  return { width, isWide, isRoomy, rail, side, pane, corner };
+  return { width, height, isWide, isRoomy, rail, side, pane, corner };
 }

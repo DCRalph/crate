@@ -10,9 +10,23 @@ const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), 
 const icloud = process.env.ICLOUD !== "0";
 // `CARPLAY=1` makes Crate a CarPlay audio app (`plugins/with-carplay.js`). A phone build with it signs only once Apple has granted the entitlement.
 const carplay = process.env.CARPLAY === "1";
+// `EXPO_TV=1` makes the Apple TV app: the same project with pages of its own (`tv/`), and `*.tv.tsx` in place of a part that a TV has another of (`metro.config.js`).
+const tv = process.env.EXPO_TV === "1";
+
+// The TV's icon is in two layers, which come apart a little as the remote moves over it.
+const layers = (name: string) => ({ front: `./assets/tv/${name}-front.png`, back: `./assets/tv/${name}-back.png` });
+const tvImages = {
+  iconLayers: layers("icon"),
+  iconSmallLayers: layers("small"),
+  iconSmall2xLayers: layers("small-2x"),
+  topShelf: "./assets/tv/shelf.png",
+  topShelf2x: "./assets/tv/shelf-2x.png",
+  topShelfWide: "./assets/tv/shelf-wide.png",
+  topShelfWide2x: "./assets/tv/shelf-wide-2x.png",
+};
 
 /**
- * Crate for iPhone and iPad. It talks to servers people run themselves, usually at home
+ * Crate for iPhone, iPad and Apple TV. It talks to servers people run themselves, usually at home
  * and often by a plain address on the local network, so it is allowed to make
  * plain-http connections. Audio it keeps is sealed by the server either way
  * (see `src/lib/sealed.ts`).
@@ -40,7 +54,7 @@ const config: ExpoConfig = {
     },
   },
   plugins: [
-    "expo-router",
+    ["expo-router", { root: tv ? "tv" : "app" }],
     "expo-secure-store",
     "expo-asset",
     "expo-font",
@@ -49,11 +63,14 @@ const config: ExpoConfig = {
     ["expo-splash-screen", { backgroundColor: "#0e2b2f", image: "./assets/splash.png", imageWidth: 180 }],
     // Before the scene plugin in this list, so that it runs after it and builds the car's scene on the phone's.
     ...(carplay ? ["./plugins/with-carplay"] : []),
-    "./plugins/with-keys",
+    // A TV has no menus to put shortcuts in.
+    ...(tv ? [] : ["./plugins/with-keys"]),
     // iOS 27 kills an app at launch that doesn't start from a scene, and this Expo's template doesn't yet. Goes with SDK 58.
     "./plugins/with-scene-lifecycle",
+    ["@react-native-tvos/config-tv", { isTV: tv, appleTVImages: tvImages }],
   ],
-  experiments: { typedRoutes: true },
+  // The TV's pages have names the phone's have too, so the phone's list of routes does for both.
+  experiments: { typedRoutes: !tv },
   extra: { icloud, carplay },
 };
 

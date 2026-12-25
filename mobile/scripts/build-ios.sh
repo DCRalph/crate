@@ -1,4 +1,4 @@
-# Builds a release copy of the app. Shared by install-ios.sh and testflight.sh, which source it from mobile/ with TEAM_ID set.
+# Builds a release copy of the app, or with EXPO_TV=1 of the Apple TV app. Shared by install-ios.sh and testflight.sh, which source it from mobile/ with TEAM_ID set.
 
 # CocoaPods dies without a UTF-8 locale.
 export LANG="${LANG:-en_US.UTF-8}"
@@ -9,6 +9,8 @@ fail() { echo "error: $*" >&2; exit 1; }
 
 OUT="$PWD/.build"
 ARCHIVE="$OUT/Crate.xcarchive"
+PLATFORM=iOS
+[ "${EXPO_TV:-}" != 1 ] || { ARCHIVE="$OUT/CrateTV.xcarchive"; PLATFORM=tvOS; }
 
 archive() {
   # ios/ is made again every time, so a change to app.config.ts or a new native module is never
@@ -19,7 +21,7 @@ archive() {
   (cd ios && pod install >/dev/null)
 
   echo "==> Archiving"
-  xcodebuild archive -workspace ios/Crate.xcworkspace -scheme Crate -configuration Release -destination 'generic/platform=iOS' \
+  xcodebuild archive -workspace ios/Crate.xcworkspace -scheme Crate -configuration Release -destination "generic/platform=$PLATFORM" \
     -archivePath "$ARCHIVE" DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates -quiet
 }
 

@@ -23,7 +23,7 @@ export const tunnel = defineVisualiser({
   },
   create(canvas) {
     const g = canvas.getContext("2d")!;
-    const back = document.createElement("canvas");
+    const back = canvas.ownerDocument.createElement("canvas");
     const b = back.getContext("2d")!;
     let width = 1;
     let height = 1;
