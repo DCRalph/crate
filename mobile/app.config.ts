@@ -26,7 +26,7 @@ const config: ExpoConfig = {
   userInterfaceStyle: "automatic",
   icon: "./assets/icon.png",
   ios: {
-    bundleIdentifier: "app.crate.mobile",
+    bundleIdentifier: "io.wmgx.crate",
     supportsTablet: false,
     // The settings a person chooses can follow them through iCloud (`modules/cloud-settings`). Music never does.
     entitlements: icloud ? { "com.apple.developer.ubiquity-kvstore-identifier": "$(TeamIdentifierPrefix)$(CFBundleIdentifier)" } : {},

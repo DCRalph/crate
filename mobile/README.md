@@ -47,6 +47,12 @@ TEAM_ID=XXXXXXXXXX ./scripts/install-ios.sh   # your Apple developer team
 
 That copy carries its own JavaScript and runs without the bundler. iCloud for settings needs a profile with the iCloud capability, which Xcode makes when it is signed in to a paid developer account; put `ICLOUD=0` in front to build without it.
 
+To send it to TestFlight, with Xcode signed in to the team:
+
+```sh
+TEAM_ID=XXXXXXXXXX ./scripts/testflight.sh
+```
+
 ## Layout
 
 - `app/` the pages (expo-router), on a native stack. `(tabs)` holds the library's four pages; an album, a playlist and the settings are pushed over them, and the deck floats over all of it.
@@ -59,7 +65,7 @@ That copy carries its own JavaScript and runs without the bundler. iCloud for se
 - `app/settings/` the settings, and a page for each quality.
 - `src/lib/settings.ts` the settings, on the phone and, if asked, in iCloud (`modules/cloud-settings`, the iCloud key-value store). Only settings go to iCloud, never music or sign-ins.
 - `src/lib/player.ts` the queue and the two audio players behind it: the next track waits on the one that isn't sounding, which is how there is no gap and how a crossfade overlaps.
-- `modules/mixer` two decks on one `AVAudioEngine`, each with a time stretch, a three-band EQ, a filter and a fader. Both run at the phone's own sample rate, whatever a file is in, and are never connected afresh, which would end the app while the other plays. It plays instead of the two audio players while Automix is on, and works a whole mix from a script given to it beforehand (`src/lib/mix-script.ts`), as JavaScript sleeps with the screen locked. `src/lib/mixer.ts` is JavaScript's side of it.
+- `modules/mixer` two decks on one `AVAudioEngine`, each with a time stretch, a three-band EQ, a filter and a fader. Both run at the phone's own sample rate, whatever a file is in, and are never connected afresh, which would end the app while the other plays. The time stretch is kept on even at a track's own speed, as the bass drops out for a moment each time it goes on or off. It plays instead of the two audio players while Automix is on, and works a whole mix from a script given to it beforehand (`src/lib/mix-script.ts`), as JavaScript sleeps with the screen locked. `src/lib/mixer.ts` is JavaScript's side of it.
 - `src/components/*.dom.tsx` pages inside Now playing, drawn with the website's own canvas code (Expo DOM components): the visualisers, and Mix's waveforms. The app tells them where the music is, and gives the visualisers its sound.
 - `src/lib/decks.ts` this phone's place on the rack of decks, what is on the others, and following the one it is linked to.
 - `src/lib/lock-screen.ts` the lock screen while linked to another device.
