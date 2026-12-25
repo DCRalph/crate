@@ -6,11 +6,12 @@ import type { NoMix } from "~/lib/automix/desk";
 import { isNextOnAlbum, planMix } from "~/lib/automix/plan";
 import { levelFor } from "~/lib/replay-gain";
 import { clientFor, type Track } from "./api";
-import { sealedFile, useDownloads } from "./downloads";
+import { downloadOf } from "./downloads";
 import { toBase64 } from "./format";
-import { arrivesAs, coverSource, sealedRequest, streamUrl } from "./media";
+import { coverSource, rankOf, sentAs, streamUrl } from "./media";
 import { armMix, canMix, dropMix, emptyMixer, heardNow, hurryMix, listen, mixerDecks, mixTrack, onMix, useMix, type Deck, type DeckStatus, type MixEvent } from "./mixer";
-import { useNetwork } from "./network";
+import { answers, useNetwork } from "./network";
+import { fetchRecent, forgetTrack, recentOf, touchRecent, trimRecent } from "./recent";
 import { setRemoteEnabled } from "./remote";
 import { openSealed } from "./sealed";
 import { authHeaders, useServers, type Server } from "./servers";
@@ -145,49 +146,22 @@ const streamQuality = () => (useNetwork.getState().mobileData ? useSettings.getS
 
 /** Where tracks are opened into to be played. Emptied of everything but what is playing as the queue moves on. */
 const openDirectory = () => new Directory(Paths.cache, "playing");
-/** The track as it is on the phone, if it has been downloaded. */
-const downloadOf = (serverId: string, track: Track) => {
-  const entry = useDownloads.getState().shelves[serverId]?.tracks[track.id];
-  return entry?.state === "downloaded" ? entry : null;
-};
-/** The file a track is opened into. Named for the kind of audio inside: what it was downloaded as, or what it streams as now. */
-const openFile = (serverId: string, track: Track) =>
-  new File(openDirectory(), `${serverId.replace(/\W/g, "").slice(-12)}-${track.id}.${downloadOf(serverId, track)?.suffix ?? arrivesAs(track, streamQuality())}`);
+/** What the files a track is opened into are named from. The rest of the name is what it arrived as, and the kind of audio inside. */
+const openName = (serverId: string, trackId: number) => `${serverId.replace(/\W/g, "").slice(-12)}-${trackId}-`;
 
-/**
- * What an audio player is given for a track. A downloaded track is opened
- * from its sealed file. A streamed one is fetched sealed and opened the same
- * way when streams are encrypted, which is the default, and whenever Automix
- * is on, as the mixer needs a whole file; otherwise it plays straight from
- * the server as it arrives. An opened file only exists while it plays.
- */
-type Source = Parameters<Deck["replace"]>[0];
-async function sourceFor(server: Server, track: Track): Promise<Source> {
-  const downloaded = downloadOf(server.id, track);
-  const quality = streamQuality();
-  if (!downloaded && !useSettings.getState().sealStreams && !isMixing()) return { uri: streamUrl(server, track, quality), headers: authHeaders(server) };
+/** A track as it is on the phone, sealed: downloaded, or kept from when it was played. */
+type Copy = { sealed: File; sent: string; suffix: string };
 
+/** Opens a copy to be played. An opened file only exists while it plays. */
+async function opened(server: Server, track: Track, { sealed, sent, suffix }: Copy) {
   const directory = openDirectory();
   if (!directory.exists) directory.create({ intermediates: true });
-  const out = openFile(server.id, track);
-  // Asked for again while it is still arriving or being opened (skipping to a track that was being got ready): the same work answers both.
+  const out = new File(directory, `${openName(server.id, track.id)}${sent.replace("@", "-")}.${suffix}`);
+  // Asked for again while it is still being opened (skipping to a track that was being got ready): the same work answers both.
   const underway = opening.get(out.name);
   if (underway) return underway;
   if (out.exists) return { uri: out.uri };
-
-  const open = async () => {
-    if (downloaded) return openSealed(sealedFile(server.id, track.id), out, server.sealKey);
-    const { url, headers } = sealedRequest(server, track, quality);
-    const arrived = new File(directory, `${out.name}.arriving`);
-    if (arrived.exists) arrived.delete();
-    await File.downloadFileAsync(url, arrived, { headers });
-    try {
-      await openSealed(arrived, out, server.sealKey);
-    } finally {
-      arrived.delete();
-    }
-  };
-  const work = open()
+  const work = openSealed(sealed, out, server.sealKey)
     .then(() => ({ uri: out.uri }))
     .catch((failure: unknown) => {
       // Half a file would be taken for a whole one next time.
@@ -198,17 +172,57 @@ async function sourceFor(server: Server, track: Track): Promise<Source> {
   opening.set(out.name, work);
   return work;
 }
+/** Tracks being opened now, by the file they end up in. */
+const opening = new Map<string, Promise<{ uri: string }>>();
 
-/** Tracks arriving or being opened now, by the file they end up in. */
-const opening = new Map<string, Promise<Source>>();
+type Source = Parameters<Deck["replace"]>[0];
+/**
+ * What an audio player is given for a track. The best copy on the phone is
+ * played if it is as good as what would be streamed now, or if it is a
+ * download and Settings doesn't say to stream over those on Wi-Fi. Anything
+ * else is fetched: sealed, kept (`recent.ts`) and opened when streams are
+ * encrypted, which is the default, and whenever Automix is on, as the mixer
+ * needs a whole file; otherwise it plays straight from the server as it
+ * arrives. A copy that is here but not as good still plays when the server
+ * doesn't answer, or hasn't sent the better one in `patience` seconds.
+ */
+async function sourceFor(server: Server, track: Track, patience: number): Promise<Source> {
+  const { sealStreams, streamOverDownloads, keepPlayed } = useSettings.getState();
+  const { mobileData } = useNetwork.getState();
+  const quality = streamQuality();
+  const download = downloadOf(server.id, track.id);
+  const recent = recentOf(server.id, track.id);
+  const here = recent && (!download || rankOf(recent.sent) > rankOf(download.sent)) ? recent : download;
 
-/** Removes every opened file but the ones named and any still being opened. A file a player still has open stays readable to it until it lets go. */
-function tidy(keep: File[]) {
+  const isEnough = here && (rankOf(here.sent) >= rankOf(sentAs(track, quality)) || (download && (mobileData || !streamOverDownloads)));
+  if (here && (isEnough || !(await answers(server)))) {
+    touchRecent(server.id, track.id);
+    try {
+      return await opened(server, track, here);
+    } catch (failure) {
+      if (here !== recent) throw failure;
+      // Damaged, or cleared by iOS just now: what else there is, or a new copy, does instead.
+      forgetTrack(server.id, track.id);
+      return sourceFor(server, track, patience);
+    }
+  }
+
+  if (!sealStreams && !isMixing()) {
+    // A track that plays as it arrives leaves nothing behind, so the copy to keep is fetched beside it. That is twice the data: not on mobile data.
+    if (keepPlayed && !mobileData) void fetchRecent(server, track, quality).then(trimRecent, () => undefined);
+    return { uri: streamUrl(server, track, quality), headers: authHeaders(server) };
+  }
+  const fetched = fetchRecent(server, track, quality);
+  const copy = here ? await Promise.race([fetched.catch(() => here), new Promise<Copy>((resolve) => setTimeout(resolve, patience * 1000, here))]) : await fetched;
+  return opened(server, track, copy).finally(trimRecent);
+}
+
+/** Removes every opened file but those of the tracks given and any still being opened. A file a player still has open stays readable to it until it lets go. */
+function tidy(keep: string[]) {
   const directory = openDirectory();
   if (!directory.exists) return;
-  const names = new Set(keep.map((file) => file.name));
   for (const item of directory.list()) {
-    if (item instanceof File && !names.has(item.name) && !opening.has(item.name) && !item.name.endsWith(".arriving") && item.name !== "cover.jpg") item.delete();
+    if (item instanceof File && !keep.some((name) => item.name.startsWith(name)) && !opening.has(item.name) && item.name !== "cover.jpg") item.delete();
   }
 }
 
@@ -469,13 +483,13 @@ export const usePlayer = create<Player>()((set, get) => {
     if (!server || !decks || !current) return;
     // The last track is still on the other deck, on its way out. Asked for again once it has gone.
     if (useMix.getState().mix?.swapped) return;
-    tidy([openFile(server.id, current), ...(next ? [openFile(server.id, next)] : [])]);
+    tidy([openName(server.id, current.id), ...(next ? [openName(server.id, next.id)] : [])]);
     if (to === null || !next || repeat === "one") return void (ready = null);
     if (ready?.index === to && ready.trackId === next.id) return;
     ready = null;
     const marker = turn;
     try {
-      const source = await sourceFor(server, next);
+      const source = await sourceFor(server, next, 30);
       // Something else was chosen, or the queue or the repeat changed, while it was on its way.
       if (marker !== turn || upcoming() !== to || get().queue[to]?.id !== next.id || get().repeat === "one") return;
       const deck = decks[spare()];
@@ -551,7 +565,7 @@ export const usePlayer = create<Player>()((set, get) => {
     set({ loading: true, playing: true, position: at, duration: track.duration });
     changed();
     try {
-      const source = await sourceFor(server, track);
+      const source = await sourceFor(server, track, 8);
       if (marker !== turn) return;
       const deck = [first, second][live]!;
       deck.replace(source);

@@ -43,12 +43,13 @@ export function isSealed(file: File) {
  * device, or has been cut short or altered.
  */
 export async function openSealed(sealed: File, out: File, sealKey: string) {
-  const key = await AESEncryptionKey.import(fromBase64(sealKey));
+  // Opened before anything is waited for, so it can still be read if it is deleted meanwhile (`recent.ts`).
   const from = sealed.open();
   if (out.exists) out.delete();
   out.create();
   const to = out.open();
   try {
+    const key = await AESEncryptionKey.import(fromBase64(sealKey));
     const header = readSealedHeader(from.readBytes(sealedHeaderLength));
     if (!header) throw new Error("This isn't sealed audio.");
     const total = from.size ?? 0;

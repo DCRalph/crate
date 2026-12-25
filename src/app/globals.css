@@ -19,8 +19,9 @@
  * everything inside it, `.night` re-declares them as the night cabinet
  * (the console), and `.glass` as the window.
  * Materials are utilities: `enamel`, `glass-window`, `key` (a key with
- * travel and a chrome lip), `lamp`, `plate`, and `glow` (a cover lit from
- * underneath in its own colour, `--art`). All of them are still paint.
+ * travel and a chrome lip), `lamp`, `plate`, `island` (glass that floats over
+ * a page) and `glow` (a cover's edge, and what is under a small one). The
+ * light a larger cover throws is a picture made of it (src/lib/halo.ts).
  *  - `--brand` is the coral band: title strips, table heads, the one main key.
  *  - `--lamp` is amber and means live: playing, or switched on. Nothing else.
  * Type: Jost for everything read, in capitals on strips and keys
@@ -75,6 +76,9 @@
   --animate-rise: rise 0.35s var(--ease-out-expo) backwards;
   /* What loads into a card or a table that is already on screen: it fades in where the placeholder was. */
   --animate-arrive: arrive 0.3s ease-out backwards;
+  /* A name on a piece of floating glass coming into focus as the last goes out of it (`PageBar`). */
+  --animate-melt: melt 0.35s ease-out backwards;
+  --animate-melt-away: melt 0.2s ease-in reverse forwards;
   --animate-pop: pop 0.35s var(--ease-out-expo);
   --animate-shake: shake 0.3s ease-in-out;
 
@@ -90,6 +94,12 @@
   @keyframes arrive {
     from {
       opacity: 0;
+    }
+  }
+  @keyframes melt {
+    from {
+      opacity: 0;
+      filter: blur(8px);
     }
   }
   @keyframes rise {
@@ -488,8 +498,9 @@
 }
 
 /*
- * A cover lit from underneath in its own colour (`--art`, read from the
- * picture once it loads), with a hairline of light round its edge. `glow-lit`
+ * A hairline of light round a cover's edge. One too small for a halo is lit
+ * from underneath in its own colour too (`--art`, read from the picture once
+ * it loads); a larger one throws a halo (`Halo` in light.tsx). `glow-lit`
  * is the one that is playing: an amber ring and more light.
  */
 @utility glow {
@@ -502,6 +513,38 @@
     0 0 0 2px var(--lamp),
     0 0 30px -2px var(--art, transparent),
     0 0 24px -6px rgb(255 196 77 / 0.75);
+}
+
+/*
+ * A piece of glass floating over a page: what is under it shows through, out
+ * of focus, and light catches its edge. `island-keys` is one that holds keys,
+ * which take its round ends. On a phone a key with an icon shows only that,
+ * so the last of them, the main one, isn't pushed out of sight.
+ */
+@utility island {
+  height: 2.5rem;
+  border-radius: 9999px;
+  background-image: linear-gradient(180deg, rgb(34 74 79 / 0.62), rgb(12 38 43 / 0.72));
+  -webkit-backdrop-filter: blur(16px) saturate(1.8);
+  backdrop-filter: blur(16px) saturate(1.8);
+  box-shadow:
+    inset 0 0 0 1px rgb(227 235 232 / 0.16),
+    inset 0 1px 0 rgb(255 255 255 / 0.18),
+    0 6px 18px rgb(0 0 0 / 0.38);
+}
+@utility island-keys {
+  & :is([data-slot="button"], [data-slot="select-trigger"]) {
+    border-radius: 9999px;
+    height: 1.875rem;
+  }
+  @media (width < 40rem) {
+    & [data-slot="button"]:has(> svg) {
+      width: 1.875rem;
+      padding: 0;
+      gap: 0;
+      font-size: 0;
+    }
+  }
 }
 
 /* A number plate: dark glass with pale numerals, the same on any ground. */

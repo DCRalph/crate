@@ -9,7 +9,7 @@ import { Button } from "~/components/ui/button";
 export default function AppError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   useEffect(() => console.error(error), [error]);
   return (
-    <Page maxWidth="max-w-2xl" title="none">
+    <Page maxWidth="max-w-2xl">
       <div className="flex flex-col items-start gap-4 py-10">
         <div>
           <h1 className="font-title text-3xl">The needle skipped</h1>

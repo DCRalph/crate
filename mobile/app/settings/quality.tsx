@@ -4,17 +4,17 @@ import { Animated, Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Screen } from "@/components/screen";
-import { useHeaderSpace, useScrollHeader } from "@/components/screen-header";
+import { useHeaderSpace, useScroll } from "@/components/screen-header";
 import { Card, Note } from "@/components/ui";
 import { device } from "@/lib/layout";
-import { qualities, qualityDetail, qualityName, useSettings } from "@/lib/settings";
+import { bitrates, qualities, qualityDetail, qualityName, useSettings } from "@/lib/settings";
 import { font, ink, ink2, space, usePalette } from "@/lib/theme";
 
-/** The three qualities Settings chooses on this page, with the page's name and a line under the list. */
+/** The three qualities Settings chooses on this page, with the page's name, a line under the list, and whether the file as it is can be had: for streaming, that is Transcode turned off. */
 const pickers = {
-  streamQuality: { title: "On Wi-Fi", note: "Original sends each file as it is. Lower qualities use less data and start sooner." },
-  streamQualityMobile: { title: "On mobile data", note: "Lower qualities spare your data plan. Downloaded tracks never use it." },
-  downloadQuality: { title: "Download quality", note: `Lower qualities take less room on this ${device}. Settings can download what is already here again to match.` },
+  streamQuality: { title: "On Wi-Fi", note: "Tracks at or below this are sent as they are. Lower qualities use less data and start sooner.", hasOriginal: false },
+  streamQualityMobile: { title: "On mobile data", note: "Tracks at or below this are sent as they are. Downloaded tracks never use mobile data.", hasOriginal: false },
+  downloadQuality: { title: "Download quality", note: `Lower qualities take less room on this ${device}. Settings can download what is already here again to match.`, hasOriginal: true },
 } as const;
 type Picked = keyof typeof pickers;
 const isPicked = (key: unknown): key is Picked => typeof key === "string" && Object.hasOwn(pickers, key);
@@ -29,7 +29,7 @@ export default function QualityPicker() {
   const palette = usePalette();
   const insets = useSafeAreaInsets();
   const top = useHeaderSpace();
-  const { scrollY, scrollProps } = useScrollHeader();
+  const { scroll, scrollProps } = useScroll();
   const params = useLocalSearchParams<{ for: string }>();
   const key: Picked = isPicked(params.for) ? params.for : "streamQuality";
   const value = useSettings((state) => state[key]);
@@ -37,11 +37,11 @@ export default function QualityPicker() {
   const picker = pickers[key];
 
   return (
-    <Screen scrollY={scrollY} title={picker.title} back ground="cabinet">
+    <Screen scroll={scroll} title={picker.title} back ground="cabinet">
       <Animated.ScrollView {...scrollProps} contentContainerStyle={{ paddingTop: top, paddingHorizontal: space.lg, paddingBottom: insets.bottom + space.xl, gap: space.sm }}>
         <Card>
           <View accessibilityRole="radiogroup" accessibilityLabel={picker.title}>
-            {qualities.map((quality, index) => {
+            {(picker.hasOriginal ? qualities : bitrates).map((quality, index) => {
               const chosen = quality === value;
               return (
                 <Pressable

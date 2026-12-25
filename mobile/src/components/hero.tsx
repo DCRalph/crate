@@ -1,32 +1,32 @@
 import type { ReactNode } from "react";
-import { Image } from "expo-image";
 import { Pause, Play, Shuffle } from "lucide-react-native";
 import { StyleSheet, Text, View } from "react-native";
 
 import type { Track } from "@/lib/api";
+import type { CoverOf } from "@/lib/halo";
 import { useLayout } from "@/lib/layout";
-import { coverSource } from "@/lib/media";
 import { usePlayer } from "@/lib/player";
 import { useActiveServer } from "@/lib/servers";
-import { deck, font, glass, label, space } from "@/lib/theme";
+import { deck, font, label, space } from "@/lib/theme";
+import { CoverPool } from "./light";
 import { LitCover } from "./lit-cover";
-import { Fade } from "./screen-header";
+import { useHeaderSpace } from "./screen-header";
 import { Key } from "./ui";
 
+/** Whether a page this wide has room for the bigger cover and name. */
+const isRoomy = (pane: number) => pane >= 460;
+const coverWidth = (pane: number) => (isRoomy(pane) ? 168 : 128);
+
 /**
- * The cover again, out of focus, behind the top of an album or playlist page:
- * the glass takes a little of the record's colour, and the bar has something
- * to bend. It is the first thing in the page's scroller and leaves with it.
+ * The cover's strongest colour on the glass behind the top of an album or
+ * playlist page, spreading from the cover right up behind the clock. It is
+ * the first thing in the page's scroller and leaves with it.
  */
-export function Backdrop({ type, id, version }: { type: "album" | "playlist"; id: number; version?: string }) {
-  const server = useActiveServer();
-  if (!server) return null;
-  return (
-    <View pointerEvents="none" style={{ position: "absolute", top: 0, left: 0, right: 0, height: 380, opacity: 0.45 }}>
-      <Image source={coverSource(server, type, id, 160, version)} blurRadius={30} contentFit="cover" cachePolicy="disk" style={StyleSheet.absoluteFill} />
-      <Fade from={glass} up style={{ bottom: 0, height: 260 }} />
-    </View>
-  );
+export function Backdrop({ cover }: { cover: CoverOf }) {
+  const top = useHeaderSpace();
+  const { pane } = useLayout();
+  const half = coverWidth(pane) / 2;
+  return <CoverPool cover={cover} at="page" x={space.lg + half} y={top + half} rx={half * 6.7} ry={half * 5.9} strength={0.42} />;
 }
 
 /**
@@ -36,18 +36,18 @@ export function Backdrop({ type, id, version }: { type: "album" | "playlist"; id
  * It is bigger where the page is wide enough. Under them the keys: Play (Pause while this is playing), Shuffle, and any
  * of the page's own (`children`).
  */
-export function Hero({ cover, kind, title, by, facts, from, tracks, children }: { cover: Parameters<typeof LitCover>[0]["cover"]; kind: string; title: string; by?: string; facts: string[]; from: string; tracks: Track[]; children?: ReactNode }) {
+export function Hero({ cover, kind, title, by, facts, from, tracks, children }: { cover: CoverOf; kind: string; title: string; by?: string; facts: string[]; from: string; tracks: Track[]; children?: ReactNode }) {
   const server = useActiveServer();
   const mine = usePlayer((state) => state.from === from && state.serverId === server?.id && state.queue.length > 0);
   const sounding = usePlayer((state) => state.playing) && mine;
   const { play, toggle, toggleShuffle } = usePlayer.getState();
   const { pane } = useLayout();
-  const isBig = pane >= 460;
+  const isBig = isRoomy(pane);
 
   return (
     <View style={{ gap: space.lg }}>
       <View style={styles.top}>
-        <LitCover cover={cover} size={400} lit={mine} at="around" style={{ width: isBig ? 168 : 128 }} />
+        <LitCover cover={cover} lit={mine} at="page" style={{ width: coverWidth(pane) }} />
         <View style={styles.words}>
           <Text style={[label, styles.kind]}>{kind}</Text>
           <Text accessibilityRole="header" numberOfLines={3} adjustsFontSizeToFit minimumFontScale={0.7} style={[styles.title, isBig && { fontSize: 46, lineHeight: 46 }]}>

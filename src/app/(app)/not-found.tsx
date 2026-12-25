@@ -6,7 +6,7 @@ import { Button } from "~/components/ui/button";
 /** An address inside the app that leads nowhere. The tabs and the deck stay where they are. */
 export default function NotFound() {
   return (
-    <Page maxWidth="max-w-2xl" title="none">
+    <Page maxWidth="max-w-2xl">
       <div className="print flex flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border px-5 py-4">
         <div className="min-w-0 flex-1">
           <h1 className="t-label text-[12.5px]">Not in the crate</h1>

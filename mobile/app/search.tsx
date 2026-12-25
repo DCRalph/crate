@@ -5,7 +5,8 @@ import { Animated, ScrollView, TextInput, View } from "react-native";
 
 import { useBottomSpace } from "@/components/bottom";
 import { Screen } from "@/components/screen";
-import { useHeaderSpace, useScrollHeader } from "@/components/screen-header";
+import { useHeaderSpace, useScroll } from "@/components/screen-header";
+import { RowLight } from "@/components/light";
 import { AlbumTile } from "@/components/tile";
 import { TrackList } from "@/components/track-list";
 import { Inset, Note, SectionHeading } from "@/components/ui";
@@ -31,13 +32,13 @@ export default function SearchPage() {
   }, [typed]);
   const found = useQuery(trpc.library.search.queryOptions({ query }, { enabled: query.length > 0, placeholderData: keepPreviousData }));
   const data = query ? found.data : undefined;
-  const { scrollY, scrollProps } = useScrollHeader();
+  const { scroll, scrollProps } = useScroll();
   const top = useHeaderSpace();
   const bottom = useBottomSpace();
   const { isWide } = useLayout();
 
   return (
-    <Screen scrollY={scrollY} title="Search" back>
+    <Screen scroll={scroll} title="Search" back>
       <Animated.ScrollView {...scrollProps} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ paddingTop: top, paddingBottom: bottom, gap: space.lg }}>
         <View style={{ paddingHorizontal: space.lg }}>
           <Inset style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, height: 46 }}>
@@ -73,9 +74,12 @@ export default function SearchPage() {
             <View style={{ paddingHorizontal: space.lg, zIndex: 1 }}>
               <SectionHeading title="Albums" />
             </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginTop: -24 }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingTop: 24, paddingBottom: 30, gap: space.md }}>
-              {data.albums.map((album) => (
-                <AlbumTile key={album.id} album={album} style={{ width: isWide ? 150 : 132 }} />
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ overflow: "visible" }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: 30, gap: space.md }}>
+              {data.albums.map((album, index) => (
+                <View key={album.id} style={{ width: isWide ? 150 : 132 }}>
+                  {index === 0 ? <RowLight covers={data.albums.map(({ id }) => ({ type: "album", id }))} /> : null}
+                  <AlbumTile album={album} />
+                </View>
               ))}
             </ScrollView>
           </View>

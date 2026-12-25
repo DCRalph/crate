@@ -8,7 +8,6 @@ import { toast } from "sonner";
 
 import { TileSkeleton } from "~/components/library/album-grid";
 import { oneRow, Tile, tileGrid } from "~/components/library/tile";
-import { Cover } from "~/components/library/cover";
 import { TilePlayKey } from "~/components/library/play-key";
 import { contextKit, QueueActions } from "~/components/library/track-actions";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "~/components/ui/context-menu";
@@ -152,15 +151,7 @@ export function PlaylistGrid({
                     index={index}
                     href={`${pathname}?folder=${node.folder.id}`}
                     // A folder looks like what is in it: up to four of its covers.
-                    cover={{
-                      mosaic: (
-                        <span className="bg-secondary grid aspect-square grid-cols-2 grid-rows-2 overflow-hidden rounded-t-[3px]">
-                          {inside.slice(0, 4).map((playlist) => (
-                            <Cover key={playlist.id} type="playlist" id={playlist.id} version={playlist.coverKey} size={240} className="size-full rounded-none" />
-                          ))}
-                        </span>
-                      ),
-                    }}
+                    cover={{ mosaic: inside.slice(0, 4).map((playlist) => ({ type: "playlist", id: playlist.id, version: playlist.coverKey })) }}
                     name={node.folder.name}
                     band={count(inside.length, "playlist")}
                     lit={sounding !== null && inside.some((playlist) => sounding === `playlist:${playlist.id}`)}
@@ -244,20 +235,7 @@ function MostPlayedTile() {
     <Tile
       index={0}
       href="/most-played"
-      cover={{
-        mosaic:
-          albums.length >= 4 ? (
-            <span className="bg-secondary grid aspect-square grid-cols-2 grid-rows-2 overflow-hidden rounded-t-[3px]">
-              {albums.slice(0, 4).map((id) => (
-                <Cover key={id} type="album" id={id} size={240} className="size-full rounded-none" />
-              ))}
-            </span>
-          ) : albums[0] ? (
-            <Cover type="album" id={albums[0]} size={400} className="w-full rounded-b-none" imageClassName="group-hover:scale-[1.04]" />
-          ) : (
-            <span className="bg-secondary block aspect-square rounded-t-[3px]" />
-          ),
-      }}
+      cover={albums[0] && albums.length < 4 ? { type: "album", id: albums[0] } : { mosaic: albums.slice(0, 4).map((id) => ({ type: "album", id })) }}
       name="Most played"
       band={mostPlayed.data ? count(tracks.length, "track") : ""}
       codeIcon={<TrendingUp className="size-3" />}

@@ -10,7 +10,6 @@
         "@expo/metro-runtime": "~57.0.16",
         "@noble/curves": "^2.4.0",
         "@noble/hashes": "^2.4.0",
-        "@react-native-masked-view/masked-view": "0.3.2",
         "@tanstack/react-query": "^5.101.4",
         "@trpc/client": "^11.29.7",
         "@trpc/server": "^11.29.7",
@@ -56,6 +55,7 @@
   },
   "patchedDependencies": {
     "expo-audio@57.0.5": "patches/expo-audio@57.0.5.patch",
+    "react-native-screens@4.26.2": "patches/react-native-screens@4.26.2.patch",
   },
   "packages": {
     "@babel/code-frame": ["@babel/code-frame@7.29.7", "", { "dependencies": { "@babel/helper-validator-identifier": "^7.29.7", "js-tokens": "^4.0.0", "picocolors": "^1.1.1" } }, "sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw=="],

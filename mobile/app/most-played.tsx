@@ -4,7 +4,7 @@ import { Animated, View } from "react-native";
 
 import { useBottomSpace } from "@/components/bottom";
 import { Screen } from "@/components/screen";
-import { useHeaderSpace, useScrollHeader } from "@/components/screen-header";
+import { useHeaderSpace, useScroll } from "@/components/screen-header";
 import { TrackList } from "@/components/track-list";
 import { Note, Segments } from "@/components/ui";
 import { useTRPC } from "@/lib/api";
@@ -24,12 +24,12 @@ export default function MostPlayed() {
   const list = useQuery(trpc.library.mostPlayed.queryOptions({ range }));
   const tracks = list.data ?? [];
   const plays = Object.fromEntries(tracks.map((track) => [track.id, track.plays]));
-  const { scrollY, scrollProps } = useScrollHeader();
+  const { scroll, scrollProps } = useScroll();
   const top = useHeaderSpace();
   const bottom = useBottomSpace();
 
   return (
-    <Screen scrollY={scrollY} title="Most played" back>
+    <Screen scroll={scroll} title="Most played" back>
       <Animated.ScrollView {...scrollProps} contentContainerStyle={{ paddingTop: top, paddingHorizontal: space.lg, paddingBottom: bottom, gap: space.lg }}>
         <Segments name="Over" options={ranges} value={range} onChange={setRange} />
         {tracks.length ? (

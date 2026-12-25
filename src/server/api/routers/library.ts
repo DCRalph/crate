@@ -219,7 +219,7 @@ export const libraryRouter = router({
       total,
       genres: groupGenres(uses).map((genre) => {
         const label = labelFor("genre", genre.key);
-        return { ...genre, colour: label.colour[0], cover: drawLabel(label, 400) };
+        return { ...genre, cover: drawLabel(label, 400) };
       }),
       decades: groupDecades(years),
     };

@@ -56,19 +56,19 @@ export function RecordLayout({
           </dl>
         ) : null}
       </aside>
-      <header className="min-w-0 self-end lg:self-start">
+      <header data-headline className="relative min-w-0 self-end lg:self-start">
         <h1 className="font-title animate-arrive text-[28px] leading-[0.95] text-balance break-words sm:text-[44px] lg:text-[56px] lg:leading-[0.9]">{title}</h1>
         <p className="bg-brand text-ink mt-2.5 flex flex-wrap gap-x-3.5 gap-y-0.5 rounded-[3px] px-2.5 py-0.5 text-[12.5px] font-medium tabular-nums shadow-[inset_0_1px_0_rgb(255_255_255/0.3),inset_0_-2px_0_rgb(0_0_0/0.15)] *:animate-arrive sm:mt-3 sm:py-1 sm:text-sm">
           {band}
         </p>
         {note ? <p className="text-muted-foreground animate-arrive mt-2.5 max-w-prose text-sm">{note}</p> : null}
       </header>
-      <div className="animate-arrive col-span-2 flex flex-wrap items-center gap-2 lg:col-span-1 lg:col-start-2">
+      <div className="animate-arrive relative col-span-2 flex flex-wrap items-center gap-2 lg:col-span-1 lg:col-start-2">
         <PlayKey from={from} tracks={tracks} className="max-sm:hidden" />
         <ShuffleKey from={from} tracks={tracks} iconOnlyOnPhone />
         {keys}
       </div>
-      <div className="col-span-2 min-w-0 lg:col-span-1 lg:col-start-2">{children}</div>
+      <div className="relative col-span-2 min-w-0 lg:col-span-1 lg:col-start-2">{children}</div>
     </div>
   );
 }
@@ -77,10 +77,11 @@ export function RecordLayout({
  * The page's layout, shared with its placeholder. The cover's column spans
  * every row on a wide screen, so it stands beside the tracks as they scroll;
  * on a phone it is only beside the name.
+ * Everything else is `relative`, to be over the light that column throws.
  */
 const recordGrid =
   "grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-4 gap-y-4 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-x-6 lg:grid-cols-[minmax(13rem,16rem)_minmax(0,1fr)] lg:grid-rows-[auto_auto_1fr] lg:gap-x-9 lg:gap-y-5";
-const recordAside = "min-w-0 self-start lg:sticky lg:top-6 lg:row-span-3";
+const recordAside = "min-w-0 self-start lg:sticky lg:top-(--page-bar) lg:row-span-3";
 
 /** The page while it loads: the cover (the real one, when the page can already show it), the name, the band, the keys and the list. */
 export function RecordSkeleton({ cover, list }: { cover?: ReactNode; list: ReactNode }) {

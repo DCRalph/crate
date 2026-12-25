@@ -8,7 +8,9 @@ import { ChevronLeft, ChevronRight, Maximize2, Minimize2, X } from "lucide-react
 import { create } from "zustand";
 
 import { Cover } from "~/components/library/cover";
+import { LitCover } from "~/components/library/light";
 import { LikeButton } from "~/components/library/like-button";
+import { markScrolled, ScrollEdge } from "~/components/shell/scroll-edge";
 import { formatDuration } from "~/lib/format";
 import { cuesOf } from "~/lib/automix/cues";
 import { comingUp, type MoveAhead } from "~/lib/automix/moment";
@@ -203,8 +205,8 @@ export function NowPlayingView({
   const mixes = !linked && canMix();
   const mode = chosen === "mix" && !mixes ? "detailed" : chosen;
   const bar = (
-    <div className="flex flex-wrap items-center gap-3 px-4 pt-3 sm:px-6 lg:px-8">
-      <h2 className={cn("t-label text-[12px]", fillsScreen(mode) && "sr-only")}>Now playing</h2>
+    <div className="flex flex-wrap items-center gap-1.5 px-4 pt-3 sm:gap-3 sm:px-6 lg:px-8">
+      <h2 className={cn("t-label text-[12px] max-sm:sr-only", fillsScreen(mode) && "sr-only")}>Now playing</h2>
       <div role="group" aria-label="Show" className="glass-inset flex rounded-md p-0.5">
         {modes.filter((option) => option !== "mix" || mixes).map((option) => (
           <button
@@ -213,7 +215,7 @@ export function NowPlayingView({
             aria-pressed={mode === option}
             onClick={() => choose(option)}
             className={cn(
-              "t-label focus-visible:ring-ring/60 rounded-[4px] px-2.5 py-1.5 text-[11px] outline-none transition-colors focus-visible:ring-[3px]",
+              "t-label focus-visible:ring-ring/60 rounded-[4px] px-2 py-1.5 text-[11px] sm:px-2.5 outline-none transition-colors focus-visible:ring-[3px]",
               mode === option ? "print" : "text-muted-foreground hover:text-foreground",
             )}
           >
@@ -289,6 +291,27 @@ const leave = (event: React.MouseEvent) => {
   if (!event.metaKey && !event.ctrlKey && !event.shiftKey && event.button === 0) useNowPlayingView.getState().close();
 };
 
+/**
+ * What a way of showing it has under the bar, in one scroller with the bar
+ * stuck to its top, so the cover's light reaches up behind it. Clipped, so
+ * the light doesn't make it any longer.
+ */
+function UnderBar({ bar, children }: { bar: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="group/page flex min-h-0 flex-1">
+      <div className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto" onScroll={markScrolled}>
+        <div className="flex min-h-full flex-col overflow-clip">
+          <div className="sticky top-0 z-10">
+            <ScrollEdge />
+            <div className="relative">{bar}</div>
+          </div>
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Detailed({ track, time, duration, playing, onSeek, onPrevious, bar }: ViewProps) {
   const trpc = useTRPC();
   const from = usePlayer((state) => state.from);
@@ -309,12 +332,11 @@ function Detailed({ track, time, duration, playing, onSeek, onPrevious, bar }: V
   ];
 
   return (
-    <>
-      {bar}
+    <UnderBar bar={bar}>
       {/* Below a wide screen the columns stack, except where the screen has little height: there the cover stands beside the rest. */}
-      <div className="grid min-h-0 flex-1 gap-x-8 gap-y-5 overflow-y-auto px-4 pt-4 pb-6 sm:px-6 max-lg:short:grid-cols-[9rem_minmax(0,1fr)] max-lg:short:gap-x-6 lg:grid-cols-[minmax(14rem,20rem)_minmax(0,1fr)] lg:px-8 xl:grid-cols-[minmax(14rem,20rem)_minmax(0,1fr)_minmax(16rem,20rem)]">
+      <div className="grid gap-x-8 gap-y-5 px-4 pt-4 pb-6 sm:px-6 max-lg:short:grid-cols-[9rem_minmax(0,1fr)] max-lg:short:gap-x-6 lg:grid-cols-[minmax(14rem,20rem)_minmax(0,1fr)] lg:px-8 xl:grid-cols-[minmax(14rem,20rem)_minmax(0,1fr)_minmax(16rem,20rem)]">
         <div className="min-w-0 self-start max-lg:max-w-72">
-          <Cover key={track.id} type="track" id={track.id} size={800} glow={playing ? "lit" : true} className="w-full" />
+          <LitCover key={track.id} at="player" lit={playing} type="track" id={track.id} size={800} />
         </div>
         <div className="min-w-0">
           <p className="t-label text-muted-foreground text-[11px] tracking-[0.12em]">
@@ -345,7 +367,7 @@ function Detailed({ track, time, duration, playing, onSeek, onPrevious, bar }: V
         </div>
         <UpNext className="max-lg:short:col-span-2 lg:col-span-2 xl:col-span-1" />
       </div>
-    </>
+    </UnderBar>
   );
 }
 
@@ -438,32 +460,34 @@ function Minimal({ track, time, duration, playing, onSeek, onPrevious, bar }: Vi
         <div className="absolute inset-0 bg-[radial-gradient(70%_70%_at_50%_45%,transparent,rgb(7_26_29/0.85))]" />
         <div className="absolute inset-0 [background-image:var(--grain)] [background-size:160px] opacity-30 mix-blend-soft-light" />
       </div>
-      <div className={controls}>{bar}</div>
-      {/* Stacked, or side by side where the screen has little height (a phone on its side). */}
-      {/* Centred while it fits, and never pushed up over the bar when it doesn't: it scrolls instead. */}
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center-safe gap-1 overflow-y-auto px-6 pt-2 pb-8 short:flex-row short:gap-8 short:pb-5">
-        <Cover
-          key={`cover-${track.id}`}
-          type="track"
-          id={track.id}
-          size={800}
-          glow={playing ? "lit" : true}
-          // As big as the height leaves room for, once the name, the waveform and the keys are under it.
-          className="w-[min(22rem,calc(100dvh-32rem),80%)] min-w-40 shrink-0 shadow-[0_30px_60px_-20px_rgb(0_0_0/0.9)] short:w-[min(14rem,calc(100dvh-13rem))]"
-        />
-        <div className="flex w-full min-w-0 flex-col items-center short:w-[min(24rem,55%)] short:items-start">
-          <h1 key={`title-${track.id}`} className="font-title animate-arrive mt-6 max-w-[40rem] text-center text-[34px] leading-none text-balance short:mt-0 short:text-left short:text-[30px] lg:text-[44px]">
-            {track.title}
-          </h1>
-          <p className="text-muted-foreground mt-1.5 text-[16px]">{track.artistName}</p>
-          <div className="mt-5 w-[min(28rem,90%)] short:mt-3 short:w-full">
-            <PlayerScrubber trackId={track.id} time={time} duration={duration} onSeek={onSeek} tone="lamp" />
-          </div>
-          <div className={cn("mt-3 short:mt-1", controls)}>
-            <Transport playing={playing} disabled={false} large onPrevious={onPrevious} className="[&>[data-wide][aria-pressed]]:hidden" />
+      <UnderBar bar={<div className={controls}>{bar}</div>}>
+        {/* Stacked, or side by side where the screen has little height (a phone on its side). */}
+        {/* Centred while it fits, and never pushed up over the bar when it doesn't: it scrolls instead. */}
+        <div className="flex flex-1 flex-col items-center justify-center gap-1 px-6 pt-2 pb-8 short:flex-row short:gap-8 short:pb-5">
+          <LitCover
+            key={`cover-${track.id}`}
+            at="player"
+            lit={playing}
+            type="track"
+            id={track.id}
+            size={800}
+            // As big as the height leaves room for, once the name, the waveform and the keys are under it.
+            className="w-[min(22rem,calc(100dvh-32rem),80%)] min-w-40 shrink-0 short:w-[min(14rem,calc(100dvh-13rem))]"
+          />
+          <div className="flex w-full min-w-0 flex-col items-center short:w-[min(24rem,55%)] short:items-start">
+            <h1 key={`title-${track.id}`} className="font-title animate-arrive mt-6 max-w-[40rem] text-center text-[34px] leading-none text-balance short:mt-0 short:text-left short:text-[30px] lg:text-[44px]">
+              {track.title}
+            </h1>
+            <p className="text-muted-foreground mt-1.5 text-[16px]">{track.artistName}</p>
+            <div className="mt-5 w-[min(28rem,90%)] short:mt-3 short:w-full">
+              <PlayerScrubber trackId={track.id} time={time} duration={duration} onSeek={onSeek} tone="lamp" />
+            </div>
+            <div className={cn("mt-3 short:mt-1", controls)}>
+              <Transport playing={playing} disabled={false} large onPrevious={onPrevious} className="[&>[data-wide][aria-pressed]]:hidden" />
+            </div>
           </div>
         </div>
-      </div>
+      </UnderBar>
     </>
   );
 }
