@@ -111,6 +111,9 @@ final class Mixer {
     }
 
     var duration: Double { file.map { Double($0.length) / $0.processingFormat.sampleRate } ?? 0 }
+    /// The unit switches itself off when it has nothing to do, at the track's own speed, and each time it goes off or on the bass drops out for a moment. A tenth of a cent sharp, which can't be heard, keeps it on.
+    init() { pitch.pitch = 0.1 }
+
     /// What the deck runs at, whatever its file is in, and what its nodes count in.
     var rate = 44100.0
 

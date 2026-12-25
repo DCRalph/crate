@@ -12,20 +12,10 @@ import type { Mixer } from "./mixer";
 const tickMs = 25;
 /** Comparisons averaged before the incoming deck is nudged. One alone can be out by 10 ms. */
 const looks = 8;
-/** Beats this close, in seconds, are together: closer than two kicks can be told apart. */
-const together = 0.004;
+/** Beats this close, in seconds, are together. Two kicks this near are heard as one. */
+const together = 0.002;
 /** Beats this far apart won't be brought together in time. */
 const lost = 0.5;
-/**
- * A track played at another speed keeps its pitch, which browsers see to
- * themselves (`preservesPitch`). Chromium's way of it takes a moment to start,
- * wanders by some 12 ms, and is ahead of its own clock on average when the
- * track is slowed down, but not when it is sped up (all measured, in seconds).
- */
-const keyLockLag = 0.035;
-const keyLockLead = (speed: number) => (speed < 1 ? 0.022 : 0);
-/** Chromium plays a speed closer to 1 than about this at exactly 1, while its clock counts on at the speed it was given. */
-const deadZone = 0.002;
 /** How often a track's speed is changed while it glides, in milliseconds. */
 const glideStepMs = 250;
 /** How quickly a track goes when a mix is cut short by hand, in milliseconds. */
@@ -98,6 +88,7 @@ export function runMix({
   plan,
   out,
   into,
+  latency,
   isWanted,
   onGlide,
   onSwap,
@@ -107,6 +98,8 @@ export function runMix({
   plan: MixPlan;
   out: Deck;
   into: Deck;
+  /** How long what a deck's element plays takes to be heard, in seconds (`Mixer`). */
+  latency: number;
   /** Whether this is still what comes next. Asked until the swap. */
   isWanted: () => boolean;
   /** The outgoing track's speed is the mix's from here on. */
@@ -125,11 +118,8 @@ export function runMix({
   /** Set when the mix was called off once the next track could be heard: that one is faded out from then, from where its knobs were. */
   let dropped: { at: number; into: Channel } | null = null;
   const gaps: number[] = [];
-  const near = (value: number) => (Math.abs(value - 1) < deadZone ? 1 : value);
-  const outSpeed = near(plan.speed);
-  const intoSpeed = near(plan.rate * plan.speed);
-  // What is heard of each deck is `keyLockLead` past where its clock is.
-  const lead = keyLockLead(intoSpeed) - keyLockLead(outSpeed) * plan.rate;
+  const outSpeed = plan.speed;
+  const intoSpeed = plan.rate * plan.speed;
   /** Where the outgoing track's glide to the mix's speed began: its speed then, as it may not be back to its own since the last mix. */
   let glide: { from: number; at: number; stepped: number } | null = null;
   into.set({ ...flat, fader: 0 });
@@ -150,13 +140,13 @@ export function runMix({
 
   /** Brings the incoming deck's beats onto the outgoing one's: a little faster or slower until they are, like a hand on the platter. */
   const hold = (now: number) => {
-    gaps.push(plan.cue + (now - plan.swap) * plan.rate - into.position() - lead);
+    gaps.push(plan.cue + (now - plan.swap) * plan.rate - into.position());
     if (gaps.length < looks) return;
     const gap = gaps.reduce((sum, value) => sum + value, 0) / gaps.length;
     gaps.length = 0;
     if (Math.abs(gap) > lost && !swapped) return fail();
     // Harder while it can't be heard yet.
-    const most = now < plan.start + 4 * plan.beat ? 0.05 : 0.012;
+    const most = now < plan.start + 4 * plan.beat ? 0.05 : 0.004;
     into.audio.playbackRate = Math.abs(gap) < together ? intoSpeed : intoSpeed * (1 + Math.max(-most, Math.min(most, gap)));
   };
 
@@ -179,7 +169,8 @@ export function runMix({
     if (out.audio.paused && !out.audio.ended) return;
     if (!started) {
       glideOn(now);
-      if (now < entersAt(plan) - (intoSpeed === 1 ? 0 : keyLockLag)) return;
+      // It is heard that much after it starts.
+      if (now < entersAt(plan) - latency * outSpeed) return;
       if (into.audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) return fail();
       started = true;
       out.audio.playbackRate = outSpeed;

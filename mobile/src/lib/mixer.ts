@@ -3,7 +3,7 @@ import type { AudioStatus } from "expo-audio";
 import { create } from "zustand";
 
 import type { NoMix } from "~/lib/automix/desk";
-import type { Channel } from "~/lib/automix/moves";
+import { headroom, type Channel } from "~/lib/automix/moves";
 import type { MixPlan, MixTrack } from "~/lib/automix/plan";
 import { clientFor, type Track } from "./api";
 import { scriptOf, type MixScript } from "./mix-script";
@@ -88,7 +88,7 @@ export function mixerDecks(onStatus: (slot: 0 | 1, status: DeckStatus) => void):
       },
       set volume(to) {
         volume = to;
-        native?.setVolume(slot, to);
+        native?.setVolume(slot, to * headroom);
       },
       get currentTime() {
         return look()?.[slot].at ?? 0;

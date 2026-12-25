@@ -14,6 +14,13 @@ export type Channel = {
 
 /** An EQ knob turned all the way down. */
 export const kill = -36;
+/**
+ * How far the mixer turns everything down while Automix is on: 3 dB. Tracks
+ * are mastered to the very top of the range. A change of speed adds to their
+ * peaks, and so does a second track, and a limiter that has to push all of
+ * that back down can be heard working.
+ */
+export const headroom = 10 ** (-3 / 20);
 export const flat: Channel = { fader: 1, low: 0, mid: 0, high: 0, filter: 0 };
 
 /** How far `t` is from `from` to `to`, 0 to 1. */

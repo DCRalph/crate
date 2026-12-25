@@ -47,6 +47,9 @@ const aacDelay = 1024 / 44100;
 /** How far into the track the element is, in seconds. */
 const positionOf = (clock: Clock, audio: HTMLAudioElement) => clock.seekOnLoad ?? clock.offset + audio.currentTime;
 
+/** How far into the track what is heard is, in seconds. The mixer holds the sound a moment, so just under 0 as a track starts. */
+const heardOf = (clock: Clock, audio: HTMLAudioElement, mixer: Mixer | null) => positionOf(clock, audio) - (mixer?.latency ?? 0) * audio.playbackRate;
+
 /** How far into the track is fetched without a gap from where the element is, in seconds. All of it once the stream has ended. */
 function fetchedTo(clock: Clock, audio: HTMLAudioElement, duration: number) {
   for (let i = 0; i < audio.buffered.length; i++) {
@@ -247,6 +250,7 @@ export function usePlayerEngine() {
       const [a, b] = [first.current, second.current];
       const opened = a && b ? await openMixer([a, b]) : null;
       opened?.setVolume(usePlayer.getState().volume);
+      opened?.setAutomix(usePlayer.getState().automix);
       mixer.current = opened;
       if (!opened) opening.current = null;
       return opened;
@@ -295,7 +299,7 @@ export function usePlayerEngine() {
     const deckAt = (slot: Slot, audio: HTMLAudioElement, as: StreamDecision) => ({
       audio,
       set: desk.set[slot],
-      position: () => positionOf(clocks.current[slot], audio) - (as.transcode && as.format === "aac" ? aacDelay : 0),
+      position: () => heardOf(clocks.current[slot], audio, desk) - (as.transcode && as.format === "aac" ? aacDelay : 0),
     });
     const source = ahead.current;
     mix.current = {
@@ -304,6 +308,7 @@ export function usePlayerEngine() {
         plan,
         out: deckAt(from, out, sent),
         into: deckAt(to, into, upcomingSent),
+        latency: desk.latency,
         isWanted: () => {
           const now = usePlayer.getState();
           return now.automix && now.repeat !== "one" && now.sleep?.choice !== "track" && upcomingUrl() === source;
@@ -471,6 +476,7 @@ export function usePlayerEngine() {
   const onMixing = useEffectEvent(() => void mixing());
   useEffect(() => {
     if (automix && playing) onMixing();
+    mixer.current?.setAutomix(automix);
   }, [automix, playing]);
 
   // The sleep timer, when it is set to a time. "End of track" is seen to where a track ends.
@@ -525,7 +531,7 @@ export function usePlayerEngine() {
         if (link) return linkedPosition();
         const current = queue[index]?.id;
         const audio = live.current === 0 ? first.current : second.current;
-        if (audio && loaded.current?.trackId === current && loaded.current?.turn === turn) return positionOf(clocks.current[live.current], audio);
+        if (audio && loaded.current?.trackId === current && loaded.current?.turn === turn) return Math.max(0, heardOf(clocks.current[live.current], audio, mixer.current));
         // Chosen this moment and not loaded yet.
         const { startAt } = usePlayhead.getState();
         return startAt && startAt.trackId === current ? startAt.seconds : 0;
@@ -538,7 +544,7 @@ export function usePlayerEngine() {
   const position = () => {
     if (linked) return linkedPosition();
     const audio = element(live.current);
-    return audio ? positionOf(clocks.current[live.current], audio) : 0;
+    return audio ? Math.max(0, heardOf(clocks.current[live.current], audio, mixer.current)) : 0;
   };
 
   // The mix is worked out as soon as it can be, also before the track is played.
@@ -552,7 +558,7 @@ export function usePlayerEngine() {
     const spare = element(other(live.current));
     return {
       now: position(),
-      next: spare && mix.current?.isRunning() ? positionOf(clocks.current[other(live.current)], spare) : null,
+      next: spare && mix.current?.isRunning() ? Math.max(0, heardOf(clocks.current[other(live.current)], spare, mixer.current)) : null,
       speed: element(live.current)?.playbackRate ?? 1,
       channels: mixer.current?.channels ?? null,
     };
