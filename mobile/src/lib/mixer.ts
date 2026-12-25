@@ -3,7 +3,7 @@ import type { AudioStatus } from "expo-audio";
 import { create } from "zustand";
 
 import type { NoMix } from "~/lib/automix/desk";
-import type { Channel } from "~/lib/automix/moves";
+import { headroom, type Channel } from "~/lib/automix/moves";
 import type { MixPlan, MixTrack } from "~/lib/automix/plan";
 import { clientFor, type Track } from "./api";
 import { scriptOf, type MixScript } from "./mix-script";
@@ -46,6 +46,8 @@ declare class Mixer extends NativeModule<{ onStatus: (status: DeckStatus & { slo
   arm(script: MixScript): void;
   disarm(gently: boolean): void;
   hurry(): void;
+  hold(slot: number, knob: number, value: number): void;
+  letGo(slot: number): void;
   look(): number[];
   listen(on: boolean): void;
   heard(): { samples: string; rate: number };
@@ -58,17 +60,54 @@ const native = requireOptionalNativeModule<Mixer>("Mixer");
 /** Whether this build can mix. */
 export const canMix = native !== null;
 
-/** Both decks this moment: where each track is, how fast it plays, whether it does, and where its channel's knobs are. */
+/** A channel's knobs, in the order the native side numbers them. */
+const knobs = ["fader", "low", "mid", "high", "filter"] as const satisfies (keyof Channel)[];
+const channelOf = (values: number[]): Channel => {
+  const [fader = 1, low = 0, mid = 0, high = 0, filter = 0] = values;
+  return { fader, low, mid, high, filter };
+};
+export type DeckLook = {
+  at: number;
+  speed: number;
+  playing: boolean;
+  /** Where its channel's knobs are, and where the mix would have them. They differ only for the ones a hand has. */
+  channel: Channel;
+  planned: Channel;
+  held: (keyof Channel)[];
+};
+
+/** Both decks this moment: where each track is, how fast it plays, whether it does, and its channel's knobs. */
 export function look(): [DeckLook, DeckLook] | null {
   const values = native?.look();
   if (!values?.length) return null;
   const deck = (slot: 0 | 1): DeckLook => {
-    const [fader = 1, low = 0, mid = 0, high = 0, filter = 0] = values.slice(6 + slot * 5, 11 + slot * 5);
-    return { at: values[slot]!, speed: values[2 + slot]!, playing: values[4 + slot] === 1, channel: { fader, low, mid, high, filter } };
+    const five = (from: number) => values.slice(from + slot * 5, from + 5 + slot * 5);
+    return { at: values[slot]!, speed: values[2 + slot]!, playing: values[4 + slot] === 1, channel: channelOf(five(6)), planned: channelOf(five(16)), held: knobs.filter((_, i) => five(26)[i] === 1) };
   };
   return [deck(0), deck(1)];
 }
-export type DeckLook = { at: number; speed: number; playing: boolean; channel: Channel };
+
+/** Puts a knob where a hand has it, and keeps it there: the mix carries on with the rest. */
+export const holdKnob = (slot: 0 | 1, knob: keyof Channel, value: number) => native?.hold(slot, knobs.indexOf(knob), value);
+
+/** How long a knob takes to go back to where the mix would have it. */
+const handBackMs = 300;
+let handingBack: ReturnType<typeof setInterval> | undefined;
+/** Gives every held knob back to the mix. They turn there rather than jump, which would be heard. */
+export function handBack() {
+  clearInterval(handingBack);
+  const from = look();
+  const began = Date.now();
+  handingBack = setInterval(() => {
+    const share = Math.min(1, (Date.now() - began) / handBackMs);
+    const now = look();
+    ([0, 1] as const).forEach((slot) => {
+      if (share < 1) from?.[slot].held.forEach((knob) => now && holdKnob(slot, knob, from[slot].channel[knob] * (1 - share) + now[slot].planned[knob] * share));
+      else native?.letGo(slot);
+    });
+    if (share === 1) clearInterval(handingBack);
+  }, 16);
+}
 
 /** The mixer's two decks, for the player to use in place of expo-audio's. `onStatus` hears both. */
 export function mixerDecks(onStatus: (slot: 0 | 1, status: DeckStatus) => void): [Deck, Deck] {
@@ -88,7 +127,7 @@ export function mixerDecks(onStatus: (slot: 0 | 1, status: DeckStatus) => void):
       },
       set volume(to) {
         volume = to;
-        native?.setVolume(slot, to);
+        native?.setVolume(slot, to * headroom);
       },
       get currentTime() {
         return look()?.[slot].at ?? 0;

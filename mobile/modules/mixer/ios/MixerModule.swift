@@ -102,6 +102,15 @@ public class MixerModule: Module {
       self.run { self.mixer?.setLevel(slot, Float(volume)) }
     }
 
+    // A hand on one of a deck's knobs, numbered as `look` gives them, and off all of them.
+    Function("hold") { (slot: Int, knob: Int, value: Double) in
+      self.run { self.mixer?.hold(slot, knob, at: Float(value)) }
+    }
+
+    Function("letGo") { (slot: Int) in
+      self.run { self.mixer?.letGo(slot) }
+    }
+
     // Lets go of both tracks, for when the phone goes back to playing without a mixer.
     Function("empty") {
       self.run {
@@ -135,11 +144,12 @@ public class MixerModule: Module {
       self.run { self.mixer?.hurry() }
     }
 
-    // Both decks this moment, for drawing them: where, how fast and whether playing, then the ten knobs.
+    // Both decks this moment, for drawing them: where, how fast and whether playing, then the ten knobs, where the mix would have them, and which are held.
     Function("look") { () -> [Double] in
       self.queue.sync {
         guard let mixer = self.mixer else { return [] }
         return [mixer.position(0), mixer.position(1), mixer.speed(0), mixer.speed(1), mixer.isPlaying(0) ? 1 : 0, mixer.isPlaying(1) ? 1 : 0] + mixer.channel(0).values + mixer.channel(1).values
+          + mixer.planned(0).values + mixer.planned(1).values + (mixer.held(0) + mixer.held(1)).map { $0 ? 1 : 0 }
       }
     }
 

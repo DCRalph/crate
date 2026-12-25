@@ -10,9 +10,10 @@ import type { Server } from "@/lib/servers";
  * What can be done with a track, as the system's sheet: play it next, add it
  * to the end of the queue, put it in a playlist, or go to its album (left
  * out on that album's own page, `onAlbum`). A row of the queue itself passes
- * `queuePosition`, and can be taken out of it.
+ * `queuePosition`, and can be taken out of it. On an iPad the sheet is a
+ * bubble that points at the view `anchor`.
  */
-export function showTrackMenu({ server, track, router, queuePosition, onAlbum = false }: { server: Server; track: Track; router: ReturnType<typeof useRouter>; queuePosition?: number; onAlbum?: boolean }) {
+export function showTrackMenu({ server, track, router, queuePosition, onAlbum = false, anchor }: { server: Server; track: Track; router: ReturnType<typeof useRouter>; queuePosition?: number; onAlbum?: boolean; anchor?: number | null }) {
   const { playNext, enqueue, removeAt } = usePlayer.getState();
   const actions = [
     { label: "Play next", run: () => playNext(server, [track]) },
@@ -28,6 +29,7 @@ export function showTrackMenu({ server, track, router, queuePosition, onAlbum = 
       message: track.artistName,
       options: [...actions.map((action) => action.label), "Cancel"],
       cancelButtonIndex: actions.length,
+      anchor: anchor ?? undefined,
       destructiveButtonIndex: actions.findIndex((action) => "destructive" in action),
     },
     (chosen) => actions[chosen]?.run(),

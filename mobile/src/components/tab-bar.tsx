@@ -6,6 +6,7 @@ import { Pressable, StyleSheet, View } from "react-native";
 import Animated, { Extrapolation, interpolate, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useLayout } from "@/lib/layout";
 import { deck, ink, label, space, usePalette } from "@/lib/theme";
 import { floatOffset, floatSpring, tabBarHeight, useBottomSpace } from "./bottom";
 import { Glass } from "./glass";
@@ -34,8 +35,14 @@ const icons: Record<string, LucideIcon> = { index: House, albums: Disc3, playlis
  * Everything follows `position`, the tab in use as a spring: a whole number at
  * rest, and between two tabs its fraction says how far across the pill is.
  * Exactly one tab's width is ever the pill, so the capsule never changes size.
+ * An iPad has the rail instead (`rail.tsx`).
  */
-export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
+export function TabBar(props: BottomTabBarProps) {
+  const { isWide } = useLayout();
+  return isWide ? null : <FloatingTabs {...props} />;
+}
+
+function FloatingTabs({ state, descriptors, navigation }: BottomTabBarProps) {
   const palette = usePalette();
   const insets = useSafeAreaInsets();
   const bottom = floatOffset(insets.bottom);

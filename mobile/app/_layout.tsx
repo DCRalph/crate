@@ -1,19 +1,26 @@
 import { useEffect } from "react";
-import { Appearance, AppState } from "react-native";
 import { BigShouldersDisplay_700Bold, BigShouldersDisplay_800ExtraBold } from "@expo-google-fonts/big-shoulders-display";
 import { Jost_400Regular, Jost_500Medium, Jost_600SemiBold } from "@expo-google-fonts/jost";
 import { useFonts } from "expo-font";
 import { DarkTheme, Stack, ThemeProvider, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
+import { Appearance, AppState, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaInsetsContext, SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { Caption, Console } from "@/components/console";
 import { Deck } from "@/components/deck";
+import { Ghost } from "@/components/drag";
+import { Rail } from "@/components/rail";
+import { Side } from "@/components/side";
+import { GlassWindow } from "@/components/window";
 import { ServerProvider } from "@/lib/api";
 import { watchCar } from "@/lib/car";
 import { watchDecks } from "@/lib/decks";
 import { useDownloads } from "@/lib/downloads";
+import { useKeys } from "@/lib/keys";
+import { useLayout } from "@/lib/layout";
 import { watchNetwork } from "@/lib/network";
 import { usePlayer } from "@/lib/player";
 import { useActiveServer, useServers } from "@/lib/servers";
@@ -28,17 +35,14 @@ void SplashScreen.preventAutoHideAsync();
  * and an album, a playlist or the settings pushed over them, so going back is
  * the system's own swipe. The library is behind glass, which is dark at any
  * hour; the settings and servers are on the cabinet, which follows day and
- * night. The deck floats over all of it. Everything inside
- * talks to the server in use; with none paired yet, the tabs send the person
- * to add one.
+ * night. `Frame` puts the deck with them. Everything inside talks to the
+ * server in use; with none paired yet, the tabs send the person to add one.
  */
 export default function RootLayout() {
   const palette = usePalette();
   const [fontsLoaded] = useFonts({ Jost_400Regular, Jost_500Medium, Jost_600SemiBold, BigShouldersDisplay_700Bold, BigShouldersDisplay_800ExtraBold });
   const ready = useServers((state) => state.ready);
   const server = useActiveServer();
-  const [section] = useSegments();
-  const onCabinet = section === "settings" || section === "servers";
 
   useEffect(() => {
     // Settings first: they say which connections downloads may use.
@@ -83,44 +87,81 @@ export default function RootLayout() {
 
   // The navigator paints its own background, which shows at the corners of a page being swiped away: glass, as most pages are.
   const theme = { ...DarkTheme, colors: { ...DarkTheme.colors, background: glass, card: glass, text: palette.chrome, border: palette.line, primary: palette.chrome } };
-  const pages = (
-    <>
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: glass } }}>
-        <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="album/[id]" />
-        <Stack.Screen name="playlist/[id]" />
-        <Stack.Screen name="playlist/[id]/edit" />
-        <Stack.Screen name="playlist/new" options={{ presentation: "modal" }} />
-        <Stack.Screen name="playlist/add" options={{ presentation: "modal" }} />
-        <Stack.Screen name="now-playing" options={{ presentation: "modal" }} />
-        <Stack.Screen name="decks" options={{ presentation: "modal" }} />
-        <Stack.Screen name="search" />
-        <Stack.Screen name="most-played" />
-        <Stack.Screen name="settings/index" />
-        <Stack.Screen name="settings/quality" />
-        <Stack.Screen name="servers/index" />
-        <Stack.Screen name="servers/add" options={{ presentation: "modal" }} />
-      </Stack>
-      <Deck />
-    </>
-  );
-
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: glass }}>
       <SafeAreaProvider>
         <ThemeProvider value={theme}>
-          {/* Light on glass; on the cabinet, whatever reads on it. */}
-          <StatusBar style={onCabinet && !palette.isNight ? "dark" : "light"} />
           {/* Keyed by server, so changing server starts with nothing remembered from the last one. */}
           {server ? (
             <ServerProvider key={server.id} server={server}>
-              {pages}
+              <Frame />
             </ServerProvider>
           ) : (
-            pages
+            <Frame />
           )}
         </ThemeProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
+  );
+}
+
+/** Nothing of the pane is under the status bar or the home indicator: the cabinet round it keeps clear of them. */
+const noInsets = { top: 0, right: 0, bottom: 0, left: 0 };
+
+/**
+ * The pages, and what stays put around them. On a phone, and in a window as
+ * narrow as one, that is the deck, floating over them. Where there is room
+ * (`useLayout`) they are set into the cabinet: the rail on their left, the
+ * queue on their right and the console along the foot. The pages keep their
+ * place in the tree either way, so turning an iPad or resizing its window
+ * never starts them over.
+ */
+function Frame() {
+  const palette = usePalette();
+  const insets = useSafeAreaInsets();
+  const layout = useLayout();
+  const isWide = useActiveServer() !== null && layout.isWide;
+  const [section] = useSegments();
+  useKeys();
+  // Light on glass and on what covers the whole window; on the cabinet, whatever reads on it.
+  const isOnCabinet = isWide ? section !== "now-playing" : section === "settings" || section === "servers";
+
+  return (
+    <>
+      <StatusBar style={isOnCabinet && !palette.isNight ? "dark" : "light"} />
+      <View style={{ flex: 1, flexDirection: "row", backgroundColor: isWide ? palette.cab : glass, paddingTop: isWide ? insets.top : 0 }}>
+        {isWide ? <Rail /> : null}
+        <GlassWindow key="pages" isSet={isWide} style={{ flex: 1, ...(isWide && { marginRight: 10, marginBottom: 10 }) }}>
+          <SafeAreaInsetsContext.Provider value={isWide ? noInsets : insets}>
+            <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: glass } }}>
+              <Stack.Screen name="(tabs)" />
+              <Stack.Screen name="album/[id]" />
+              <Stack.Screen name="playlist/[id]" />
+              <Stack.Screen name="playlist/[id]/edit" />
+              <Stack.Screen name="playlist/new" options={{ presentation: "modal" }} />
+              <Stack.Screen name="playlist/add" options={{ presentation: "modal" }} />
+              <Stack.Screen name="now-playing" options={{ presentation: isWide ? "fullScreenModal" : "modal" }} />
+              <Stack.Screen name="decks" options={{ presentation: "modal" }} />
+              <Stack.Screen name="search" />
+              <Stack.Screen name="most-played" />
+              <Stack.Screen name="settings/index" />
+              <Stack.Screen name="settings/quality" />
+              <Stack.Screen name="servers/index" />
+              <Stack.Screen name="servers/add" options={{ presentation: "modal" }} />
+            </Stack>
+          </SafeAreaInsetsContext.Provider>
+        </GlassWindow>
+        {isWide ? <Side /> : null}
+      </View>
+      {isWide ? (
+        <>
+          <Console />
+          <Caption />
+          <Ghost />
+        </>
+      ) : (
+        <Deck />
+      )}
+    </>
   );
 }

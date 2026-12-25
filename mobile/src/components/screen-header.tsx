@@ -5,6 +5,7 @@ import { Animated, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 
+import { useLayout } from "@/lib/layout";
 import { font, glass, space, useGround } from "@/lib/theme";
 
 /** Height of the pinned bar below the status bar. */
@@ -40,6 +41,7 @@ const reveal = (scrollY: Animated.Value, at: number, over = 16) => scrollY.inter
 export function PinnedHeader({ scrollY, title, titleAt, left, right }: { scrollY: Animated.Value; title?: string; titleAt?: number; left?: ReactNode; right?: ReactNode }) {
   const ground = useGround();
   const insets = useSafeAreaInsets();
+  const { isWide, corner } = useLayout();
   const height = insets.top + headerHeight;
 
   return (
@@ -60,7 +62,7 @@ export function PinnedHeader({ scrollY, title, titleAt, left, right }: { scrollY
         <BlurView tint={ground.ground === "glass" ? "dark" : ground.isNight ? "systemUltraThinMaterialDark" : "systemUltraThinMaterialLight"} intensity={80} style={StyleSheet.absoluteFill} />
         <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: ground.base, opacity: reveal(scrollY, 12, 12).interpolate({ inputRange: [0, 1], outputRange: [ground.ground === "glass" ? 0.55 : 0, 0.6] }) }]} />
       </MaskedView>
-      <View pointerEvents="box-none" style={styles.row}>
+      <View pointerEvents="box-none" style={[styles.row, corner > 0 && !isWide && { paddingLeft: corner }]}>
         {left}
         <Animated.Text accessibilityRole="header" numberOfLines={1} style={[styles.title, { color: ground.chrome, opacity: titleAt === undefined ? 1 : reveal(scrollY, titleAt) }]}>
           {title}
@@ -78,14 +80,16 @@ export function useHeaderSpace() {
 
 /** Content dissolving into the glass at the bottom edge, under the floating tabs and deck. Fixed, and ignores touches. */
 export function BottomFade({ height }: { height: number }) {
-  // Keyed by height: the gradient is not redrawn when its box changes size, as it does when the deck arrives.
+  // Keyed by height, as the deck arriving changes it (see `Fade`).
   return <Fade key={height} from={glass} up style={{ bottom: 0, height }} />;
 }
 
 /** A full-width vertical gradient from `from` to clear; `up` puts the colour at the bottom instead of the top. */
 export function Fade({ from, up, style }: { from: string; up?: boolean; style: { top?: number; bottom?: number; height: number } }) {
+  // Keyed by width: a gradient is not redrawn when its box changes size, as it does when an iPad turns.
+  const { pane } = useLayout();
   return (
-    <Svg pointerEvents="none" style={[styles.fade, style]} preserveAspectRatio="none">
+    <Svg key={pane} pointerEvents="none" style={[styles.fade, style]} preserveAspectRatio="none">
       <Defs>
         <LinearGradient id="fade" x1="0" y1={up ? "1" : "0"} x2="0" y2={up ? "0" : "1"}>
           <Stop offset="0" stopColor={from} stopOpacity="1" />

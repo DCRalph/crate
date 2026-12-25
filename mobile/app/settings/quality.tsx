@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Screen } from "@/components/screen";
 import { useHeaderSpace, useScrollHeader } from "@/components/screen-header";
 import { Card, Note } from "@/components/ui";
+import { device } from "@/lib/layout";
 import { qualities, qualityDetail, qualityName, useSettings } from "@/lib/settings";
 import { font, ink, ink2, space, usePalette } from "@/lib/theme";
 
@@ -13,7 +14,7 @@ import { font, ink, ink2, space, usePalette } from "@/lib/theme";
 const pickers = {
   streamQuality: { title: "On Wi-Fi", note: "Original sends each file as it is. Lower qualities use less data and start sooner." },
   streamQualityMobile: { title: "On mobile data", note: "Lower qualities spare your data plan. Downloaded tracks never use it." },
-  downloadQuality: { title: "Download quality", note: "Lower qualities take less room on this phone. Settings can download what is already here again to match." },
+  downloadQuality: { title: "Download quality", note: `Lower qualities take less room on this ${device}. Settings can download what is already here again to match.` },
 } as const;
 type Picked = keyof typeof pickers;
 const isPicked = (key: unknown): key is Picked => typeof key === "string" && Object.hasOwn(pickers, key);

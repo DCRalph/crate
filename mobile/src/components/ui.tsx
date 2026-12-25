@@ -30,9 +30,10 @@ export function Inset({ children, style }: { children?: ReactNode; style?: Style
 
 /**
  * One choice from a few, as keys in a glass inset: the chosen one is the ivory
- * key, as a page's current tab is. For glass; on print use `Choice`.
+ * key, as a page's current tab is. For glass; on print use `Choice`. `small`
+ * is for a narrow column.
  */
-export function Segments<T>({ name, options, value, onChange }: { name: string; options: readonly { value: T; label: string }[]; value: T; onChange: (value: T) => void }) {
+export function Segments<T>({ name, options, value, onChange, small = false }: { name: string; options: readonly { value: T; label: string }[]; value: T; onChange: (value: T) => void; small?: boolean }) {
   const palette = usePalette();
   const ground = useGround();
   return (
@@ -48,9 +49,9 @@ export function Segments<T>({ name, options, value, onChange }: { name: string; 
               accessibilityLabel={option.label}
               hitSlop={4}
               onPress={() => onChange(option.value)}
-              style={{ height: 30, paddingHorizontal: 12, borderRadius: 5, alignItems: "center", justifyContent: "center", backgroundColor: chosen ? palette.strip : "transparent" }}
+              style={{ height: small ? 26 : 30, paddingHorizontal: small ? 9 : 12, borderRadius: 5, alignItems: "center", justifyContent: "center", backgroundColor: chosen ? palette.strip : "transparent" }}
             >
-              <Text style={[label, { fontSize: 11, color: chosen ? ink : ground.chrome2 }]}>{option.label}</Text>
+              <Text style={[label, { fontSize: small ? 10 : 11, color: chosen ? ink : ground.chrome2 }]}>{option.label}</Text>
             </Pressable>
           );
         })}

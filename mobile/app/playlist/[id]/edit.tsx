@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { ArrowDown, ArrowUp, Minus } from "lucide-react-native";
+import { ArrowDown, ArrowUp, GripVertical, Minus } from "lucide-react-native";
 import { Alert, Animated, Text, TextInput, View } from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
 
 import { useBottomSpace } from "@/components/bottom";
 import { Screen } from "@/components/screen";
@@ -10,15 +11,18 @@ import { useHeaderSpace, useScrollHeader } from "@/components/screen-header";
 import { Card, Key, Note, SectionHeading } from "@/components/ui";
 import { useTRPC, type RouterOutputs } from "@/lib/api";
 import { rowNumber } from "@/lib/format";
+import { useLayout } from "@/lib/layout";
 import { bad, font, ink, ink2, label, space, usePalette } from "@/lib/theme";
 
 type Playlist = RouterOutputs["playlists"]["byId"];
 
-/** Changes a playlist: its name, the order of its tracks, and which are in it. Nothing is sent until Save. Deleting it is here too. */
+const rowHeight = 50;
+
+/** Changes a playlist: its name, the order of its tracks, and which are in it. On an iPad a track is dragged to its place by its grip; the arrows are always there. Nothing is sent until Save. Deleting it is here too. */
 export default function EditPlaylistPage() {
   const id = Number(useLocalSearchParams<{ id: string }>().id);
   const trpc = useTRPC();
-  const playlist = useQuery(trpc.playlists.byId.queryOptions({ id }));
+  const playlist = useQuery(trpc.playlists.byId.queryOptions({ id }, { refetchOnMount: "always" }));
   const { scrollY, scrollProps } = useScrollHeader();
   const top = useHeaderSpace();
   const bottom = useBottomSpace();
@@ -36,6 +40,7 @@ export default function EditPlaylistPage() {
 function Form({ playlist }: { playlist: Playlist }) {
   const router = useRouter();
   const palette = usePalette();
+  const { isWide } = useLayout();
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const [name, setName] = useState(playlist.name);
@@ -56,6 +61,23 @@ function Form({ playlist }: { playlist: Playlist }) {
     if (moved) next.splice(to, 0, moved);
     setTracks(next);
   };
+  /** The track being dragged by its grip, and how far. The ones it passes make way. */
+  const [dragged, setDragged] = useState<{ from: number; by: number } | null>(null);
+  const placeOf = ({ from, by }: { from: number; by: number }) => Math.min(tracks.length - 1, Math.max(0, from + Math.round(by / rowHeight)));
+  const shift = (index: number) => {
+    if (!dragged) return null;
+    const { from, by } = dragged;
+    if (index === from) return { transform: [{ translateY: by }], zIndex: 1, backgroundColor: palette.strip2 };
+    const to = placeOf(dragged);
+    return { transform: [{ translateY: index > from && index <= to ? -rowHeight : index < from && index >= to ? rowHeight : 0 }] };
+  };
+  const grip = (from: number) =>
+    Gesture.Pan()
+      .runOnJS(true)
+      .minDistance(0)
+      .onUpdate(({ translationY }) => setDragged({ from, by: translationY }))
+      .onEnd(({ translationY }) => move(from, placeOf({ from, by: translationY })))
+      .onFinalize(() => setDragged(null));
   const save = async () => {
     setError(null);
     try {
@@ -92,7 +114,19 @@ function Form({ playlist }: { playlist: Playlist }) {
           {tracks.length ? (
             <Card>
               {tracks.map((track, index) => (
-                <View key={`${track.id}-${track.position}`} style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 12, paddingRight: 6, paddingVertical: 5, borderTopWidth: index ? 1 : 0, borderTopColor: palette.stripLine }}>
+                <View
+                  key={`${track.id}-${track.position}`}
+                  // Always a view of its own: becoming one as it starts to move would let go of the finger.
+                  collapsable={false}
+                  style={{ flexDirection: "row", alignItems: "center", gap: 6, height: rowHeight, paddingLeft: 12, paddingRight: 6, borderTopWidth: index ? 1 : 0, borderTopColor: palette.stripLine, ...shift(index) }}
+                >
+                  {isWide ? (
+                    <GestureDetector gesture={grip(index)}>
+                      <View accessible={false} hitSlop={8} style={{ width: 24, height: rowHeight, justifyContent: "center" }}>
+                        <GripVertical size={16} color={ink2} />
+                      </View>
+                    </GestureDetector>
+                  ) : null}
                   <Text style={{ fontFamily: font.num, fontSize: 15, color: ink2, width: 24 }}>{rowNumber(index)}</Text>
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 14.5, color: ink }}>

@@ -38,7 +38,7 @@ export type MixPlan = {
 
 /** The furthest either track's speed is changed to meet the other, so tempos up to a quarter apart can be blended. */
 const reach = 0.12;
-/** Tempos closer than this are matched by the incoming track alone: shared out, each change would be too small for a browser to make. */
+/** Tempos closer than this are matched by the incoming track alone: shared out, each change would be too small to matter. */
 const shareFrom = 0.01;
 /** Beats at this tempo or over go by fast enough that a blend takes twice as many. */
 const fastBpm = 155;

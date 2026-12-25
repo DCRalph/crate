@@ -13,6 +13,7 @@ import { Inset } from "@/components/ui";
 import { useWhileOpen } from "@/components/use-while-open";
 import VisualStage, { type VisualFeed } from "@/components/visual-stage.dom";
 import { useTRPC, type Track } from "@/lib/api";
+import { useLayout } from "@/lib/layout";
 import { look, useMix } from "@/lib/mixer";
 import { hearDecks, positionNow, usePlayer } from "@/lib/player";
 import { useSettings } from "@/lib/settings";
@@ -47,6 +48,7 @@ function Picker() {
 export function VisualView({ track, bar }: { track: Track; bar: ReactNode }) {
   const trpc = useTRPC();
   const insets = useSafeAreaInsets();
+  const { isWide } = useLayout();
   const visualiser = useSettings((state) => state.visualiser);
   const automix = useSettings((state) => state.automix);
   const playing = usePlayer((state) => state.playing && !state.loading);
@@ -102,7 +104,7 @@ export function VisualView({ track, bar }: { track: Track; bar: ReactNode }) {
         <VisualStage ref={stage} visualiser={visualiser} track={onStage} mix={mixing} playing={playing} dom={{ style: { flex: 1 }, scrollEnabled: false }} />
       </View>
       {bar}
-      <View style={{ alignSelf: "flex-start", marginLeft: 16, marginTop: 10 }}>
+      <View style={{ alignSelf: "flex-start", marginLeft: isWide ? 20 : 16, marginTop: 10 }}>
         <Picker />
       </View>
       <View style={{ flex: 1 }} pointerEvents="none" />
@@ -121,7 +123,7 @@ export function VisualView({ track, bar }: { track: Track; bar: ReactNode }) {
         <View style={{ marginVertical: 10 }}>
           <Seek track={track} bare />
         </View>
-        <Transport withModes={false} />
+        <Transport />
       </View>
     </View>
   );

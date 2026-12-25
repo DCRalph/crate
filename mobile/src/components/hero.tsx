@@ -4,6 +4,7 @@ import { Pause, Play, Shuffle } from "lucide-react-native";
 import { StyleSheet, Text, View } from "react-native";
 
 import type { Track } from "@/lib/api";
+import { useLayout } from "@/lib/layout";
 import { coverSource } from "@/lib/media";
 import { usePlayer } from "@/lib/player";
 import { useActiveServer } from "@/lib/servers";
@@ -32,7 +33,7 @@ export function Backdrop({ type, id, version }: { type: "album" | "playlist"; id
  * The top of an album or playlist page, on the glass: the cover lit in its
  * own colours (in the amber ring while this is what is playing), what it is
  * in small capitals, its name lettered large, who it is by and its facts.
- * Under them the keys: Play (Pause while this is playing), Shuffle, and any
+ * It is bigger where the page is wide enough. Under them the keys: Play (Pause while this is playing), Shuffle, and any
  * of the page's own (`children`).
  */
 export function Hero({ cover, kind, title, by, facts, from, tracks, children }: { cover: Parameters<typeof LitCover>[0]["cover"]; kind: string; title: string; by?: string; facts: string[]; from: string; tracks: Track[]; children?: ReactNode }) {
@@ -40,14 +41,16 @@ export function Hero({ cover, kind, title, by, facts, from, tracks, children }: 
   const mine = usePlayer((state) => state.from === from && state.serverId === server?.id && state.queue.length > 0);
   const sounding = usePlayer((state) => state.playing) && mine;
   const { play, toggle, toggleShuffle } = usePlayer.getState();
+  const { pane } = useLayout();
+  const isBig = pane >= 460;
 
   return (
     <View style={{ gap: space.lg }}>
       <View style={styles.top}>
-        <LitCover cover={cover} size={400} lit={mine} at="around" style={styles.cover} />
+        <LitCover cover={cover} size={400} lit={mine} at="around" style={{ width: isBig ? 168 : 128 }} />
         <View style={styles.words}>
           <Text style={[label, styles.kind]}>{kind}</Text>
-          <Text accessibilityRole="header" numberOfLines={3} adjustsFontSizeToFit minimumFontScale={0.7} style={styles.title}>
+          <Text accessibilityRole="header" numberOfLines={3} adjustsFontSizeToFit minimumFontScale={0.7} style={[styles.title, isBig && { fontSize: 46, lineHeight: 46 }]}>
             {title}
           </Text>
           {by ? (
@@ -81,7 +84,6 @@ export function Hero({ cover, kind, title, by, facts, from, tracks, children }: 
 
 const styles = StyleSheet.create({
   top: { flexDirection: "row", alignItems: "flex-end", gap: 16 },
-  cover: { width: 128 },
   words: { flex: 1, minWidth: 0, gap: 3 },
   kind: { color: deck.chrome2, fontSize: 10.5 },
   title: { fontFamily: font.num, fontSize: 32, lineHeight: 32, color: deck.chrome, textTransform: "uppercase", marginTop: 2 },

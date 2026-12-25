@@ -27,6 +27,7 @@ const coverSize = 42;
  * devices, amber while one of them plays. With nothing on this phone, the
  * capsule is about one of those instead, and so the way to it. While the
  * phone is linked to a device, the strip's band says which it all plays on.
+ * An iPad has the console instead (`console.tsx`).
  */
 export function Deck() {
   const router = useRouter();

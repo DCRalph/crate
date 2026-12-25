@@ -1,6 +1,7 @@
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useElsewhere } from "@/lib/decks";
+import { useLayout } from "@/lib/layout";
 import { usePlayer } from "@/lib/player";
 import { space } from "@/lib/theme";
 
@@ -18,11 +19,12 @@ export const floatOffset = (bottomInset: number) => Math.max(bottomInset - 6, sp
 /** Where the deck's bottom edge sits: over the tabs on a tab's page, in their place on any other. */
 export const deckOffset = (bottomInset: number, tabs: boolean) => floatOffset(bottomInset) + (tabs ? tabBarHeight + floatGap : 0);
 
-/** Room a page leaves under its content, so the last row scrolls clear of the tabs (on a tab's page) and of the deck (while something is on it, or another device is there). */
+/** Room a page leaves under its content, so the last row scrolls clear of the tabs (on a tab's page) and of the deck (while something is on it, or another device is there). On an iPad nothing floats over the page. */
 export function useBottomSpace(tabs = false) {
   const insets = useSafeAreaInsets();
+  const { isWide } = useLayout();
   const hasQueue = usePlayer((state) => state.queue.length > 0);
   const elsewhere = useElsewhere();
   const hasDeck = hasQueue || elsewhere !== undefined;
-  return deckOffset(insets.bottom, tabs) + (hasDeck ? deckHeight + floatGap : 0) + space.xl;
+  return isWide ? space.xl : deckOffset(insets.bottom, tabs) + (hasDeck ? deckHeight + floatGap : 0) + space.xl;
 }

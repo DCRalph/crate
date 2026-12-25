@@ -1,4 +1,4 @@
-# Crate for iOS
+# Crate for iOS and iPadOS
 
 The native app for a Crate server. Expo (SDK 57), expo-router, tRPC with TanStack Query, Zustand. It lives in the server's repo so it can share the API's types and a few plain modules with it.
 
@@ -18,6 +18,11 @@ The native app for a Crate server. Expo (SDK 57), expo-router, tRPC with TanStac
 - **Automix.** A switch in Settings, Playback mixes each track into the next as the website does, from the same plans: matched in tempo by moving both, with their pitch kept, basslines swapped on a phrase. The phone does the mixing itself, so it goes on with the screen locked. Each track is fetched whole before it plays, and the plans need the server, so with no connection tracks follow each other without a mix.
 - **Now playing.** Four ways, switched at the top and remembered. Detailed has the cover, the track's name and album, the heart, the waveform, the keys and the queue; Minimal the cover, the name, the waveform and three keys. Visual is the website's visualisers, following the track and its sound. Mix shows both decks beat by beat and the mixer as Automix works it, with what it does next and in how many beats. The next track's deck says how long until it comes in. Drag either deck to move through the music, or use the waveform above the keys.
 - **Track lists.** The playing row opens to show its waveform, which a finger moves through. Most played (from Home) lists the tracks played most over 30 days, 90 days or all time, with their counts. Search finds albums and tracks as you type.
+- **iPad.** From 700 points wide the app is the whole cabinet, and it changes as the iPad turns or its window is resized; anything narrower is laid out as on a phone.
+  - The rail goes round the library, with every playlist in its folders. Under 1000 points it is signs and covers. The page is in its window of glass, with the queue, the track that is on or the mix in a column beside it, which can be put away. The console is along the foot.
+  - Now playing covers the window. Detailed has the queue beside the track. Mix has a mixer to use: touch a knob or a fader and it is yours, ringed in ivory, while Automix works the rest. Hand back returns them all, and a deck's own go back when its next track is put on.
+  - Rest a finger on a track, an album or a playlist to pick it up, then drop it anywhere in the queue or on a playlist in the rail. Rows of the queue are moved the same way, and a playlist's tracks by their grips on its Edit page.
+  - With a keyboard, hold ⌘ for the shortcuts, which the menu bar has too. Space plays and pauses, and a tile's code and Enter plays it ("B3").
 
 ## How audio is sealed
 
@@ -47,23 +52,33 @@ TEAM_ID=XXXXXXXXXX ./scripts/install-ios.sh   # your Apple developer team
 
 That copy carries its own JavaScript and runs without the bundler. iCloud for settings needs a profile with the iCloud capability, which Xcode makes when it is signed in to a paid developer account; put `ICLOUD=0` in front to build without it.
 
+To send it to TestFlight, with Xcode signed in to the team:
+
+```sh
+TEAM_ID=XXXXXXXXXX ./scripts/testflight.sh
+```
+
 ## Layout
 
 - `app/` the pages (expo-router), on a native stack. `(tabs)` holds the library's four pages; an album, a playlist and the settings are pushed over them, and the deck floats over all of it.
 - `src/components/glass.tsx` Liquid Glass (a blur before iOS 26), for the tabs, the deck and the round buttons of a page's bar.
 - `src/components/screen.tsx` a page and the ground it is on (`useGround` in `src/lib/theme.ts`): glass for the library, the cabinet for the settings.
 - `src/components/lit-cover.tsx` a cover lit in its own colours, and the amber ring on what is playing.
+- `src/lib/layout.ts` how wide the window is and what goes in it. `app/_layout.tsx` puts the iPad's parts round the pages: `rail.tsx`, `side.tsx` and `console.tsx`, each in a `window.tsx` or on the cabinet.
+- `src/lib/drag.ts` what is being carried and where it would land; `src/components/drag.tsx` picks it up and draws it under the finger.
+- `src/components/mix-desk.tsx` what both of Mix's layouts show: `mix-view.tsx` on a phone, `mix-table.tsx` on an iPad.
 - `src/lib/servers.ts` paired servers, pairing, and the keychain.
 - `src/lib/sealed.ts` key agreement and opening sealed files.
 - `src/lib/downloads.ts` what is downloaded, fetching it, and keeping it in step with the server.
 - `app/settings/` the settings, and a page for each quality.
 - `src/lib/settings.ts` the settings, on the phone and, if asked, in iCloud (`modules/cloud-settings`, the iCloud key-value store). Only settings go to iCloud, never music or sign-ins.
 - `src/lib/player.ts` the queue and the two audio players behind it: the next track waits on the one that isn't sounding, which is how there is no gap and how a crossfade overlaps.
-- `modules/mixer` two decks on one `AVAudioEngine`, each with a time stretch, a three-band EQ, a filter and a fader. Both run at the phone's own sample rate, whatever a file is in, and are never connected afresh, which would end the app while the other plays. It plays instead of the two audio players while Automix is on, and works a whole mix from a script given to it beforehand (`src/lib/mix-script.ts`), as JavaScript sleeps with the screen locked. `src/lib/mixer.ts` is JavaScript's side of it.
+- `modules/mixer` two decks on one `AVAudioEngine`, each with a time stretch, a three-band EQ, a filter and a fader. Both run at the phone's own sample rate, whatever a file is in, and are never connected afresh, which would end the app while the other plays. The time stretch is kept on even at a track's own speed, as the bass drops out for a moment each time it goes on or off. It plays instead of the two audio players while Automix is on, and works a whole mix from a script given to it beforehand (`src/lib/mix-script.ts`), as JavaScript sleeps with the screen locked. `src/lib/mixer.ts` is JavaScript's side of it.
 - `src/components/*.dom.tsx` pages inside Now playing, drawn with the website's own canvas code (Expo DOM components): the visualisers, and Mix's waveforms. The app tells them where the music is, and gives the visualisers its sound.
 - `src/lib/decks.ts` this phone's place on the rack of decks, what is on the others, and following the one it is linked to.
 - `src/lib/lock-screen.ts` the lock screen while linked to another device.
 - `modules/remote-controls` Next and Previous from the lock screen and a car, where the audio library does the rest, and all of the lock screen while linked.
+- `modules/keys` and `src/lib/keys.ts` a keyboard: the native side has the menus and says which key it was, JavaScript does what it is for. `plugins/with-keys.js` joins it to the app delegate.
 - `modules/car` and `src/lib/car.ts` CarPlay: the native side builds the templates, JavaScript fills them and plays what is chosen.
 - `patches/` a fix to expo-audio, which added another set of play/pause handlers each track, so a car's Play key toggled several times a press.
 - `plugins/with-scene-lifecycle.js` goes when the app moves to Expo SDK 58.

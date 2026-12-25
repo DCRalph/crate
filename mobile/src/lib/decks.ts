@@ -6,6 +6,7 @@ import { create } from "zustand";
 import { followDeck, type Following } from "~/lib/deck-follow";
 import { linkDeck, reportedQueue, type DeckOrder, type RackDeck, type RackNews } from "~/lib/deck-link";
 import { clientFor } from "./api";
+import { device } from "./layout";
 import { isHoldingLockScreen, watchLockScreen } from "./lock-screen";
 import { positionNow, usePlayer } from "./player";
 import { activeServer, useServers, type Server } from "./servers";
@@ -84,7 +85,7 @@ function follow() {
     },
     lost: () => {
       usePlayer.getState().unlink();
-      Alert.alert(`The link to ${link.name} ended`, "This phone plays its own music again.");
+      Alert.alert(`The link to ${link.name} ended`, `This ${device} plays its own music again.`);
     },
     failed: (message) => Alert.alert("That didn't work", message),
   });

@@ -9,7 +9,9 @@ struct Channel: Equatable {
   var filter: Float = 0
 
   static let flat = Channel()
-  var values: [Double] { [fader, low, mid, high, filter].map(Double.init) }
+  /// The knobs in the order JavaScript has them in.
+  static let knobs: [WritableKeyPath<Channel, Float>] = [\.fader, \.low, \.mid, \.high, \.filter]
+  var values: [Double] { Channel.knobs.map { Double(self[keyPath: $0]) } }
 }
 
 /**
@@ -97,7 +99,16 @@ final class Mixer {
     /// Its track is on the player and none of it has been played.
     var isFresh = false
     var level: Float = 1
+    /// Where the mix has the knobs.
     var channel = Channel.flat
+    /// The knobs a hand has hold of, each where it was put. The mix leaves those alone.
+    var held = [Float?](repeating: nil, count: Channel.knobs.count)
+    /// Where the knobs really are.
+    var heard: Channel {
+      var channel = channel
+      for (knob, value) in zip(Channel.knobs, held) { if let value { channel[keyPath: knob] = value } }
+      return channel
+    }
     /// The way back to its own speed: from where, at what speed, over how many seconds.
     var easing: (from: Double, speed: Double, seconds: Double)?
     /// What it plays at. The unit works in whole samples of a 512-sample step: asked for anything between, it plays the nearest and counts on as if it hadn't, and the beats drift.
@@ -111,6 +122,9 @@ final class Mixer {
     }
 
     var duration: Double { file.map { Double($0.length) / $0.processingFormat.sampleRate } ?? 0 }
+    /// The unit switches itself off when it has nothing to do, at the track's own speed, and each time it goes off or on the bass drops out for a moment. A tenth of a cent sharp, which can't be heard, keeps it on.
+    init() { pitch.pitch = 0.1 }
+
     /// What the deck runs at, whatever its file is in, and what its nodes count in.
     var rate = 44100.0
 
@@ -210,6 +224,7 @@ final class Mixer {
     let deck = decks[slot]
     stop(deck)
     deck.file = file
+    letGo(deck)
     turn(deck, .flat)
     put(deck, at: 0)
     onEvent?(.status(slot, finished: false))
@@ -266,10 +281,28 @@ final class Mixer {
     turn(decks[slot], decks[slot].channel)
   }
 
+  /// Takes hold of a knob (its place in `Channel.knobs`) and puts it somewhere. It stays there until let go of, or until its deck gets another track.
+  func hold(_ slot: Int, _ knob: Int, at value: Float) {
+    guard Channel.knobs.indices.contains(knob), value.isFinite else { return }
+    decks[slot].held[knob] = value
+    turn(decks[slot], decks[slot].channel)
+  }
+
+  /// Gives a deck's knobs back to the mix.
+  func letGo(_ slot: Int) {
+    letGo(decks[slot])
+    turn(decks[slot], decks[slot].channel)
+  }
+
+  private func letGo(_ deck: Deck) { deck.held = deck.held.map { _ in nil } }
+
   func position(_ slot: Int) -> Double { max(0, position(decks[slot])) }
   func duration(_ slot: Int) -> Double { decks[slot].duration }
   func speed(_ slot: Int) -> Double { decks[slot].speed }
-  func channel(_ slot: Int) -> Channel { decks[slot].channel }
+  func channel(_ slot: Int) -> Channel { decks[slot].heard }
+  /// Where the mix would have the knobs, and which of them are held.
+  func planned(_ slot: Int) -> Channel { decks[slot].channel }
+  func held(_ slot: Int) -> [Bool] { decks[slot].held.map { $0 != nil } }
   func isLoaded(_ slot: Int) -> Bool { decks[slot].file != nil }
   func isPlaying(_ slot: Int) -> Bool { decks[slot].isOn && engine.isRunning }
   var isPlaying: Bool { engine.isRunning && decks.contains(where: \.isOn) }
@@ -298,7 +331,7 @@ final class Mixer {
       limiter = Mixer.makeLimiter()
       decks = was.map { old in
         let deck = Deck()
-        (deck.file, deck.last, deck.isOn, deck.level, deck.isFinished) = (old.file, old.last, old.isOn, old.level, old.isFinished)
+        (deck.file, deck.last, deck.isOn, deck.level, deck.isFinished, deck.held) = (old.file, old.last, old.isOn, old.level, old.isFinished, old.held)
         return deck
       }
       build()
@@ -392,6 +425,7 @@ final class Mixer {
 
   private func turn(_ deck: Deck, _ channel: Channel) {
     deck.channel = channel
+    let channel = deck.heard
     deck.fader.outputVolume = channel.fader * deck.level
     let bands = deck.eq.bands
     bands[0].gain = channel.low
@@ -422,7 +456,8 @@ final class Mixer {
     let (out, into) = (decks[script.out], decks[1 - script.out])
     if gently, isStarted, engine.isRunning {
       if isSwapped || isDropped { return }
-      (isDropped, since, faded) = (true, 0, into.channel)
+      (isDropped, since, faded) = (true, 0, into.heard)
+      letGo(into)
       return turn(out, .flat)
     }
     if isSwapped { return complete(made: true) }
@@ -439,7 +474,8 @@ final class Mixer {
   /// The next track takes over now, wherever the mix is.
   func hurry() {
     guard let script, isStarted, !isSwapped else { return }
-    (isHurried, since, faded) = (true, 0, decks[script.out].channel)
+    (isHurried, since, faded) = (true, 0, decks[script.out].heard)
+    letGo(decks[script.out])
     turn(decks[1 - script.out], .flat)
     swap()
   }
@@ -462,6 +498,7 @@ final class Mixer {
     let (stays, goes) = made ? (into, out) : (out, into)
     stop(goes)
     put(goes, at: 0)
+    letGo(goes)
     turn(goes, .flat)
     turn(stays, .flat)
     ease(stays, over: made ? script.intoEase : script.outEase)

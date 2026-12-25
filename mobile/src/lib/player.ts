@@ -59,10 +59,14 @@ type Player = {
   previous: () => void;
   jump: (index: number) => void;
   seek: (seconds: number) => void;
-  /** Puts tracks straight after the one playing. With nothing playing, or a queue from another server, it plays them. */
+  /** Puts tracks into the queue before the one at `at`, which is after the one playing. With nothing playing, or a queue from another server, it plays them. */
+  insert: (server: Server, tracks: Track[], at: number) => void;
+  /** The same, straight after the one playing. */
   playNext: (server: Server, tracks: Track[]) => void;
-  /** Adds tracks to the end of the queue, the same way. */
+  /** The same, at the end of the queue. */
   enqueue: (server: Server, tracks: Track[]) => void;
+  /** Moves a track that is still to come to another place in the queue, as it is once the track is out of it. */
+  move: (from: number, to: number) => void;
   removeAt: (index: number) => void;
   /** Takes on a queue as another device left it, `at` seconds in, playing or waiting for Play. */
   takeOn: (server: Server, tracks: Track[], index: number, at: number, playing: boolean) => void;
@@ -710,18 +714,22 @@ export const usePlayer = create<Player>()((set, get) => {
       set({ position: seconds });
       if (ready) void plan();
     },
-    playNext: (server, tracks) => {
+    insert: (server, tracks, at) => {
       const { queue, index, serverId, unshuffled } = get();
       if (!tracks.length) return;
       if (!queue.length || serverId !== server.id) return begin(server, tracks, 0, null);
-      set({ queue: [...queue.slice(0, index + 1), ...tracks, ...queue.slice(index + 1)], unshuffled: unshuffled && [...unshuffled, ...tracks] });
+      const to = Math.max(at, index + 1);
+      set({ queue: [...queue.slice(0, to), ...tracks, ...queue.slice(to)], unshuffled: unshuffled && [...unshuffled, ...tracks] });
       edited();
     },
-    enqueue: (server, tracks) => {
-      const { queue, serverId, unshuffled } = get();
-      if (!tracks.length) return;
-      if (!queue.length || serverId !== server.id) return begin(server, tracks, 0, null);
-      set({ queue: [...queue, ...tracks], unshuffled: unshuffled && [...unshuffled, ...tracks] });
+    playNext: (server, tracks) => get().insert(server, tracks, get().index + 1),
+    enqueue: (server, tracks) => get().insert(server, tracks, get().queue.length),
+    move: (from, to) => {
+      const { queue, index } = get();
+      const moved = queue[from];
+      if (!moved || from <= index || to <= index || from === to) return;
+      const rest = queue.filter((_, position) => position !== from);
+      set({ queue: [...rest.slice(0, to), moved, ...rest.slice(to)] });
       edited();
     },
     removeAt: (at) => {
