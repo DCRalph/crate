@@ -5,8 +5,8 @@ import { useQuery } from "@tanstack/react-query";
 import { ListEnd } from "lucide-react";
 import { toast } from "sonner";
 
-import { Cover } from "~/components/library/cover";
 import { RecordLayout, RecordSkeleton, type Fact } from "~/components/library/hero";
+import { LitCover } from "~/components/library/light";
 import { TrackTable, TrackTableSkeleton } from "~/components/library/track-table";
 import { usePlayer, usePlayingFrom } from "~/components/player/store";
 import { PageCrumb } from "~/components/shell/crumb";
@@ -37,11 +37,11 @@ export function AlbumView({ id }: { id: number }) {
   const { enqueue } = usePlayer.getState();
   const from = `album:${id}`;
   const { sounding } = usePlayingFrom(from);
-  const cover = <Cover type="album" id={id} size={400} glow={sounding ? "lit" : true} className="w-full" />;
+  const cover = <LitCover at="page" lit={sounding} type="album" id={id} size={400} />;
 
   if (album.isError) {
     return (
-      <Page maxWidth="max-w-6xl" title="trail">
+      <Page maxWidth="max-w-6xl">
         <LoadError error={album.error} />
       </Page>
     );
@@ -58,7 +58,7 @@ export function AlbumView({ id }: { id: number }) {
     : [];
 
   return (
-    <Page maxWidth="max-w-6xl" title="trail">
+    <Page maxWidth="max-w-6xl">
       {data ? <PageCrumb label={data.name} /> : null}
       {data ? (
         <RecordLayout

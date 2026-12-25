@@ -38,18 +38,18 @@ export function MostPlayedView() {
       detail={mostPlayed.data ? count(tracks.length, "track") : null}
       actions={
         <>
-          <div role="group" aria-label="Played in" className="flex gap-1">
-            {playRanges.map((option) => (
-              <Button key={option} variant={option === range ? "default" : "outline"} size="sm" aria-pressed={option === range} onClick={() => setRange(option)}>
-                {labels[option]}
-              </Button>
-            ))}
-          </div>
           <ShuffleKey from={from} tracks={tracks} size="sm" />
           <PlayKey from={from} tracks={tracks} size="sm" />
         </>
       }
     >
+      <div role="group" aria-label="Played in" className="mb-4 flex gap-1">
+        {playRanges.map((option) => (
+          <Button key={option} variant={option === range ? "default" : "outline"} size="sm" aria-pressed={option === range} onClick={() => setRange(option)}>
+            {labels[option]}
+          </Button>
+        ))}
+      </div>
       {mostPlayed.isPending ? (
         <TrackTableSkeleton covers />
       ) : mostPlayed.isError ? (

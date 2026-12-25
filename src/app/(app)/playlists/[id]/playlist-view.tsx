@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, Image as ImageIcon, Info, ListEnd, ListMusic, MoreHorizontal, Pencil, Pin } from "lucide-react";
 import { toast } from "sonner";
 
-import { Cover } from "~/components/library/cover";
+import { LitCover } from "~/components/library/light";
 import { usePin } from "~/components/playlists/use-pin";
 import { RecordLayout, RecordSkeleton } from "~/components/library/hero";
 import {
@@ -50,7 +50,7 @@ export function PlaylistView({ id }: { id: number }) {
       .getQueryData(trpc.playlists.tree.queryKey())
       ?.playlists.find((row) => row.id === id)?.coverKey;
   const { sounding } = usePlayingFrom(from);
-  const cover = coverKey ? <Cover type="playlist" id={id} version={coverKey} size={400} glow={sounding ? "lit" : true} className="w-full" /> : undefined;
+  const cover = coverKey ? <LitCover at="page" lit={sounding} type="playlist" id={id} version={coverKey} size={400} /> : undefined;
   const togglePin = usePin();
   const [infoOpen, setInfoOpen] = useState(false);
 
@@ -91,7 +91,7 @@ export function PlaylistView({ id }: { id: number }) {
 
   if (playlist.isError) {
     return (
-      <Page maxWidth="max-w-6xl" title="trail">
+      <Page maxWidth="max-w-6xl">
         <LoadError error={playlist.error} />
       </Page>
     );
@@ -99,7 +99,7 @@ export function PlaylistView({ id }: { id: number }) {
   const data = playlist.data;
   if (!data) {
     return (
-      <Page maxWidth="max-w-6xl" title="trail">
+      <Page maxWidth="max-w-6xl">
         <RecordSkeleton cover={cover} list={<TrackTableSkeleton covers />} />
       </Page>
     );
@@ -108,7 +108,7 @@ export function PlaylistView({ id }: { id: number }) {
   const canRemove = data.canEdit && !data.rules;
 
   return (
-    <Page maxWidth="max-w-6xl" title="trail">
+    <Page maxWidth="max-w-6xl">
       <PageCrumb label={data.name} />
       <RecordLayout
         cover={cover ?? <Skeleton className="aspect-square rounded-[3px]" />}

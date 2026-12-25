@@ -20,7 +20,7 @@ import { cn } from "~/lib/utils";
 import { useTRPC } from "~/trpc/react";
 
 /** A genre or decade as a tile: what it shows, and the filter it opens on Albums and plays. */
-type BrowseTile = { key: string; name: string; albumCount: number; filter: BrowseFilter; cover: { drawn: React.ReactNode; art?: string } };
+type BrowseTile = { key: string; name: string; albumCount: number; filter: BrowseFilter; cover: { picture: string } | { drawn: React.ReactNode } };
 
 /** "All 14" shows only while one row leaves some out: one row holds 2, 3, 4, 5 or 6 tiles as the screen widens (see `one-row`). */
 const allKeyHidden: Partial<Record<number, string>> = { 3: "sm:hidden", 4: "lg:hidden", 5: "xl:hidden", 6: "2xl:hidden" };
@@ -108,12 +108,8 @@ export function BrowseView({ isAdmin }: { isAdmin: boolean }) {
               name: genre.name,
               albumCount: genre.albumCount,
               filter: { genre: genre.name },
-              cover: {
-                // Drawn on the server, with the letter as outlines, the same way as a cover for an album without art.
-                // eslint-disable-next-line @next/next/no-img-element
-                drawn: <img src={`data:image/svg+xml,${encodeURIComponent(genre.cover)}`} alt="" className="block aspect-square w-full rounded-t-[3px]" />,
-                art: genre.colour,
-              },
+              // Drawn on the server, with the letter as outlines, the same way as a cover for an album without art.
+              cover: { picture: `data:image/svg+xml,${encodeURIComponent(genre.cover)}` },
             }))}
           />
         </section>

@@ -3,11 +3,16 @@
 import { usePathname, useSearchParams } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, type UIEvent } from "react";
 
+import { cn } from "~/lib/utils";
+import { PageBar } from "./page-bar";
+import { markScrolled } from "./scroll-edge";
+
 /** How a page's own scroller makes itself known to the glass it sits in. */
 const ScrollerContext = createContext<{ attach: (element: HTMLDivElement | null) => void; onScroll: (event: UIEvent<HTMLDivElement>) => void } | null>(null);
 
 /**
- * The glass's content area, and the page's main landmark. Each page scrolls
+ * The glass's content area, and the page's main landmark, with the bar that
+ * floats over every page (`PageBar`). Each page scrolls
  * in its own scroller (`PageScroller`), exactly the size of the glass, so a
  * page rising into place never spills over the console. This keeps what the
  * browser would otherwise do: a
@@ -64,11 +69,20 @@ export function ContentScroller({ className, children }: { className?: string; c
   const attach = useCallback((element: HTMLDivElement | null) => {
     if (element) scroller.current = element;
   }, []);
-  const onScroll = useCallback((event: UIEvent<HTMLDivElement>) => positions.current.set(place, event.currentTarget.scrollTop), [place]);
+  const onScroll = useCallback(
+    (event: UIEvent<HTMLDivElement>) => {
+      positions.current.set(place, event.currentTarget.scrollTop);
+      markScrolled(event);
+    },
+    [place],
+  );
 
   return (
     <ScrollerContext value={{ attach, onScroll }}>
-      <main className={className}>{children}</main>
+      <main className={cn("group/page [--page-bar:4.25rem] sm:[--page-bar:4.75rem]", className)}>
+        <PageBar />
+        {children}
+      </main>
     </ScrollerContext>
   );
 }
@@ -82,7 +96,7 @@ export function PageScroller({ children }: { children: React.ReactNode }) {
       onScroll={scroller?.onScroll}
       tabIndex={-1}
       data-scroller
-      className="absolute inset-0 overflow-x-hidden overflow-y-auto outline-none [scrollbar-gutter:stable_both-edges] [scrollbar-width:thin]"
+      className="absolute inset-0 scroll-pt-(--page-bar) overflow-x-hidden overflow-y-auto outline-none [scrollbar-gutter:stable_both-edges] [scrollbar-width:thin]"
     >
       {children}
     </div>
