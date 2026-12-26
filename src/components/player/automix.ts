@@ -5,6 +5,7 @@ import type { NoMix } from "~/lib/automix/desk";
 import { flat, movesAt, type Channel } from "~/lib/automix/moves";
 import { entersAt, glideSeconds, isNextOnAlbum, planMix, type MixPlan, type MixTrack } from "~/lib/automix/plan";
 import type { WebTrack } from "~/server/api/routers/library";
+import type { StreamDecision } from "~/server/media/transcode";
 import { useTRPC } from "~/trpc/react";
 import type { Mixer } from "./mixer";
 
@@ -14,10 +15,14 @@ const tickMs = 25;
 const looks = 8;
 /** Beats this close, in seconds, are together. Two kicks this near are heard as one. */
 const together = 0.002;
-/** Beats this far apart won't be brought together in time. */
+/** Beats this far apart once the next track is heard won't be brought together in time. */
 const lost = 0.5;
+/** How long after it is brought in the next track may still be hurried onto the beat, in seconds. */
+const settleIn = 1.5;
 /** How often a track's speed is changed while it glides, in milliseconds. */
 const glideStepMs = 250;
+/** The soonest a mix is planned for, in seconds from now: a moment to load the next track in. */
+const loadIn = 3;
 /** How quickly a track goes when a mix is cut short by hand, in milliseconds. */
 const fadeMs = 600;
 
@@ -39,27 +44,39 @@ function useMixTrack(track: WebTrack | undefined, enabled: boolean): MixTrack | 
  */
 export const seeksExactly = ({ suffix, bitRate }: WebTrack) => suffix !== "mp3" || (bitRate !== null && [320, 256, 224, 192, 160, 128, 112, 96].includes(bitRate));
 
+/** The files that can be started part way in and be on the beat to the millisecond. An MP3 is 25 ms late after a seek in Chrome, which leaves out its encoder's padding only when it plays from the start, and AAC has padding too. */
+const seeksToTheBeat = new Set(["flac", "wav", "aiff", "aif"]);
+/** Whether a track can be mixed in from part way. A converted stream starts wherever it is asked for from. */
+export const startsAnywhere = ({ suffix }: WebTrack, sent: StreamDecision) => sent.transcode || seeksToTheBeat.has(suffix);
+
 /**
  * Plans the mix from the track that is playing into the one after it. The
  * plan is kept until either track changes, `forget` is called (after a seek),
  * or its time has gone by, and is then made again from where the track is.
+ * `off` when the listener called it off, and `seeks` whether the next track
+ * can be started part way in.
  */
-export function useMixPlan(track: WebTrack | undefined, upcoming: WebTrack | undefined, enabled: boolean) {
+export function useMixPlan(track: WebTrack | undefined, upcoming: WebTrack | undefined, { enabled, off, seeks }: { enabled: boolean; off: boolean; seeks: boolean }) {
   const inOrder = !!track && !!upcoming && isNextOnAlbum(track, upcoming);
-  const mixes = enabled && !!track && !!upcoming && !inOrder;
-  const from = useMixTrack(track, mixes);
-  const to = useMixTrack(upcoming, mixes);
+  const from = useMixTrack(track, enabled && !!upcoming);
+  const to = useMixTrack(upcoming, enabled && !!track);
   const without: NoMix = inOrder ? "album" : from === undefined || to === undefined ? "loading" : from && to ? "room" : "unheard";
-  const made = useRef<{ from: MixTrack["structure"]; to: MixTrack["structure"]; plan: MixPlan | null } | null>(null);
+  const made = useRef<{ from: MixTrack["structure"]; to: MixTrack["structure"]; plan: MixPlan | null; soon: boolean } | null>(null);
   return {
     /** The mix to make, `now` seconds into the track. Null when there is none to make, or it isn't known yet. */
     plan: (now: number, exact: boolean): MixPlan | null => {
-      if (!mixes || !from || !to) return null;
-      const kept = made.current;
-      const holds = kept && kept.from === from.structure && kept.to === to.structure && (!kept.plan || kept.plan.glide >= now);
-      // A moment to load the next track in.
-      if (!holds) made.current = { from: from.structure, to: to.structure, plan: planMix(from, to, { after: now + 3, exact }) };
+      if (!enabled || !from || !to) return null;
+      const kept = made.current?.from === from.structure && made.current.to === to.structure ? made.current : null;
+      if (kept?.soon) return kept.plan;
+      if (off || inOrder) return null;
+      if (!kept || (kept.plan && kept.plan.glide < now)) made.current = { from: from.structure, to: to.structure, plan: planMix(from, to, { after: now + loadIn, exact, seeks }), soon: false };
       return made.current?.plan ?? null;
+    },
+    /** Has `plan` give the first mix there is time for, for a listener who skips. Also out of an album played in order. False when there is none. */
+    hasten: (now: number, exact: boolean) => {
+      const plan = from && to ? planMix(from, to, { after: now + loadIn, exact, seeks, soon: true }) : null;
+      if (from && to && plan) made.current = { from: from.structure, to: to.structure, plan, soon: true };
+      return plan !== null;
     },
     forget: () => {
       made.current = null;
@@ -113,8 +130,8 @@ export function runMix({
 }) {
   let started = false;
   let swapped = false;
-  /** Set when the listener skipped into the next track mid mix: the last one is faded out from then, by the clock. */
-  let hurried: number | null = null;
+  /** Set when the listener skipped mid mix: the last track is faded out from then, by the clock, from where its knobs were. */
+  let hurried: { at: number; out: Channel } | null = null;
   /** Set when the mix was called off once the next track could be heard: that one is faded out from then, from where its knobs were. */
   let dropped: { at: number; into: Channel } | null = null;
   const gaps: number[] = [];
@@ -144,16 +161,17 @@ export function runMix({
     if (gaps.length < looks) return;
     const gap = gaps.reduce((sum, value) => sum + value, 0) / gaps.length;
     gaps.length = 0;
-    if (Math.abs(gap) > lost && !swapped) return fail();
-    // Harder while it can't be heard yet.
-    const most = now < plan.start + 4 * plan.beat ? 0.05 : 0.004;
-    into.audio.playbackRate = Math.abs(gap) < together ? intoSpeed : intoSpeed * (1 + Math.max(-most, Math.min(most, gap)));
+    // An element takes a moment to get going. That is quickly made up while the next track is hardly there: its fader has just left the bottom, with the bass out.
+    const unheard = now < plan.start + settleIn;
+    if (Math.abs(gap) > lost && !swapped && !unheard) return fail();
+    const most = unheard ? 0.5 : now < plan.start + 4 * plan.beat ? 0.05 : 0.004;
+    into.audio.playbackRate = Math.abs(gap) < together ? intoSpeed : intoSpeed * (1 + Math.max(-most, Math.min(most, gap * (unheard ? 3 : 1))));
   };
 
   const tick = () => {
     if (hurried !== null) {
-      const share = Math.min(1, (performance.now() - hurried) / fadeMs);
-      out.set({ ...flat, fader: 1 - share, filter: 0.6 * share });
+      const share = Math.min(1, (performance.now() - hurried.at) / fadeMs);
+      out.set({ ...hurried.out, fader: hurried.out.fader * (1 - share), filter: Math.max(hurried.out.filter, 0.6 * share) });
       if (share === 1) done();
       return;
     }
@@ -199,6 +217,9 @@ export function runMix({
     stop();
     onDone();
   };
+  const sendOff = () => {
+    hurried ??= { at: performance.now(), out: movesAt(plan, out.position()).out };
+  };
 
   return {
     /** Whether the next track is already running. Before that the mix can be dropped without a sound. */
@@ -209,9 +230,11 @@ export function runMix({
     hurry: () => {
       if (swapped) return;
       swapped = true;
-      hurried = performance.now();
+      sendOff();
       into.set(flat);
     },
+    /** What is left of the last track goes now, once the next has taken over: its deck is wanted. */
+    sendOff,
     /** Calls the mix off: the next track goes, and the outgoing one plays on as it was. Too late once they have swapped. */
     drop: () => {
       if (swapped || dropped) return;

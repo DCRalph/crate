@@ -1,5 +1,5 @@
 import { movesAt, type Channel } from "./moves";
-import { entersAt, glideSeconds, type MixPlan } from "./plan";
+import { cutUnder, entersAt, glideSeconds, type MixPlan } from "./plan";
 
 /** One thing done in a mix: which deck's knob is turned, and from when until when, in seconds into the outgoing track. */
 export type Cue = { deck: "out" | "into"; knob: keyof Channel | "tempo"; from: number; to: number; label: string };
@@ -18,8 +18,9 @@ export function cuesOf(plan: MixPlan): Cue[] {
   if (speed !== 1) add("out", "tempo", plan.glide, entersAt(plan), speed > 1 ? "Speeds up" : "Slows down");
   if (kind === "cut") {
     add("out", "filter", start, swap, drums ? "Filter lifts the bass away" : "Filter closes");
-    add("into", "fader", swap - beat / 2, swap, "Comes in");
-    add("out", "fader", swap - beat / 4, swap + beat / 4, "Cut");
+    add("into", "fader", swap - (drums ? 0.5 : cutUnder) * beat, swap, "Comes in");
+    if (drums) add("out", "fader", swap - beat / 4, swap + beat / 4, "Cut");
+    else add("out", "fader", swap - 4 * beat, end, "Fades out");
   } else {
     const melody = harmonic ? start + lead / 4 : swap - 4 * beat;
     add("into", "fader", start, start + lead * 0.6, "Comes in, no bass");

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import type { Camelot } from "~/lib/musical-key";
 import type { Section, SectionType, Structure } from "~/lib/structure";
-import { entersAt, planMix, type MixTrack } from "./plan";
+import { entersAt, planMix, type MixPlan, type MixTrack } from "./plan";
 
 /** A track of these sections, each so many beats long, at an even tempo. `silence` is how many seconds of it at the end can't be heard. */
 function made(bpm: number, parts: [SectionType, number][], { key = null, silence = 0, wobble = 0 }: { key?: Camelot | null; silence?: number; wobble?: number } = {}): MixTrack {
@@ -29,6 +29,8 @@ function made(bpm: number, parts: [SectionType, number][], { key = null, silence
 const house: [SectionType, number][] = [["drive", 64], ["build", 28], ["pre-drop", 4], ["drop", 64], ["breakdown", 32], ["drop", 64], ["outro", 32]];
 /** The outgoing track's beat at a time, for a track from `made`. */
 const beatAt = (seconds: number, bpm: number) => (seconds * bpm) / 60;
+/** Seconds into the incoming track at which it is first heard. */
+const broughtInAt = ({ cue, swap, start, rate }: MixPlan) => cue - (swap - start) * rate;
 
 describe("planMix", () => {
   test("matches the tempo and swaps where a phrase starts in both", () => {
@@ -40,8 +42,33 @@ describe("planMix", () => {
     expect(125 * plan.rate * plan.speed).toBeCloseTo(Math.sqrt(128 * 125), 3);
     expect(beatAt(plan.swap, 128) % 16).toBeCloseTo(0, 5);
     expect(beatAt(plan.cue, 125) % 16).toBeCloseTo(0, 5);
-    // It plays from its first beat, which lands on the outgoing track's.
-    expect(beatAt(entersAt(plan), 128) % 4).toBeCloseTo(0, 5);
+    // It is brought in on a bar line of both, having played unheard for a moment before.
+    expect(beatAt(plan.start, 128) % 4).toBeCloseTo(0, 5);
+    expect(beatAt(broughtInAt(plan), 125) % 4).toBeCloseTo(0, 5);
+    expect(entersAt(plan)).toBeLessThan(plan.start);
+  });
+
+  test("lands on the next track's first drop, leaving out what comes too long before it", () => {
+    const plan = planMix(made(128, house), made(128, house))!;
+    expect(beatAt(plan.cue, 128)).toBeCloseTo(96, 5);
+    expect(Math.round((plan.swap - plan.start) / plan.beat)).toBe(64);
+    expect(beatAt(broughtInAt(plan), 128)).toBeCloseTo(32, 5);
+    // Two minutes of intro is too much to leave out for it.
+    const slow = planMix(made(128, house), made(128, [["drive", 288], ["drop", 64], ["outro", 32]]))!;
+    expect(broughtInAt(slow)).toBeLessThan(20);
+  });
+
+  test("goes before the very end of a track that ends on its drop", () => {
+    const from = made(128, [["drive", 64], ["drop", 256]]);
+    const plan = planMix(from, made(128, house))!;
+    expect(from.duration - plan.swap).toBeGreaterThan(7);
+    expect(from.duration - plan.swap).toBeLessThan(40);
+  });
+
+  test("plays a track that can't be started part way in from its very start", () => {
+    const plan = planMix(made(128, house), made(128, house), { seeks: false })!;
+    expect(plan.entry).toBe(0);
+    expect(entersAt(plan)).toBeCloseTo(plan.swap - plan.cue, 5);
   });
 
   test("never leaves before the last drop is over, nor keeps the old track into the new one's drop", () => {
@@ -63,13 +90,15 @@ describe("planMix", () => {
     expect(planMix(from, made(128, house))!.end).toBeLessThanOrEqual(from.duration - 14 + 1);
   });
 
-  test("blends for half as long when the keys clash", () => {
-    const beats = (key: Camelot) => {
-      const plan = planMix(made(128, house, { key: "8A" }), made(128, house, { key }))!;
-      return { lead: Math.round((plan.swap - plan.start) / plan.beat), harmonic: plan.harmonic };
+  test("takes the last track out sooner when the keys clash", () => {
+    // No drop, which would keep it short by itself.
+    const into: [SectionType, number][] = [["drive", 64], ["drive", 64], ["drive", 64]];
+    const mixed = (key: Camelot) => {
+      const plan = planMix(made(128, house, { key: "8A" }), made(128, into, { key }))!;
+      return { tail: Math.round((plan.end - plan.swap) / plan.beat), harmonic: plan.harmonic };
     };
-    expect(beats("9A")).toEqual({ lead: 32, harmonic: true });
-    expect(beats("3B")).toEqual({ lead: 16, harmonic: false });
+    expect(mixed("9A")).toEqual({ tail: 32, harmonic: true });
+    expect(mixed("3B")).toEqual({ tail: 16, harmonic: false });
   });
 
   test("lines a track up with one that counts double its beats", () => {
@@ -97,6 +126,32 @@ describe("planMix", () => {
       expect(plan).toMatchObject({ kind: "cut", rate: 1, cue: 0 });
       expect(beatAt(plan!.swap, 128) % 16).toBeCloseTo(0, 5);
     }
+  });
+
+  test("mixes out within seconds for a listener who skips, wherever the track is", () => {
+    for (const after of [5, 47.3, 90, 120]) {
+      const plan = planMix(made(128, house), made(130, house), { after, soon: true })!;
+      expect(plan.kind).toBe("blend");
+      expect(entersAt(plan)).toBeGreaterThanOrEqual(after);
+      expect(plan.swap - after).toBeLessThan(16);
+      expect(beatAt(plan.swap, 128) % 4).toBeCloseTo(0, 5);
+      // The one that is going keeps its own speed: there is no time to change it.
+      expect(plan.speed).toBe(1);
+    }
+    // Too far apart to blend: a cut, sooner still.
+    const cut = planMix(made(128, house), made(174, house), { after: 47.3, soon: true })!;
+    expect(cut.kind).toBe("cut");
+    expect(cut.swap - 47.3).toBeLessThan(8);
+    // No beat to leave on for a long while: no mix, and the player just moves on.
+    const late = made(128, house);
+    late.structure = { ...late.structure, sections: [{ beat: 128, type: "drop", confidence: 1, energy: 0.5, stop: false }] };
+    expect(planMix(late, made(128, house), { after: 5, soon: true })).toBeNull();
+  });
+
+  test("goes by the bars alone when no sections are known", () => {
+    const from = made(128, house);
+    const plain = { ...from, structure: { ...from.structure, sections: null } };
+    expect(planMix(plain, plain)?.kind).toBe("blend");
   });
 
   test("plans nothing in the past, and nothing for music without a beat", () => {

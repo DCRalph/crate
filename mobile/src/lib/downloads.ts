@@ -43,7 +43,8 @@ type Downloads = {
   /**
    * Downloads a playlist: its tracks are fetched, sealed, a couple at a time.
    * Given a playlist that is already here, it makes the copy match: tracks
-   * added since arrive, and ones taken out go.
+   * added since arrive, ones taken out go, and the rest take the server's
+   * latest details, such as a key it has worked out since.
    */
   download: (server: Server, playlist: { id: number; name: string; coverKey: string; tracks: Track[] }) => void;
   /** Removes a playlist from the phone, and every track no other downloaded playlist has. */
@@ -193,7 +194,7 @@ export const useDownloads = create<Downloads>()((set, get) => {
       if (!directory.exists) directory.create({ intermediates: true });
       const tracks = { ...shelf.tracks };
       const quality = useSettings.getState().downloadQuality;
-      for (const track of playlist.tracks) tracks[track.id] ??= { track, suffix: arrivesAs(track, quality), state: "waiting", bytes: 0 };
+      for (const track of playlist.tracks) tracks[track.id] = { ...(tracks[track.id] ?? { suffix: arrivesAs(track, quality), state: "waiting", bytes: 0 }), track };
       const playlists = { ...shelf.playlists, [playlist.id]: { id: playlist.id, name: playlist.name, coverKey: playlist.coverKey, trackIds: playlist.tracks.map((track) => track.id) } };
       const shelves = { ...get().shelves, [server.id]: { tracks: wanted(server.id, tracks, playlists), playlists } };
       set({ shelves });

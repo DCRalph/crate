@@ -77,7 +77,7 @@ function MixesIn() {
   const mix = useMix((state) => state.mix);
   const position = usePlayer((state) => state.position);
   if (!mix) return null;
-  const { count: left } = momentOf(mix, position, null);
+  const { count: left } = momentOf(mix, position);
   const isWaiting = left.until === "start";
   const [from, to] = [mix.from.bpm, mix.to.bpm].map((bpm) => bpm && Math.round(bpm));
   return (

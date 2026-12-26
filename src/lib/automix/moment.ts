@@ -7,12 +7,14 @@ export type MixState = { plan: MixPlan; swapped: boolean };
 
 /**
  * Where both tracks of a mix are, from where the current one is (`now`, which
- * after the swap is the incoming one) and the other if it is running (`next`),
- * all in seconds of the track they are about. `count` is what is counted down to.
+ * after the swap is the incoming one), all in seconds of the track they are
+ * about. The other is where the plan has it, not where its deck says it is:
+ * that is set going a moment before it is heard and only then brought into
+ * step, which would be seen. `count` is what is counted down to.
  */
-export function momentOf({ plan, swapped }: MixState, now: number, next: number | null) {
+export function momentOf({ plan, swapped }: MixState, now: number) {
   const outAt = swapped ? plan.swap + (now - plan.cue) / plan.rate : now;
-  const intoAt = swapped ? now : (next ?? plan.cue + (now - plan.swap) * plan.rate);
+  const intoAt = swapped ? now : plan.cue + (now - plan.swap) * plan.rate;
   // Taken over before its time: the last track is all but gone.
   const cutShort = swapped && outAt < plan.swap - plan.beat;
   return { outAt, intoAt, count: countdown(plan, cutShort ? Infinity : outAt) };
@@ -41,7 +43,7 @@ export function movesAhead(cues: readonly Cue[], plan: MixPlan, outAt: number, m
       key: `${cue.deck}-${cue.knob}-${cue.from}`,
       deck: cue.deck,
       label: cue.label,
-      when: beats === 0 ? "Now" : counted ? `${beats}` : clock((cue.from - outAt) / plan.speed),
+      when: beats === 0 ? "Now" : counted ? `${beats}` : clock(cue.from - outAt),
       unit: beats === 0 || !counted ? null : beats === 1 ? "beat" : "beats",
     };
   });
@@ -53,7 +55,7 @@ const announceBeats = 32;
 
 /** What a mix does next, once it is near, where the current track is at `now`. */
 export function comingUp(mix: MixState, cues: readonly Cue[], now: number) {
-  const { outAt } = momentOf(mix, now, null);
+  const { outAt } = momentOf(mix, now);
   if (!cues[0] || outAt < cues[0].from - announceBeats * mix.plan.beat) return [];
   return movesAhead(cues, mix.plan, outAt, 4);
 }

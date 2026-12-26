@@ -98,12 +98,14 @@ type KeyProps = {
   /** For a ghost key: the colour of its sign. */
   color?: string;
   fill?: boolean;
+  /** Its lamp is on: what it was pressed for is under way. */
+  lit?: boolean;
   /** On a TV, where the remote starts on its page. */
   first?: boolean;
 };
 
 /** A key: it sits on a darker edge and goes down a pixel when pressed. */
-export function Key({ label: text, icon: Icon, tone = "plain", onPress, disabled, name, small, iconSize, style, color, fill, first, ref }: KeyProps) {
+export function Key({ label: text, icon: Icon, tone = "plain", onPress, disabled, name, small, iconSize, style, color, fill, lit, first, ref }: KeyProps) {
   const palette = usePalette();
   const ground = useGround();
   const face = tone === "brand" ? palette.band : tone === "plain" ? palette.strip : "transparent";
@@ -127,6 +129,7 @@ export function Key({ label: text, icon: Icon, tone = "plain", onPress, disabled
     >
       {Icon ? <Icon size={iconSize ?? (small ? 15 : 17)} color={sign} fill={fill ? sign : "transparent"} strokeWidth={2.2} /> : null}
       {text ? <Text style={[label, { color: sign, fontSize: small ? 11 : 12.5 }]}>{text}</Text> : null}
+      {lit ? <View style={styles.keyLamp} /> : null}
     </Press>
   );
 }
@@ -229,4 +232,5 @@ const styles = StyleSheet.create({
   mark: { flexDirection: "row", alignItems: "center", gap: 7, borderRadius: radius.sm, paddingHorizontal: 8, paddingVertical: 2 },
   markText: { fontFamily: font.title, fontSize: 21, color: ink, letterSpacing: 1.2 },
   key: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, borderRadius: radius.md },
+  keyLamp: { position: "absolute", bottom: 2, alignSelf: "center", left: "50%", marginLeft: -3, width: 6, height: 6, borderRadius: 3, backgroundColor: lamp, borderWidth: 0.5, borderColor: ink },
 });

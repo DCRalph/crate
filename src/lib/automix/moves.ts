@@ -1,4 +1,4 @@
-import type { MixPlan } from "./plan";
+import { cutUnder, type MixPlan } from "./plan";
 
 /** One channel of a DJ mixer. */
 export type Channel = {
@@ -35,11 +35,9 @@ export function movesAt(plan: MixPlan, t: number): { out: Channel; into: Channel
   const { start, swap, end, beat, harmonic, drums } = plan;
   if (plan.kind === "cut") {
     const sweep = along(t, start, swap);
-    return {
-      // Lifted away when drums come next, so the bass comes back with them, and sunk under a quiet start.
-      out: { ...flat, fader: 1 - along(t, swap - beat / 4, swap + beat / 4), filter: (drums ? 0.75 : -0.75) * sweep },
-      into: { ...flat, fader: Number(t >= swap - beat / 2) },
-    };
+    // Lifted away when drums come next, so the bass comes back with them. A quiet start comes up from under the old track, which sinks into it.
+    if (drums) return { out: { ...flat, fader: 1 - along(t, swap - beat / 4, swap + beat / 4), filter: 0.75 * sweep }, into: { ...flat, fader: Number(t >= swap - beat / 2) } };
+    return { out: { ...flat, fader: 1 - along(t, swap - 4 * beat, end), filter: -0.75 * sweep }, into: { ...flat, fader: along(t, swap - cutUnder * beat, swap) } };
   }
   const bringIn = along(t, start, swap);
   const takeOut = along(t, swap, end);
@@ -50,7 +48,7 @@ export function movesAt(plan: MixPlan, t: number): { out: Channel; into: Channel
   const out: Channel = {
     fader: 1 - takeOut,
     low: blend(0, kill, bass),
-    mid: blend(blend(0, -6, melody), -18, takeOut),
+    mid: blend(blend(0, harmonic ? -6 : -12, melody), -18, takeOut),
     high: blend(blend(0, -4, along(bringIn, 0.5, 1)), -12, takeOut),
     filter: 0.6 * takeOut,
   };

@@ -36,7 +36,7 @@ const useUpcoming = () => usePlayer(({ queue, index, repeat }) => (repeat === "o
  * A finger dragged sideways over the lanes moves the current track by what it
  * passes, and the next one with it, as they are on one line of time. The music
  * goes there when the finger lifts. `scrubbed` is where that is, in seconds,
- * while it is down. Pulled up or down, the sheet has it.
+ * while it is down.
  */
 function useScrub(duration: number) {
   const [scrubbed, setScrubbed] = useState<number | null>(null);
@@ -113,8 +113,7 @@ export function useMixDesk(track: Track) {
     () => {
       const both = automix && !isLinked ? look() : null;
       const isRunning = !!mix && (mix.started || mix.swapped);
-      const next = isRunning && both && scrubbed === null ? both[live === 0 ? 1 : 0].at : null;
-      const heard = { now: scrubbed ?? positionNow(), next, duration: track.duration, speed: both?.[live].speed ?? 1, channels: both && ([both[0].channel, both[1].channel] as const), hands: both ? ([handOn(both[0]), handOn(both[1])] as const) : undefined, playing: runs };
+      const heard = { now: scrubbed ?? positionNow(), isMixing: isRunning && scrubbed === null, duration: track.duration, speed: both?.[live].speed ?? 1, channels: both && ([both[0].channel, both[1].channel] as const), hands: both ? ([handOn(both[0]), handOn(both[1])] as const) : undefined, playing: runs };
       const desk = read({ mix, cues, out, heard, time: performance.now() });
       const [a, b] = out === 0 ? [desk.out, desk.into] : [desk.into, desk.out];
       stage.current?.feed?.([a.at, b.at], [a.speed, b.speed], [desk.channels[0].fader, desk.channels[1].fader], desk.swapIn, out === 0 ? [null, desk.waiting] : [desk.waiting, null]);

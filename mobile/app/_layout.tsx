@@ -153,7 +153,7 @@ function Frame() {
               <Stack.Screen name="playlist/[id]/edit" />
               <Stack.Screen name="playlist/new" options={{ presentation: "modal", headerShown: false }} />
               <Stack.Screen name="playlist/add" options={{ presentation: "modal", headerShown: false }} />
-              <Stack.Screen name="now-playing" options={{ presentation: isWide ? "fullScreenModal" : "modal", headerShown: false }} />
+              <Stack.Screen name="now-playing" options={{ presentation: "fullScreenModal", headerShown: false }} />
               <Stack.Screen name="decks" options={{ presentation: "modal", headerShown: false }} />
               <Stack.Screen name="search" />
               <Stack.Screen name="most-played" />

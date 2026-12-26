@@ -471,13 +471,13 @@ final class Mixer {
     clear()
   }
 
-  /// The next track takes over now, wherever the mix is.
+  /// The next track takes over now, wherever the mix is. If it already has, what is left of the last one goes.
   func hurry() {
-    guard let script, isStarted, !isSwapped else { return }
+    guard let script, isStarted, !isHurried else { return }
     (isHurried, since, faded) = (true, 0, decks[script.out].heard)
     letGo(decks[script.out])
     turn(decks[1 - script.out], .flat)
-    swap()
+    if !isSwapped { swap() }
   }
 
   private func clear() {

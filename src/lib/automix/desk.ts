@@ -49,9 +49,10 @@ export const nothingShown: Shown = { strips: [stripOf(silent, undefined), stripO
 
 /** What the player says of its decks this moment. */
 export type Heard = {
-  /** Where the current track is, and the other while a mix has it running, in seconds. */
+  /** Where the current track is, in seconds. */
   now: number;
-  next: number | null;
+  /** Whether a mix has the other one running too. */
+  isMixing: boolean;
   /** How long the current track is, in seconds. */
   duration: number;
   /** How fast the current track plays. */
@@ -70,14 +71,14 @@ export function deskReader() {
   let planBefore: MixPlan | undefined;
   return ({ mix, cues, out, heard, time }: { mix: MixState | null; cues: readonly Cue[]; out: Slot; heard: Heard; /** In milliseconds. */ time: number }) => {
     const plan = mix?.plan;
-    const moment = mix && momentOf(mix, heard.now, heard.next);
+    const moment = mix && momentOf(mix, heard.now);
     // With no mix the next track plays once this one ends, and until then is that long before its own start.
     const { outAt, intoAt } = moment ?? { outAt: heard.now, intoAt: heard.now - heard.duration };
     const outSpeed = mix?.swapped ? mix.plan.speed : heard.speed;
     const planned = plan ? movesAt(plan, outAt) : { out: flat, into: silent };
     let channels: readonly [Channel, Channel] = out === 0 ? [planned.out, planned.into] : [planned.into, planned.out];
     // The mixer's own word for it once a mix is running: one cut short by hand doesn't go by the plan.
-    if (heard.channels && mix && (mix.swapped || heard.next !== null)) channels = heard.channels;
+    if (heard.channels && mix && (mix.swapped || heard.isMixing)) channels = heard.channels;
 
     // What a hand has is where the hand put it, mix or no mix.
     const hands = heard.hands ?? [{}, {}];

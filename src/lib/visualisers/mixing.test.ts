@@ -19,7 +19,7 @@ const track = (first: SectionType, second: SectionType): Structure => ({
   ],
 });
 /** The bass changes hands 24 s into the first track, on the second one's drop at 16 s. */
-const plan: MixPlan = { kind: "blend", start: 8, swap: 24, end: 28, cue: 16, rate: 1, speed: 1, glide: 8, beat: 0.5, harmonic: true, drums: true };
+const plan: MixPlan = { kind: "blend", start: 8, swap: 24, end: 28, cue: 16, entry: 0, rate: 1, speed: 1, glide: 8, beat: 0.5, harmonic: true, drums: true };
 
 test("the picture turns to the next track before the swap and carries straight on after it", () => {
   const ear = hearing();

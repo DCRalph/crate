@@ -2,6 +2,7 @@
 
 import { useEffect, useEffectEvent } from "react";
 
+import { skip } from "./mix-desk";
 import { useSelection } from "./selection";
 import { useShortcutsHelp } from "./shortcuts";
 import { useNowPlayingView } from "./now-playing-view";
@@ -31,7 +32,7 @@ export function useDeckKeys(actions: { seekBy: (seconds: number) => void; back: 
       case "arrowright":
         return actions.seekBy(5), true;
       case "n":
-        if (player.index < player.queue.length - 1 || player.repeat !== "off") player.next();
+        if (player.index < player.queue.length - 1 || player.repeat !== "off") skip();
         return true;
       case "p":
         return actions.back(), true;

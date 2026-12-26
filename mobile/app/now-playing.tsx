@@ -44,19 +44,16 @@ const modes = [
  *  - Mix: both decks beat by beat and the mixer between them, as Automix
  *    works it, with what it does next.
  * Linked to another device, a line at the top says which, with the way out.
- * It is a sheet on the glass, and pulling it down closes it. On an iPad it
- * covers the whole window: Detailed has the queue beside the track, and Mix
- * a mixer big enough to use (`mix-table.tsx`).
+ * It covers the whole window, and only its Close key closes it, so that
+ * nothing is lost to a finger that slips. On an iPad Detailed has the queue
+ * beside the track, and Mix a mixer big enough to use (`mix-table.tsx`).
  */
 export default function NowPlaying() {
-  const { isWide } = useLayout();
-  // Over the whole window it is no longer inside the pane, which has nothing to keep clear of.
-  return isWide ? (
+  // Over the whole window it is no longer inside the pages, and has the status bar to keep clear of itself.
+  return (
     <SafeAreaProvider>
       <Layouts />
     </SafeAreaProvider>
-  ) : (
-    <Layouts />
   );
 }
 
@@ -71,11 +68,11 @@ function Layouts() {
   const mode = useSettings((state) => state.nowPlaying);
   const link = usePlayer((state) => state.link);
   // Detailed scrolls under the bar, which is taller while linked.
-  const [barHeight, setBarHeight] = useState(isWide ? insets.top + 58 : 58);
+  const [barHeight, setBarHeight] = useState(insets.top + 58);
 
   const bar = (
     <View onLayout={({ nativeEvent }) => setBarHeight(nativeEvent.layout.height)}>
-      <View style={[styles.bar, isWide && { paddingTop: insets.top + 10, paddingLeft: Math.max(20, corner), paddingRight: 20 }]}>
+      <View style={[styles.bar, { paddingTop: insets.top + (isWide ? 10 : 6) }, isWide && { paddingLeft: Math.max(20, corner), paddingRight: 20 }]}>
         <Segments name="Layout" options={modes} value={mode} onChange={(nowPlaying) => useSettings.getState().change({ nowPlaying })} />
         <GlassButton label="Close" icon={X} size={38} onPress={() => router.back()} />
       </View>
@@ -94,7 +91,7 @@ function Layouts() {
   if (!track) {
     return (
       <GroundContext value="glass">
-        <View style={[styles.page, { padding: 20, paddingTop: 20 + (isWide ? insets.top : 0), gap: 12 }]}>
+        <View style={[styles.page, { padding: 20, paddingTop: 20 + insets.top, gap: 12 }]}>
           <GlassGround />
           <Note>Nothing on the deck.</Note>
           <Key label="Close" onPress={() => router.back()} />
@@ -251,7 +248,7 @@ function QueueList({ under, children }: { under: number; children?: ReactNode })
 const styles = StyleSheet.create({
   page: { flex: 1 },
   linked: { flexDirection: "row", alignItems: "center", gap: 9, marginHorizontal: 16, marginTop: 10, marginBottom: 2, paddingLeft: 12, paddingRight: 7, paddingVertical: 7 },
-  bar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingTop: 16, paddingBottom: 0 },
+  bar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16 },
   over: { position: "absolute", top: 0, left: 0, right: 0 },
   detailed: { paddingHorizontal: 20 },
   beside: { flexGrow: 1, paddingHorizontal: 32 },

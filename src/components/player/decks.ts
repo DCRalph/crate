@@ -6,6 +6,7 @@ import { create } from "zustand";
 import { linkDeck, reportedQueue, type DeckOrder, type RackDeck, type RackNews } from "~/lib/deck-link";
 import { useTRPCClient } from "~/trpc/react";
 import { followLink } from "./link";
+import { skip } from "./mix-desk";
 import { restartAfter, startTrackAt, usePlayhead } from "./playhead";
 import { usePlayer } from "./store";
 
@@ -58,7 +59,7 @@ function act(order: DeckOrder) {
     case "pause":
       return player.setPlaying(false);
     case "next":
-      return player.next();
+      return skip();
     case "previous":
       if (player.index > 0 && position() <= restartAfter) return player.previous();
       seek?.(0);

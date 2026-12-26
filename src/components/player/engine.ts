@@ -11,10 +11,10 @@ import { useTRPC } from "~/trpc/react";
 import { levelFor } from "~/lib/replay-gain";
 import type { MixPlan } from "~/lib/automix/plan";
 import { flat } from "~/lib/automix/moves";
-import { easeSpeed, runMix, seeksExactly, useMixPlan, type Mix } from "./automix";
+import { easeSpeed, runMix, seeksExactly, startsAnywhere, useMixPlan, type Mix } from "./automix";
 import { linkedPosition, linkedSeek } from "./link";
 import type { Slot } from "~/lib/automix/desk";
-import { useDesk } from "./mix-desk";
+import { skip, useDesk } from "./mix-desk";
 import { openMixer, type Mixer } from "./mixer";
 import { usePlayback } from "./playback";
 import { restartAfter, takeStartAt, usePlayhead } from "./playhead";
@@ -72,16 +72,22 @@ function start(audio: HTMLAudioElement) {
 }
 
 /**
- * Points the element at a track's stream `at` seconds in, starts it if the
- * player is playing, and returns the clock for it. A converted stream has no
- * length and can't be sought, so it is asked for from `at` and the element
- * counts on from there. A file is sent whole and moved to `at` once it has loaded.
+ * Points the element at a track's stream `at` seconds in and returns the clock
+ * for it. A converted stream has no length and can't be sought, so it is asked
+ * for from `at` and the element counts on from there. A file is sent whole and
+ * moved to `at` once it has loaded.
  */
-function loadStream(audio: HTMLAudioElement, trackId: number, sent: StreamDecision, at: number, play: "new" | "on"): Clock {
+function pointAt(audio: HTMLAudioElement, trackId: number, sent: StreamDecision, at: number, play: "new" | "on"): Clock {
   audio.src = webStreamUrl(trackId, sent, at, play);
-  if (usePlayer.getState().playing) start(audio);
   // The address says it to a tenth of a second.
   return sent.transcode ? { offset: Math.round(at * 10) / 10, seekOnLoad: null } : { offset: 0, seekOnLoad: at > 0 ? at : null };
+}
+
+/** The same, and starts it if the player is playing. */
+function loadStream(audio: HTMLAudioElement, ...stream: [trackId: number, sent: StreamDecision, at: number, play: "new" | "on"]) {
+  const clock = pointAt(audio, ...stream);
+  if (usePlayer.getState().playing) start(audio);
+  return clock;
 }
 
 /** Stops an element and lets go of what it had loaded. */
@@ -133,7 +139,7 @@ export function usePlayerEngine() {
   const follows = usePlayer((state) => (state.repeat === "one" || state.sleep?.choice === "track" ? undefined : upcomingTrack(state)));
   /** The mix out of this play of the track was called off by hand. */
   const calledOff = useDesk(({ dropped }) => dropped !== null && dropped.turn === turn && dropped.trackId === follows?.id);
-  const mixPlan = useMixPlan(track, follows, automix && !calledOff);
+  const mixPlan = useMixPlan(track, follows, { enabled: automix, off: calledOff, seeks: !!follows && startsAnywhere(follows, decide(follows)) });
   const { next, previous, setPlaying, markUnplayable } = usePlayer.getState();
   const [time, setTime] = useState(0);
   // Kept in the playhead and nowhere else, so what shows a track loading never sees a moment between two answers.
@@ -149,8 +155,8 @@ export function usePlayerEngine() {
   const clocks = useRef<[Clock, Clock]>([atStart, atStart]);
   /** What the live element has loaded, to tell a new play from the same one loaded again. */
   const loaded = useRef<{ trackId: number; turn: number } | undefined>(undefined);
-  /** The address the spare has got ready, if any. */
-  const ahead = useRef<string | null>(null);
+  /** The address of the track the spare has got ready, if any, and how far in it is to start. Only one that is to be mixed in starts anywhere but 0. */
+  const ahead = useRef<{ url: string; at: number } | null>(null);
   /** Seconds the coming handover should fade over. Set as a crossfade starts, and used once. */
   const fadeNext = useRef(0);
   /** False once a browser has refused to start the spare from script. Then every track loads on the one element. */
@@ -224,24 +230,25 @@ export function usePlayerEngine() {
     const upcoming = upcomingTrack(usePlayer.getState());
     return upcoming ? webStreamUrl(upcoming.id, decide(upcoming)) : null;
   };
-  /** Gets the next track ready on the spare, unless it already is or the spare is still fading the last one out. */
-  const prepare = () => {
+  /** Gets the next track ready on the spare, `at` seconds in, unless it already is or the spare is still fading the last one out. */
+  const prepare = (at = 0) => {
     const slot = other(live.current);
     const spare = element(slot);
-    if (!spare || !canHandOver.current || fades.current[slot] !== undefined || usePlayer.getState().sleep?.choice === "track") return;
-    const url = upcomingUrl();
-    if (!url || url === ahead.current) return;
-    ahead.current = url;
-    clocks.current[slot] = atStart;
+    const upcoming = upcomingTrack(usePlayer.getState());
+    if (!spare || !upcoming || !canHandOver.current || fades.current[slot] !== undefined || usePlayer.getState().sleep?.choice === "track") return;
+    const as = decide(upcoming);
+    const url = webStreamUrl(upcoming.id, as);
+    if (ahead.current?.url === url && ahead.current.at === at) return;
+    ahead.current = { url, at };
     settle(slot, 1);
     spare.preload = "auto";
-    spare.src = url;
+    clocks.current[slot] = pointAt(spare, upcoming.id, as, at, "new");
     spare.load();
   };
   /** Whether the spare holds the track that follows, loaded far enough to start. */
   const spareIsReady = () => {
     const spare = element(other(live.current));
-    return !!spare && canHandOver.current && !spare.error && ahead.current !== null && ahead.current === upcomingUrl();
+    return !!spare && canHandOver.current && !spare.error && ahead.current !== null && ahead.current.url === upcomingUrl();
   };
 
   /** Both elements through a mixer, made on first use. Null where the browser won't have one, or not yet: it is asked for again on the next call. */
@@ -291,7 +298,7 @@ export function usePlayerEngine() {
     const to = other(from);
     const [out, into] = [element(from), element(to)];
     if (!desk || !out || !into || !sent) return;
-    prepare();
+    prepare(plan.entry);
     if (!spareIsReady()) return;
     const upcomingSent = decide(upcoming);
     levels.current[to] = levelFor(upcoming, normalise);
@@ -301,7 +308,7 @@ export function usePlayerEngine() {
       set: desk.set[slot],
       position: () => heardOf(clocks.current[slot], audio, desk) - (as.transcode && as.format === "aac" ? aacDelay : 0),
     });
-    const source = ahead.current;
+    const source = ahead.current?.url;
     mix.current = {
       trackId: upcoming.id,
       ...runMix({
@@ -326,7 +333,11 @@ export function usePlayerEngine() {
           desk.set[to](flat);
           easing.current = easeSpeed(into);
         },
-        onFail: () => endMix(true),
+        onFail: () => {
+          endMix(true);
+          // One that was asked for by skipping goes on to the next track all the same.
+          if (useDesk.getState().skipping === turn && upcomingUrl()) next();
+        },
       }),
     };
   };
@@ -388,7 +399,7 @@ export function usePlayerEngine() {
     easing.current = null;
     // Mid mix into this very track: it is running already, so it only takes over. The mix goes on to its end, or ends
     // quickly when it was skipped to before its time.
-    if (mix.current?.isRunning() && mix.current.trackId === track.id && ahead.current === source && spare && startAt === 0) {
+    if (mix.current?.isRunning() && mix.current.trackId === track.id && ahead.current?.url === source && spare && startAt === 0) {
       ahead.current = null;
       goLive(to);
       useDesk.setState(({ mix: shown }) => ({ mix: shown && { ...shown, swapped: true } }));
@@ -404,8 +415,8 @@ export function usePlayerEngine() {
       mixer.current?.set.forEach((turn) => turn(flat));
     } else endMix();
     mixPlan.forget();
-    if (!spare || !canHandOver.current || spare.error || ahead.current !== source || startAt > 0) {
-      // Not the track that was got ready (the queue changed, or something else was chosen), so it loads here and the
+    if (!spare || !canHandOver.current || spare.error || ahead.current?.url !== source || ahead.current.at > 0 || startAt > 0) {
+      // Not the track that was got ready (the queue changed, or something else was chosen), or got ready part way in, so it loads here and the
       // spare is dropped, along with a track still fading out on it.
       if (ahead.current !== null || fades.current[to] !== undefined) retire(to);
       ahead.current = null;
@@ -502,6 +513,7 @@ export function usePlayerEngine() {
     const audio = element(live.current);
     if (!audio || !sent) return;
     endMix();
+    useDesk.setState({ skipping: null });
     if (!sent.transcode && track) exact.current = to === 0 || seeksExactly(track);
     // A converted stream can't be sought, so it is loaded again from there. Never from the very end, which would be an empty stream.
     if (sent.transcode) load(audio, Math.min(to, Math.max(duration - 2, 0)));
@@ -555,22 +567,38 @@ export function usePlayerEngine() {
 
   // What the Mix view reads once a frame, and its way to call a mix off.
   const onLook = useEffectEvent(() => {
-    const spare = element(other(live.current));
     return {
       now: position(),
-      next: spare && mix.current?.isRunning() ? Math.max(0, heardOf(clocks.current[other(live.current)], spare, mixer.current)) : null,
+      isMixing: mix.current?.isRunning() ?? false,
       speed: element(live.current)?.playbackRate ?? 1,
       channels: mixer.current?.channels ?? null,
     };
   });
   const onCallOff = useEffectEvent(() => {
     if (!follows || useDesk.getState().mix?.swapped) return;
-    useDesk.setState({ dropped: { turn, trackId: follows.id } });
+    useDesk.setState({ dropped: { turn, trackId: follows.id }, skipping: null });
+    mixPlan.forget();
     mix.current?.drop();
   });
+  // Next was pressed. The mix it asks for is left on the desk, and starts like any other once the spare has the track.
+  const onMixOn = useEffectEvent(() => {
+    const isRunning = mix.current?.isRunning() ?? false;
+    const { mix: shown, skipping } = useDesk.getState();
+    // Pressed again, or with the next track coming in already, there is nothing more to wait for.
+    if (!automix || !follows || !playing || !mixer.current || skipping === turn || (isRunning && !shown?.swapped)) return false;
+    // The last track may still be going out, on the deck the next one needs.
+    if (isRunning) mix.current?.sendOff();
+    else endMix(true);
+    const now = position();
+    if (!mixPlan.hasten(now, exact.current)) return false;
+    useDesk.setState({ skipping: turn });
+    const plan = isRunning ? null : showMix(now);
+    if (plan) armMix(plan, follows);
+    return true;
+  });
   useEffect(() => {
-    useDesk.setState({ look: () => onLook(), callOff: () => onCallOff() });
-    return () => useDesk.setState({ look: null, callOff: null });
+    useDesk.setState({ look: () => onLook(), callOff: () => onCallOff(), mixOn: () => onMixOn() });
+    return () => useDesk.setState({ look: null, callOff: null, mixOn: null });
   }, []);
 
   /** The mixer's analyser, for visualisers to hear both decks. Must first be asked for after a click or key. */
@@ -594,7 +622,7 @@ export function usePlayerEngine() {
   // A media key on the last track leaves it playing, like the key on the deck, which is switched off there.
   const onSkip = useEffectEvent(() => {
     const { index, queue, repeat } = usePlayer.getState();
-    if (index < queue.length - 1 || repeat !== "off") next();
+    if (index < queue.length - 1 || repeat !== "off") skip();
   });
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
@@ -685,8 +713,7 @@ export function usePlayerEngine() {
       },
       onLoadedMetadata: (event) => {
         const { seekOnLoad } = clocks.current[slot];
-        if (!isLive()) return;
-        if (usePlayhead.getState().loading) setLoading("answered");
+        if (isLive() && usePlayhead.getState().loading) setLoading("answered");
         if (seekOnLoad === null) return;
         clocks.current[slot] = atStart;
         event.currentTarget.currentTime = seekOnLoad;

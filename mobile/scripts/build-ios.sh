@@ -10,7 +10,14 @@ fail() { echo "error: $*" >&2; exit 1; }
 OUT="$PWD/.build"
 ARCHIVE="$OUT/Crate.xcarchive"
 PLATFORM=iOS
-[ "${EXPO_TV:-}" != 1 ] || { ARCHIVE="$OUT/CrateTV.xcarchive"; PLATFORM=tvOS; }
+SIGNING=(CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates)
+if [ "${EXPO_TV:-}" = 1 ]; then
+  ARCHIVE="$OUT/CrateTV.xcarchive"
+  PLATFORM=tvOS
+  # Signing an archive takes a development profile, which Apple only makes for a team with an Apple TV registered.
+  # So it is built unsigned, given its entitlements after (`entitle`), and signed properly as it is exported.
+  SIGNING=(CODE_SIGNING_ALLOWED=NO)
+fi
 
 archive() {
   # ios/ is made again every time, so a change to app.config.ts or a new native module is never
@@ -22,7 +29,16 @@ archive() {
 
   echo "==> Archiving"
   xcodebuild archive -workspace ios/Crate.xcworkspace -scheme Crate -configuration Release -destination "generic/platform=$PLATFORM" \
-    -archivePath "$ARCHIVE" DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates -quiet
+    -archivePath "$ARCHIVE" DEVELOPMENT_TEAM="$TEAM_ID" "${SIGNING[@]}" -quiet
+  [ "$PLATFORM" != tvOS ] || entitle
+}
+
+# Signs the unsigned archive with no identity: the export takes the entitlements to sign with from there.
+entitle() {
+  local app="$ARCHIVE/Products/Applications/Crate.app"
+  sed -e "s/\$(TeamIdentifierPrefix)/$TEAM_ID./" -e 's/$(CFBundleIdentifier)/io.wmgx.crate/' ios/Crate/Crate.entitlements > "$OUT/tv.entitlements"
+  codesign --force --sign - "$app"/Frameworks/*
+  codesign --force --sign - --entitlements "$OUT/tv.entitlements" "$app"
 }
 
 # export_archive <method> <export|upload>: the archive as an .ipa in $OUT/<method>, or sent to App Store Connect.

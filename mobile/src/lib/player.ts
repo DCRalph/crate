@@ -6,11 +6,12 @@ import { create } from "zustand";
 import type { NoMix } from "~/lib/automix/desk";
 import { isNextOnAlbum, planMix } from "~/lib/automix/plan";
 import { levelFor } from "~/lib/replay-gain";
+import { shuffled } from "~/lib/shuffle";
 import { clientFor, type Track } from "./api";
 import { downloadOf } from "./downloads";
 import { toBase64 } from "./format";
 import { coverSource, rankOf, sentAs, streamUrl } from "./media";
-import { armMix, canMix, dropMix, emptyMixer, heardNow, hurryMix, listen, mixerDecks, mixTrack, onMix, useMix, type Deck, type DeckStatus, type MixEvent } from "./mixer";
+import { armMix, canMix, dropMix, emptyMixer, endTail, heardNow, hurryMix, listen, mixerDecks, mixTrack, onMix, useMix, type Deck, type DeckStatus, type MixEvent } from "./mixer";
 import { answers, useNetwork } from "./network";
 import { fetchRecent, forgetTrack, recentOf, touchRecent, trimRecent } from "./recent";
 import { setRemoteEnabled } from "./remote";
@@ -57,6 +58,7 @@ type Player = {
   offer: Offer | null;
   play: (server: Server, tracks: Track[], startAt?: number, from?: string) => void;
   toggle: () => void;
+  /** On to the next track. With Automix on it is mixed in at the first good place, within seconds; pressed again meanwhile, it is on at once. */
   next: () => void;
   previous: () => void;
   jump: (index: number) => void;
@@ -103,8 +105,9 @@ const restartAfter = 3;
 const gaplessLead = 0.085;
 /** The same for the mixer's decks, which are quicker off the mark. */
 const mixerLead = 0.02;
-/** The soonest a mix is planned for, in seconds from now. */
+/** The soonest a mix is planned for, in seconds from now, and one that was asked for by skipping. */
 const planAhead = 3;
+const skipAhead = 2;
 /** How long the old decks are given to let go of the sound before the mixer takes it. expo-audio gives up the phone's sound 100 ms after its last pause, whoever has it by then. */
 const letGoMs = 250;
 /** How long before a handover the end of the track is watched closely. */
@@ -236,15 +239,6 @@ let syncedAt: string | undefined;
 /** An offer the person turned down, so it isn't made again. */
 let dismissedAt: string | undefined;
 
-const shuffled = <T>(items: T[]) => {
-  const out = [...items];
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [out[i], out[j]] = [out[j]!, out[i]!];
-  }
-  return out;
-};
-
 /**
  * The play queue and what is sounding. It carries on with the screen locked,
  * puts the track on the lock screen, and answers Next and Previous from
@@ -261,6 +255,12 @@ export const usePlayer = create<Player>()((set, get) => {
     const { queue, index, repeat } = get();
     if (index < queue.length - 1) return index + 1;
     return repeat === "all" && queue.length > 1 ? 0 : null;
+  };
+
+  /** Another track, or the same one afresh: a skip out of the last one has been seen to. */
+  const nextTurn = () => {
+    if (useMix.getState().skipping) useMix.setState({ skipping: false });
+    return ++turn;
   };
 
   const stopWatching = () => {
@@ -421,7 +421,9 @@ export const usePlayer = create<Player>()((set, get) => {
   /**
    * Plans the mix from the current track into the one that is waiting, if
    * there is one to make, and leaves it with the mixer. Asked for again
-   * whenever either track changes, or the place in the current one.
+   * whenever either track changes, or the place in the current one. For a
+   * listener who has skipped it is the first there is time for, and with none
+   * the queue just moves on.
    */
   const plan = async () => {
     const server = serverOf();
@@ -430,18 +432,52 @@ export const usePlayer = create<Player>()((set, get) => {
     const waiting = ready;
     const to = waiting && queue[waiting.index];
     if (!isMixing() || !server || !from || !to || repeat === "one") return;
-    const { dropped } = useMix.getState();
-    if (dropped?.turn === turn && dropped.trackId === to.id) return;
+    const { dropped, skipping } = useMix.getState();
     const without = (why: NoMix) => useMix.setState({ mix: null, without: why });
-    if (isNextOnAlbum(from, to)) return without("album");
+    if (!skipping) {
+      if (dropped?.turn === turn && dropped.trackId === to.id) return;
+      if (isNextOnAlbum(from, to)) return without("album");
+    }
     without("loading");
     const marker = turn;
-    const tracks = await Promise.all([mixTrack(server, from), mixTrack(server, to)]).catch(() => null);
+    const asked = Promise.all([mixTrack(server, from), mixTrack(server, to)]).catch(() => null);
+    const tracks = await (skipping ? Promise.race([asked, new Promise<null>((resolve) => setTimeout(resolve, skipAhead * 1000, null))]) : asked);
     if (marker !== turn || ready !== waiting || useMix.getState().mix) return;
-    if (!tracks?.[0] || !tracks[1]) return without("unheard");
-    const mix = planMix(tracks[0], tracks[1], { after: positionNow() + planAhead });
-    if (!mix) return without("room");
-    armMix(mix, from, to, live);
+    // Next may have been pressed while the answer was on its way.
+    const soon = useMix.getState().skipping;
+    const mix = tracks?.[0] && tracks[1] ? planMix(tracks[0], tracks[1], { after: positionNow() + (soon ? skipAhead : planAhead), soon }) : null;
+    if (mix) armMix(mix, from, to, live);
+    else if (soon) moveOn();
+    else without(tracks?.[0] && tracks[1] ? "room" : "unheard");
+  };
+
+  /** Next was pressed with Automix on: has the current track mixed into the next as soon as that sounds right. False when the queue should just move on: it was pressed before, the mix can be heard already, or the next track isn't here yet. */
+  const mixOn = () => {
+    const { link, playing, loading, repeat } = get();
+    const { mix, skipping } = useMix.getState();
+    if (link || !isMixing() || !playing || loading || repeat === "one" || upcoming() === null || skipping) return false;
+    if (mix?.swapped) {
+      // The track before this one is still going out. The next is put on its deck once it has, and mixed in then.
+      useMix.setState({ skipping: true });
+      endTail();
+      return true;
+    }
+    if (mix?.started || !ready) return false;
+    useMix.setState({ skipping: true });
+    dropMix(true);
+    void plan();
+    return true;
+  };
+
+  /** Goes on to the next track, this moment. */
+  const moveOn = () => {
+    const { queue, index } = get();
+    const to = upcoming() ?? (index < queue.length - 1 ? index + 1 : null);
+    if (to === null) return;
+    // Already loaded and waiting: it starts at once.
+    if (loaded && (hurryMix() || handover(0, true))) return;
+    set({ index: to });
+    void load();
   };
 
   /** The mixer said something of the mix it is making. */
@@ -454,7 +490,7 @@ export const usePlayer = create<Player>()((set, get) => {
       if (!next) return;
       stopWatching();
       live = spare();
-      turn++;
+      nextTurn();
       ready = null;
       counted = false;
       useMix.setState({ live, mix: { ...mix, swapped: true }, without: null });
@@ -467,7 +503,7 @@ export const usePlayer = create<Player>()((set, get) => {
       void prepare();
     }
     if (state === "sought") {
-      useMix.setState({ mix: null });
+      useMix.setState({ mix: null, skipping: false });
       set({ position });
       if (ready) void plan();
       else void prepare();
@@ -501,7 +537,8 @@ export const usePlayer = create<Player>()((set, get) => {
       ready = { index: to, trackId: next.id };
       void plan();
     } catch {
-      // It is asked for again, and reported, when its turn comes.
+      // It is asked for again, and reported, when its turn comes: now, if that is what a skip waits for.
+      if (marker === turn && useMix.getState().skipping) moveOn();
     }
   };
 
@@ -523,7 +560,7 @@ export const usePlayer = create<Player>()((set, get) => {
     useMix.setState({ live, without: null });
     const into = decks[live];
     const level = levelOf(next);
-    turn++;
+    nextTurn();
     ready = null;
     counted = false;
     into.volume = fadeFor ? 0 : level;
@@ -558,7 +595,7 @@ export const usePlayer = create<Player>()((set, get) => {
     if (link) return set({ loading: true, playing: true, position: at, duration: track.duration, chosen: chosen + 1 });
     const [first, second] = ensureDecks();
     settle();
-    const marker = ++turn;
+    const marker = nextTurn();
     counted = false;
     ready = null;
     loaded = false;
@@ -615,7 +652,7 @@ export const usePlayer = create<Player>()((set, get) => {
   /** Stops the sound and lets go of what was loaded. */
   const silence = () => {
     settle();
-    turn++;
+    nextTurn();
     loaded = false;
     ready = null;
     decks?.[0].pause();
@@ -700,13 +737,7 @@ export const usePlayer = create<Player>()((set, get) => {
       set({ playing: !playing });
     },
     next: () => {
-      const { queue, index } = get();
-      const to = upcoming() ?? (index < queue.length - 1 ? index + 1 : null);
-      if (to === null) return;
-      // Already loaded and waiting: it starts at once.
-      if (loaded && (hurryMix() || handover(0, true))) return;
-      set({ index: to });
-      void load();
+      if (!mixOn()) moveOn();
     },
     previous: () => {
       const { index, position } = get();
@@ -725,6 +756,7 @@ export const usePlayer = create<Player>()((set, get) => {
       if (get().link) return set({ position: seconds, sought: get().sought + 1 });
       stopWatching();
       soughtAt = Date.now();
+      useMix.setState({ skipping: false });
       dropMix(false);
       if (loaded) void decks?.[live]?.seekTo(seconds);
       set({ position: seconds });
@@ -807,8 +839,8 @@ export const usePlayer = create<Player>()((set, get) => {
       const { queue, index, unshuffled } = get();
       const current = queue[index];
       if (!current) return;
-      // What has been played stays where it is; only what is still to come is mixed.
-      if (!unshuffled) set({ unshuffled: queue, queue: [...queue.slice(0, index + 1), ...shuffled(queue.slice(index + 1))] });
+      // What has been played stays where it is; only what is still to come is mixed, in an order that suits Automix while that is on.
+      if (!unshuffled) set({ unshuffled: queue, queue: [...queue.slice(0, index + 1), ...shuffled(queue.slice(index + 1), isMixing() ? current : undefined)] });
       else set({ queue: unshuffled, index: Math.max(0, unshuffled.indexOf(current)), unshuffled: null });
       edited();
     },
@@ -901,7 +933,7 @@ export const usePlayer = create<Player>()((set, get) => {
       }
       const { mix } = useMix.getState();
       if (!mix || mix.swapped) return;
-      useMix.setState({ dropped: { turn, trackId: mix.to.id } });
+      useMix.setState({ dropped: { turn, trackId: mix.to.id }, skipping: false });
       dropMix(true);
     },
   };

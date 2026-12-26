@@ -4,6 +4,7 @@ import { persist } from "zustand/middleware";
 import type { WebTrack } from "~/server/api/routers/library";
 import type { TranscodeFormat } from "~/server/media/transcode";
 import type { Normalise } from "~/lib/replay-gain";
+import { shuffled } from "~/lib/shuffle";
 
 /** The bitrates offered as a quality, in kbps, best first. "Original" (no limit) sits above them. */
 export const qualities = [320, 256, 192, 128, 96];
@@ -26,19 +27,9 @@ export const sleepChoices: SleepChoice[] = [15, 30, 60, "track"];
 /** Seconds one track can fade into the next. 0 is none: tracks follow each other with no gap. */
 export const crossfades = [0, 2, 5, 8, 12];
 
-/** A copy in a random order. */
-function shuffled<T>(items: readonly T[]) {
-  const result = [...items];
-  for (let i = result.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [result[i], result[j]] = [result[j]!, result[i]!];
-  }
-  return result;
-}
-
-/** The current track first, then every other track in a random order. */
-const shuffledFrom = (tracks: WebTrack[], first: number) =>
-  tracks.length ? [tracks[first]!, ...shuffled(tracks.filter((_, i) => i !== first))] : [];
+/** The current track first, then every other track in a random order, one that suits Automix while that is on. */
+const shuffledFrom = (tracks: WebTrack[], first: number, automix: boolean) =>
+  tracks.length ? [tracks[first]!, ...shuffled(tracks.filter((_, i) => i !== first), automix ? tracks[first] : undefined)] : [];
 
 const placeOf = (tracks: WebTrack[], track: WebTrack | undefined) => (track ? tracks.findIndex((item) => item.id === track.id) : -1);
 
@@ -93,7 +84,7 @@ type PlayerState = {
   enqueue: (tracks: WebTrack[]) => void;
   /** Adds straight after the current track. Starts playing if nothing was queued. */
   playNext: (tracks: WebTrack[]) => void;
-  /** Shuffle on puts everything but the current track in a random order; off puts the queue back as it was lined up. */
+  /** Shuffle on puts everything but the current track in a random order (`~/lib/shuffle`); off puts the queue back as it was lined up. */
   toggleShuffle: () => void;
   /** Off, then all, then one. */
   cycleRepeat: () => void;
@@ -153,7 +144,7 @@ export const usePlayer = create<PlayerState>()(
       play: (tracks, startAt, from = undefined) => {
         const common = { playing: tracks.length > 0, turn: get().turn + 1, from: from ?? null, queuedAt: Date.now() };
         if (get().lineup === null) set({ queue: tracks, index: startAt ?? 0, ...common });
-        else set({ lineup: tracks, queue: shuffledFrom(tracks, startAt ?? Math.floor(Math.random() * tracks.length)), index: 0, ...common });
+        else set({ lineup: tracks, queue: shuffledFrom(tracks, startAt ?? Math.floor(Math.random() * tracks.length), get().automix), index: 0, ...common });
       },
       carryOn: (tracks, index, playing = true) =>
         set({ queue: tracks, index, lineup: get().lineup && tracks, playing, turn: get().turn + 1, from: null, queuedAt: Date.now() }),
@@ -180,8 +171,8 @@ export const usePlayer = create<PlayerState>()(
         });
       },
       toggleShuffle: () => {
-        const { queue, index, lineup } = get();
-        if (lineup === null) set({ lineup: queue, queue: shuffledFrom(queue, index), index: 0 });
+        const { queue, index, lineup, automix } = get();
+        if (lineup === null) set({ lineup: queue, queue: shuffledFrom(queue, index, automix), index: 0 });
         else set({ lineup: null, queue: lineup, index: Math.max(placeOf(lineup, queue[index]), 0) });
       },
       cycleRepeat: () => set({ repeat: repeats[(repeats.indexOf(get().repeat) + 1) % repeats.length] }),

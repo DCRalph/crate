@@ -7,6 +7,7 @@ import { Inset, Key } from "@/components/ui";
 import { Waveform } from "@/components/waveform";
 import type { Track } from "@/lib/api";
 import { formatDuration } from "@/lib/format";
+import { useMix } from "@/lib/mixer";
 import { usePlayer, type Repeat as RepeatMode } from "@/lib/player";
 import { deck, font, lamp } from "@/lib/theme";
 
@@ -32,17 +33,23 @@ export function RepeatSign() {
   return <Mode icon={repeat === "one" ? Repeat1 : Repeat} name={repeatNames[repeat]} on={repeat !== "off"} onPress={() => usePlayer.getState().setRepeat(afterRepeat[repeat])} />;
 }
 
+/** Next. It is lit while Automix finds its way out of the track, and pressed again it doesn't wait. */
+export function NextKey({ iconSize, style }: { iconSize?: number; style?: StyleProp<ViewStyle> }) {
+  const canNext = usePlayer((state) => state.index < state.queue.length - 1 || (state.repeat === "all" && state.queue.length > 1));
+  const skipping = useMix((state) => state.skipping);
+  return <Key icon={SkipForward} fill name={skipping ? "Skip now" : "Next"} lit={skipping} iconSize={iconSize} disabled={!canNext} onPress={usePlayer.getState().next} style={style} />;
+}
+
 /** Previous, the coral Play key and Next, as keys: big on a page of their own, or `small` in a line with other things. Detailed puts shuffle and repeat at its ends. On a TV the remote starts on Play if it is `first`. */
 export function Transport({ withModes = false, small = false, first, play }: { withModes?: boolean; small?: boolean; first?: boolean; play?: Ref<View> }) {
   const playing = usePlayer((state) => state.playing);
-  const canNext = usePlayer((state) => state.index < state.queue.length - 1 || (state.repeat === "all" && state.queue.length > 1));
-  const { toggle, next, previous } = usePlayer.getState();
+  const { toggle, previous } = usePlayer.getState();
   if (small) {
     return (
       <View style={{ flexDirection: "row", gap: 8 }}>
         <Key icon={SkipBack} fill name="Previous" onPress={previous} style={styles.smallSide} />
         <Key ref={play} tone="brand" icon={playing ? Pause : Play} fill first={first} name={playing ? "Pause" : "Play"} iconSize={20} onPress={toggle} style={styles.smallPlay} />
-        <Key icon={SkipForward} fill name="Next" disabled={!canNext} onPress={next} style={styles.smallSide} />
+        <NextKey style={styles.smallSide} />
       </View>
     );
   }
@@ -51,7 +58,7 @@ export function Transport({ withModes = false, small = false, first, play }: { w
       {withModes ? <ShuffleSign /> : null}
       <Key icon={SkipBack} fill name="Previous" iconSize={20} onPress={previous} style={styles.side} />
       <Key ref={play} tone="brand" icon={playing ? Pause : Play} fill first={first} name={playing ? "Pause" : "Play"} iconSize={26} onPress={toggle} style={styles.play} />
-      <Key icon={SkipForward} fill name="Next" iconSize={20} disabled={!canNext} onPress={next} style={styles.side} />
+      <NextKey iconSize={20} style={styles.side} />
       {withModes ? <RepeatSign /> : null}
     </View>
   );

@@ -172,9 +172,11 @@ export const useMix = create<{
   without: NoMix | null;
   /** The next track a mix into was called off by hand, in this play of the current one (`turn`). */
   dropped: { turn: number; trackId: number } | null;
+  /** Next was pressed, and the mix it asked for hasn't taken over yet. */
+  skipping: boolean;
   /** Which deck has the current track. They take turns. */
   live: 0 | 1;
-}>()(() => ({ live: 0, mix: null, without: null, dropped: null }));
+}>()(() => ({ live: 0, mix: null, without: null, dropped: null, skipping: false }));
 
 /** Has the mixer make a mix once the track on deck `out` gets there. */
 export function armMix(plan: MixPlan, from: Track, to: Track, out: 0 | 1) {
@@ -198,6 +200,9 @@ export function hurryMix() {
   native?.hurry();
   return true;
 }
+
+/** What is left of the last track goes, once the next has taken over: its deck is wanted. The mix is then done. */
+export const endTail = () => native?.hurry();
 
 /** What the planner needs of a track, kept for the tracks last asked about. Null for one the server never analysed. */
 const known = new Map<string, Promise<MixTrack | null>>();

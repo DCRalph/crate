@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useRouter, useSegments } from "expo-router";
-import { MonitorSpeaker, Pause, Play, SkipForward } from "lucide-react-native";
+import { MonitorSpeaker, Pause, Play } from "lucide-react-native";
 import { Pressable, StyleSheet, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -11,6 +11,7 @@ import { deck, lamp, space } from "@/lib/theme";
 import { deckHeight, deckOffset, floatSpring } from "./bottom";
 import { Glass } from "./glass";
 import { BottomFade } from "./screen-header";
+import { NextKey } from "./transport";
 import { Cover, Key, Strip } from "./ui";
 
 /** The round cover on the deck and the ring of light round it. */
@@ -40,7 +41,6 @@ export function Deck() {
   const link = usePlayer((state) => state.link);
   const elsewhere = useElsewhere();
   const playsElsewhere = elsewhere?.playing ?? false;
-  const hasNext = usePlayer((state) => state.index < state.queue.length - 1);
 
   const onTabs = section === "(tabs)";
   const offset = deckOffset(insets.bottom, onTabs);
@@ -69,7 +69,7 @@ export function Deck() {
               </Pressable>
               <Key tone="ghost" icon={MonitorSpeaker} name={playsElsewhere ? "Decks, another device is playing" : "Decks"} color={playsElsewhere ? lamp : deck.chrome2} iconSize={19} onPress={openDecks} style={styles.sign} />
               <Key tone="brand" icon={playing ? Pause : Play} fill name={playing ? "Pause" : "Play"} onPress={usePlayer.getState().toggle} style={styles.key} />
-              <Key icon={SkipForward} fill name="Next" disabled={!hasNext} onPress={usePlayer.getState().next} style={styles.key} />
+              <NextKey style={styles.key} />
               {/* Kept to the flat of the capsule, clear of its round ends. */}
               <View pointerEvents="none" style={styles.track}>
                 <View style={[styles.played, { width: `${played * 100}%` }]} />
