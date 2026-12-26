@@ -111,6 +111,7 @@ Sign-in works at the public address (`BETTER_AUTH_URL`) and, with nothing to con
 - Subsonic's token login needs the server to know the password, so app passwords are stored encrypted with a key derived from `BETTER_AUTH_SECRET` (and hashed, for API key lookups). Changing the secret invalidates them all.
 - `/rest` answers any origin (CORS), since web-based Subsonic apps call it from their own. Every call there needs its own credentials and cookies are ignored, so a site can't use someone's sign-in.
 - Subsonic clients put credentials in the URL. The access log never stores query strings; make sure the proxy's log doesn't either.
+- Where someone's downloads are off, the website's stream addresses only answer an audio element: opened in a tab or fetched by a script they are refused (browsers say which it is, except on plain http to a network address). It is a deterrent, not DRM: a request made by hand with the right headers, or a recording, still gets the audio, and so does a music app over `/rest`, which has to be sent it to play it.
 - Admin actions aren't available over the Subsonic API at all.
 - Repeated failed app sign-ins from one address and username are throttled (10 in 5 minutes) and recorded in the activity log.
 

@@ -2,7 +2,7 @@ import { expect, mock, test } from "bun:test";
 
 // The module is server-only; the marker package throws outside a server bundle.
 void mock.module("server-only", () => ({}));
-const { overHttps, requestOrigin } = await import("./request-origin");
+const { outsidePlayer, overHttps, requestOrigin } = await import("./request-origin");
 
 const headers = (init: Record<string, string>) => new Headers(init);
 const site = "https://music.example.com";
@@ -34,4 +34,10 @@ test("a proxy that passes on neither host nor scheme still gets Secure cookies f
 
 test("with no host to go on, the public address is used", () => {
   expect(requestOrigin(headers({}), site)).toBe(site);
+});
+
+test("only an audio or video element, or something that doesn't say, is a player", () => {
+  expect(["document", "empty", "iframe"].map((dest) => outsidePlayer(headers({ "sec-fetch-dest": dest })))).toEqual([true, true, true]);
+  expect(["audio", "video"].map((dest) => outsidePlayer(headers({ "sec-fetch-dest": dest })))).toEqual([false, false]);
+  expect(outsidePlayer(headers({}))).toBe(false);
 });

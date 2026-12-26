@@ -38,3 +38,17 @@ export function requestOrigin(headers: Headers, publicUrl: string): string {
   if (!host) return publicUrl;
   return `${overHttps(headers, publicUrl) ? "https" : "http"}://${host}`;
 }
+
+/**
+ * Whether a browser says a request is for something other than an audio or
+ * video element: the address opened in a tab, a download link, or a script's
+ * `fetch`. Browsers set `Sec-Fetch-Dest` themselves and page scripts can't
+ * change it. A request without it counts as a player's: the native app sends
+ * none, nor does a browser on plain http, and Safari may hand media to the
+ * system's own loader. So this stops the easy ways to save a stream, not a
+ * request made by hand.
+ */
+export function outsidePlayer(headers: Headers): boolean {
+  const dest = headers.get("sec-fetch-dest");
+  return dest !== null && dest !== "audio" && dest !== "video";
+}

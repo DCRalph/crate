@@ -4,7 +4,7 @@ import { scopeFor, type Scope } from "~/server/access";
 import { callerOf } from "~/server/auth/caller";
 import { findTrackFile } from "~/server/library/queries";
 import { logAccess } from "~/server/logs";
-import { clientIp } from "~/server/request-origin";
+import { clientIp, outsidePlayer } from "~/server/request-origin";
 import { openLibrarySource } from "~/server/storage";
 import { decideWebStream, parseWebStreamParams, transcodeFormats } from "./transcode";
 import { convertedResponse } from "./transcode-cache";
@@ -21,7 +21,8 @@ export async function webScope(request: Request): Promise<Scope | null> {
  * (format) and `at` (seconds in) from the address. The player knows what its
  * browser plays, so a conversion it asks for is always made, and a file it
  * asks for as it is goes out that way unless it is over the user's cap, which
- * still wins.
+ * still wins. Where downloads are off, a stream is only sent to a player:
+ * its address opened in a tab or fetched by a script is refused as a download.
  */
 export async function webTrackResponse(request: Request, idParam: string, mode: "stream" | "download") {
   const startedAt = Date.now();
@@ -34,7 +35,7 @@ export async function webTrackResponse(request: Request, idParam: string, mode: 
   const file = Number.isInteger(id) ? await findTrackFile(scope, id) : undefined;
   const refused = !file
     ? { status: 404, message: "Not found." }
-    : mode === "download" && !scope.downloadLibraryIds.has(file.libraryId)
+    : (mode === "download" || outsidePlayer(request.headers)) && !scope.downloadLibraryIds.has(file.libraryId)
       ? { status: 403, message: "Downloads are turned off for this library." }
       : null;
 
