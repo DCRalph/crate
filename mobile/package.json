@@ -1,6 +1,6 @@
 {
   "name": "crate-mobile",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "main": "expo-router/entry",
   "private": true,
   "scripts": {
@@ -29,6 +29,7 @@
     "expo-device": "~57.0.2",
     "expo-file-system": "~57.0.7",
     "expo-font": "~57.0.4",
+    "expo-gl": "~57.0.5",
     "expo-glass-effect": "~57.0.5",
     "expo-haptics": "~57.0.3",
     "expo-image": "~57.0.5",
@@ -60,7 +61,8 @@
   },
   "patchedDependencies": {
     "expo-audio@57.0.5": "patches/expo-audio@57.0.5.patch",
-    "react-native-screens@4.26.2": "patches/react-native-screens@4.26.2.patch"
+    "react-native-screens@4.26.2": "patches/react-native-screens@4.26.2.patch",
+    "expo-gl@57.0.5": "patches/expo-gl@57.0.5.patch"
   },
   "trustedDependencies": [
     "@shopify/react-native-skia"

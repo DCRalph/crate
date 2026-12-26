@@ -71,7 +71,12 @@ export type Frame = Moment & {
   /** Every section of the track, and its length in seconds. */
   sections: readonly PlacedSection[];
   duration: number;
+  /** The track's cover, as WebGL takes a picture, once it has arrived. */
+  cover: TexImageSource | Pixels | null;
 };
+
+/** A picture as its numbers: red, green, blue and alpha, from the top, in bytes or in light (floats). */
+export type Pixels = { data: Uint8Array | Float32Array; width: number; height: number };
 
 export const bandCount = 48;
 export const waveLength = 512;
@@ -249,7 +254,7 @@ export function director(structure: Structure, duration: number, hear = hearing(
   return {
     timeline: line,
     /** The frame at `time` seconds into the track, `dt` seconds after the last; without an analyser the spectrum stays still. */
-    frame(time: number, dt: number, analyser: Ears | null): Frame {
+    frame(time: number, dt: number, analyser: Ears | null, cover: Frame["cover"] = null): Frame {
       const sound = hear(dt, analyser);
       const moment = line.at(time);
       const { section, next } = moment;
@@ -281,6 +286,7 @@ export function director(structure: Structure, duration: number, hear = hearing(
         change: { from, to: next?.index ?? from, p },
         sections: line.sections,
         duration,
+        cover,
       };
     },
   };
@@ -299,6 +305,8 @@ export type Visualiser<Dials extends Record<string, Dial> = Record<string, Dial>
   name: string;
   /** What it looks like and how it follows the music, shown beside its name. */
   about: string;
+  /** Drawn with a canvas's 2D context, and not in the `studio`: an Apple TV has a different canvas for each. */
+  flat?: boolean;
   dials: Dials;
   create(canvas: HTMLCanvasElement): Scene<{ [K in keyof Dials]: number }>;
 };

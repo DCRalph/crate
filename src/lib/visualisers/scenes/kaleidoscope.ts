@@ -1,121 +1,158 @@
-import { blend, css, defineVisualiser, landing, pick } from "../engine";
+import { defineVisualiser, landing, pick } from "../engine";
+import { studio } from "../studio";
 
 /**
- * A kaleidoscope: one wedge of moving shapes (petals that swell with the
- * spectrum, beads that ride the beat) mirrored round the centre. Each section
- * sets how many mirrors there are and which shapes fall in the wedge (the
- * next section's fading in ahead of it), every bar turns the whole glass a
- * step landing on its downbeat, and a drop shatters it into twice as many
- * mirrors.
+ * A kaleidoscope with real glass in it: two layers of cut pieces, bevelled
+ * and leaded, lit from behind, the front one bending what is seen through it.
+ * Each piece holds one band of the spectrum. Each section sets the number of
+ * mirrors and what is in the glass (shards, rosettes or beads), every bar
+ * turns it a step that lands on the downbeat, kicks send light out from the
+ * middle, and a drop doubles the mirrors.
  */
 export const kaleidoscope = defineVisualiser({
   id: "kaleidoscope",
   name: "Kaleidoscope",
-  about: "Shapes in a wedge mirrored round the centre. Each section sets the number of mirrors and what tumbles in the glass, every bar turns it a step, drops double the mirrors.",
+  about: "Cut, bevelled glass lit from behind, each piece holding a band of the spectrum. Sections change the mirrors and what tumbles in the glass, bars turn it, drops double the mirrors.",
   dials: {
     turn: { label: "Bar turn", min: 0, max: 1, step: 0.05, value: 0.4 },
     tumble: { label: "Tumble", min: 0.1, max: 3, step: 0.05, value: 1 },
-    trail: { label: "Trail", min: 0.05, max: 1, step: 0.01, value: 0.25 },
+    size: { label: "Glass size", min: 0.4, max: 2, step: 0.05, value: 1 },
+    bevel: { label: "Bevel", min: 0, max: 2, step: 0.05, value: 1 },
   },
   create(canvas) {
-    const g = canvas.getContext("2d")!;
-    const wedge = canvas.ownerDocument.createElement("canvas");
-    const w = wedge.getContext("2d")!;
-    let width = 1;
-    let height = 1;
-    // The turn bars have given the glass so far, and snares' nudges (eased in after they're heard).
-    let turned = 0;
-    let lastBar = -1;
-    let nudge = 0;
-    let nudged = 0;
-    let t = 0;
-    let lastSnare = 0;
+    const gpu = studio(canvas, { pixels: 1.5e6, rows: 8 });
+    const glass = gpu.shade(fragment);
+    let [turned, lastBar, nudge, nudged, t, lastSnare] = [0, -1, 0, 0, 0, 0];
     return {
-      resize(nextWidth, nextHeight) {
-        [width, height] = [nextWidth, nextHeight];
-        wedge.width = wedge.height = Math.ceil(Math.hypot(width, height) / 2);
-        g.fillStyle = "#000";
-        g.fillRect(0, 0, width, height);
-      },
+      resize: gpu.resize,
       draw(f, v) {
-        const doubled = f.impact > 0.1 ? 2 : 1;
-        const mirrorsOf = (variant: number) => [6, 8, 10, 12][variant]! * doubled;
-        const mirrors = mirrorsOf(pick(f, 4, 10).from);
-        // Each bar's turn swings in over the beat before it, landing on the downbeat.
+        gpu.listen(f);
         const barTurn = (Math.PI / 4) * v.turn;
         if (f.bar !== lastBar) {
           if (lastBar >= 0) turned += barTurn;
           lastBar = f.bar;
         }
-        // A snare nudges the glass a little way round.
         if (f.snare > lastSnare + 0.3) nudge += barTurn * 0.15;
         lastSnare = f.snare;
         nudged += (nudge - nudged) * Math.min(1, f.dt * 8);
-        const rotation = turned + barTurn * landing(f.barPhase, 0.25) + nudged;
-        t += f.dt * v.tumble * (0.3 + f.energy + f.loudness * 0.5 + f.kick * 1.5);
-
-        // The wedge: shapes in polar space, out to the corner of the screen, the next section's fading in through the lead-in.
-        const R = wedge.width;
-        w.clearRect(0, 0, R, R);
-        w.globalCompositeOperation = "lighter";
-        const count = 7;
-        blend(f, 3, 11, (motif, weight) => {
-          for (let k = 0; k < count; k++) {
-            const along = (k + 0.5) / count;
-            const band = f.bands[Math.floor(along * f.bands.length)]!;
-            const r = R * (0.08 + 0.85 * ((along + t * 0.05 * (k % 2 ? 1 : -1)) % 1));
-            const a = (Math.sin(t + k * 1.3) * 0.5 + 0.5) * ((Math.PI * 2) / mirrors);
-            const [x, y] = [Math.cos(a) * r, Math.sin(a) * r];
-            const size = R * (0.02 + band * 0.07) * (1 + f.kick * 0.6);
-            w.fillStyle = css(f.palette[k % 3]!, (0.35 + band * 0.4) * weight);
-            w.strokeStyle = css(f.palette[(k + 1) % 3]!, (0.5 + f.hat * 0.5) * weight, 15 + f.hat * 30);
-            w.lineWidth = Math.max(1, R / 500);
-            w.beginPath();
-            if (motif === 0) w.arc(x, y, size, 0, Math.PI * 2);
-            else if (motif === 1) {
-              // Petals pointing out from the centre.
-              w.ellipse(x, y, size * 2.2, size * 0.7, a, 0, Math.PI * 2);
-            } else {
-              for (let p = 0; p < 3; p++) w.lineTo(x + Math.cos(t * 2 + (p * Math.PI * 2) / 3) * size * 1.6, y + Math.sin(t * 2 + (p * Math.PI * 2) / 3) * size * 1.6);
-              w.closePath();
-            }
-            w.fill();
-            w.stroke();
-          }
+        t += f.dt * v.tumble * (0.12 + f.energy * 0.35 + f.loudness * 0.15 + f.kick * 0.5 + f.rise * 0.8) * (f.stop ? 0.1 : 1);
+        const doubled = f.impact > 0.1 ? 2 : 1;
+        const mirrors = pick(f, 4, 10);
+        const motif = pick(f, 3, 11);
+        glass({
+          spin: turned + barTurn * landing(f.barPhase, 0.25) + nudged,
+          tumble: t,
+          size: v.size,
+          bevel: v.bevel,
+          mirrors: [3, 4, 5, 6][mirrors.from]! * doubled,
+          mirrorsTo: [3, 4, 5, 6][mirrors.to]! * doubled,
+          mirrorsBy: mirrors.p,
+          motif: motif.from,
+          motifTo: motif.to,
+          motifBy: motif.p,
         });
-
-        g.globalCompositeOperation = "source-over";
-        g.fillStyle = `rgba(0,0,0,${1 - (1 - v.trail) ** Math.min(3, f.dt * 60)})`;
-        g.fillRect(0, 0, width, height);
-        // Laid over the fading glass, not added to it, so colours stay colours instead of piling up to white.
-        // The next section's number of mirrors fades in over this one's.
-        blend(f, 4, 10, (variant, weight) => {
-          const slices = mirrorsOf(variant);
-          const slice = (Math.PI * 2) / slices;
-          g.globalAlpha = weight;
-          for (let m = 0; m < slices; m++) {
-            g.save();
-            g.translate(width / 2, height / 2);
-            g.rotate(rotation + m * slice);
-            // Every other wedge is mirrored, so the edges meet.
-            if (m % 2) {
-              g.rotate(slice);
-              g.scale(1, -1);
-            }
-            g.beginPath();
-            g.moveTo(0, 0);
-            g.arc(0, 0, R, 0, slice + 0.002);
-            g.closePath();
-            g.clip();
-            g.drawImage(wedge, 0, 0);
-            g.restore();
-          }
-        });
-        g.globalAlpha = 1;
+        gpu.finish({ glow: 0.5 + f.kick * 0.2, vignette: 0.45, fringe: 0.003 + f.impact * 0.015 });
       },
-      dispose() {
-        wedge.width = wedge.height = 0;
-      },
+      dispose: gpu.dispose,
     };
   },
 });
+
+const fragment = `
+uniform float spin, tumble, size, bevel, mirrors, mirrorsTo, mirrorsBy, motif, motifTo, motifBy;
+
+// A piece of glass: which way its face leans (xy), how far its edge is (z), and its own number (w).
+vec4 shard(vec2 p) {
+  vec2 n = floor(p), f = fract(p), near = vec2(0.0), way = vec2(0.0);
+  float best = 9.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 g = vec2(float(i), float(j));
+    vec2 o = 0.5 + 0.42 * sin(tumble * 1.3 + 6.283 * hash2(n + g));
+    vec2 r = g + o - f;
+    float d = dot(r, r);
+    if (d < best) { best = d; way = r; near = g; }
+  }
+  float edge = 9.0;
+  vec2 lean = vec2(0.0);
+  for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
+    vec2 g = near + vec2(float(i), float(j));
+    vec2 o = 0.5 + 0.42 * sin(tumble * 1.3 + 6.283 * hash2(n + g));
+    vec2 r = g + o - f;
+    if (dot(way - r, way - r) > 0.0001) {
+      float d = dot(0.5 * (way + r), normalize(r - way));
+      if (d < edge) { edge = d; lean = normalize(r - way); }
+    }
+  }
+  return vec4(lean, edge, hash(n + near));
+}
+vec4 rosette(vec2 p) {
+  vec2 n = floor(p), f = fract(p) - 0.5;
+  float own = hash(n + 3.0);
+  float an = atan(f.y, f.x) + tumble * (own - 0.5) * 3.0, r = length(f);
+  float petals = 5.0 + floor(own * 3.0);
+  float wedge = 6.283 / petals;
+  float in1 = mod(an, wedge) - wedge * 0.5;
+  float leaf = 0.30 + 0.17 * cos(in1 * petals);
+  float d = leaf - r;
+  if (r < 0.13) return vec4(f / max(r, 0.001), 0.13 - r, fract(own * 7.7));
+  if (d > 0.0) return vec4(normalize(vec2(-sin(an), cos(an)) * sign(in1) + f * 2.0), min(d, (wedge * 0.5 - abs(in1)) * r), fract(own + floor(an / wedge) * 0.31));
+  return vec4(-f / r, min(-d, 0.5 - max(abs(f.x), abs(f.y))), fract(own * 3.3 + 0.5));
+}
+vec4 bead(vec2 p) {
+  p *= 1.25;
+  vec2 s = vec2(1.0, 1.7320508);
+  vec2 g1 = mod(p, s) - s * 0.5, g2 = mod(p + s * 0.5, s) - s * 0.5;
+  vec2 g = dot(g1, g1) < dot(g2, g2) ? g1 : g2;
+  float own = hash(floor((p - g) * 2.0 + 0.5));
+  float wide = 0.24 + 0.22 * heard(own * 0.9);
+  float r = length(g);
+  return r < wide ? vec4(g / wide * 1.4, wide - r, own) : vec4(0.0, 0.0, (r - wide) * 0.5, fract(own * 5.5));
+}
+vec4 piece(float kind, vec2 p) { return kind < 0.5 ? shard(p) : kind < 1.5 ? rosette(p) : bead(p); }
+
+vec3 stained(float own) { return own < 0.4 ? a : own < 0.72 ? b : own < 0.94 ? c * 2.4 : vec3(0.85); }
+
+vec3 pane(float kind, vec2 p, float r, float px) {
+  vec2 q = turn(tumble * 0.22) * p * 3.9 / size + vec2(tumble * 0.4 + 0.37, 0.21);
+  vec4 front = piece(kind, q);
+  float aa = px * 3.9 / size;
+  float slope = smoothstep(0.13, 0.03, front.z) * bevel;
+  // The front glass bends what lies behind it, most at its bevels.
+  vec2 bent = p + front.xy * (0.012 + 0.04 * slope);
+  vec4 rear = piece(kind, turn(-tumble * 0.31 + 0.7) * bent * 2.3 / size + vec2(3.7, tumble * 0.3));
+  float lead = smoothstep(0.012, 0.012 + aa * 1.5 + 0.008, front.z);
+  float leadRear = smoothstep(0.01, 0.05, rear.z);
+  // Light from behind: a lamp in the middle, and each kick running outward from it.
+  float lamp = 0.30 + 1.1 * exp(-r * 2.4) + 1.5 * pow(past(0.05, r * 7.0), 4.0) * (1.0 - r * 0.45);
+  float litFront = (0.16 + 1.7 * pow(heard(front.w), 2.4)) * (0.7 + 0.6 * smoothstep(0.0, 0.4, front.z));
+  float litRear = 0.3 + 1.3 * pow(heard(rear.w), 2.0);
+  vec3 through = mix(vec3(0.5), stained(rear.w) * 1.5, 0.85) * litRear * (0.35 + 0.65 * leadRear);
+  vec3 col = stained(front.w) * through * litFront * lamp * 3.2;
+  // The bevels catch two lamps in front.
+  vec2 lampA = vec2(cos(clock * 0.3), sin(clock * 0.3));
+  float facet = pow(sat(dot(front.xy, lampA)), 5.0) * slope + 0.5 * pow(sat(dot(front.xy, -lampA.yx)), 7.0) * slope;
+  col += (stained(front.w) * 0.5 + 0.5) * facet * (0.3 + hat * 0.8 + energy * 0.3) * lamp * 0.8;
+  col += stained(front.w) * smoothstep(0.05, 0.012, front.z) * 0.12 * lamp;
+  return col * lead;
+}
+vec2 fold(vec2 p, float n) {
+  float wedge = PI / n;
+  float an = atan(p.y, p.x) + spin;
+  an = abs(mod(an, 2.0 * wedge) - wedge);
+  return length(p) * vec2(cos(an), sin(an));
+}
+vec3 view(vec2 p, float n) {
+  float r = length(p), px = 1.0 / min(res.x, res.y);
+  vec2 q = fold(p, n);
+  vec3 col = pane(motif, q, r, px);
+  if (motifBy > 0.0) col = mix(col, pane(motifTo, q, r, px), motifBy);
+  return col;
+}
+void main() {
+  vec2 p = (gl_FragCoord.xy - 0.5 * res) / min(res.x, res.y);
+  p *= 1.0 - kick * 0.03 + rise * 0.35 - impact * 0.2;
+  vec3 col = view(p, mirrors);
+  if (mirrorsBy > 0.0) col = mix(col, view(p, mirrorsTo), mirrorsBy);
+  col += (a * 0.5 + 0.5) * exp(-dot(p, p) * 160.0) * (kick * 0.6 + rise * 1.5 + impact * 2.0);
+  gl_FragColor = vec4(col, 1.0);
+}`;

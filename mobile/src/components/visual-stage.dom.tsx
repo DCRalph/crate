@@ -5,7 +5,7 @@ import { useDOMImperativeHandle, type DOMImperativeFactory, type DOMProps } from
 
 import type { MixState } from "~/lib/automix/moment";
 import type { Structure } from "~/lib/structure";
-import { director, hearing, noStructure, settings, timeline, visualisers, withMix } from "~/lib/visualisers";
+import { director, hearing, loadCover, noStructure, perform, settings, timeline, visualisers, withMix } from "~/lib/visualisers";
 import { ears } from "~/lib/visualisers/ears";
 import type { Scene } from "~/lib/visualisers/engine";
 import { runningPlace } from "./dom-clock";
@@ -19,6 +19,8 @@ type Props = {
   track: OnStage;
   /** The mix the track is in, and the track it is mixed with. */
   mix: { state: MixState; other: OnStage } | null;
+  /** The track's cover as a data URL: the page can't ask the server for it. */
+  cover: string | null;
   playing: boolean;
   dom?: DOMProps;
 };
@@ -28,15 +30,17 @@ type Props = {
  * playing: the same scenes, following the same structure. The sound comes from
  * the app, as the page plays none. It draws only while the music plays.
  */
-export default function VisualStage({ ref, visualiser: chosen, track, mix, playing }: Props) {
+export default function VisualStage({ ref, visualiser: chosen, track, mix, cover, playing }: Props) {
   const visualiser = visualisers.find(({ id }) => id === chosen) ?? visualisers[0]!;
   const values = useMemo(() => settings(visualiser), [visualiser]);
-  const canvas = useRef<HTMLCanvasElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
   const [ear] = useState(ears);
   const [hear] = useState(hearing);
   const [place] = useState(runningPlace);
   const lab = useMemo(() => director(track.structure ?? noStructure, track.duration, hear), [track, hear]);
   const other = useMemo(() => mix?.other.structure && timeline(mix.other.structure, mix.other.duration), [mix]);
+  const [art, setArt] = useState<HTMLImageElement | null>(null);
+  useEffect(() => (cover ? loadCover(cover, setArt) : undefined), [cover]);
   const redraw = useRef(() => {});
 
   useDOMImperativeHandle(
@@ -56,47 +60,22 @@ export default function VisualStage({ ref, visualiser: chosen, track, mix, playi
   );
 
   const paint = useEffectEvent((scene: Scene<Record<string, number>>, dt: number) => {
-    const frame = lab.frame(Math.max(0, place.now()), playing ? dt : 0, ear);
+    const frame = lab.frame(Math.max(0, place.now()), playing ? dt : 0, ear, cover ? art : null);
     scene.draw(mix && other ? withMix(frame, mix.state, other) : frame, values);
     return playing;
   });
 
-  // The scene: made again when the visualiser changes, on a fresh canvas (a canvas keeps the kind of context it first gave).
+  // The scene: made again when the visualiser changes.
   useEffect(() => {
-    const element = canvas.current;
-    if (!element) return;
-    const scene = visualiser.create(element);
-    let last = performance.now();
-    let frameId = 0;
-    const draw = () => {
-      const now = performance.now();
-      const dt = Math.min(0.1, (now - last) / 1000);
-      last = now;
-      if (paint(scene, dt)) frameId = requestAnimationFrame(draw);
-    };
-    const start = () => {
-      cancelAnimationFrame(frameId);
-      last = performance.now();
-      draw();
-    };
-    const fit = () => {
-      const ratio = Math.min(2, window.devicePixelRatio || 1);
-      element.width = Math.round(window.innerWidth * ratio);
-      element.height = Math.round(window.innerHeight * ratio);
-      scene.resize(element.width, element.height);
-      start();
-    };
-    fit();
-    window.addEventListener("resize", fit);
-    redraw.current = start;
+    if (!stage.current) return;
+    const show = perform(stage.current, visualiser, (scene, dt) => paint(scene, dt));
+    redraw.current = show.redraw;
     return () => {
-      window.removeEventListener("resize", fit);
-      cancelAnimationFrame(frameId);
       redraw.current = () => {};
-      scene.dispose?.();
+      show.close();
     };
   }, [visualiser]);
-  useEffect(() => redraw.current(), [playing, lab]);
+  useEffect(() => redraw.current(), [playing, lab, art]);
 
-  return <canvas key={visualiser.id} ref={canvas} style={{ position: "fixed", inset: 0, width: "100vw", height: "100vh", background: "#000" }} />;
+  return <div ref={stage} style={{ position: "fixed", inset: 0, background: "#000" }} />;
 }

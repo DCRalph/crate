@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { AppState } from "react-native";
 
 import { cuesOf } from "~/lib/automix/cues";
@@ -8,8 +8,11 @@ import { visualisers } from "~/lib/visualisers";
 import { useWhileOpen } from "@/components/use-while-open";
 import type { VisualFeed } from "@/components/visual-stage.dom";
 import { useTRPC, type Track } from "@/lib/api";
+import { toBase64 } from "@/lib/format";
+import { coverSource } from "@/lib/media";
 import { look, useMix } from "@/lib/mixer";
 import { hearDecks, positionNow, usePlayer } from "@/lib/player";
+import { useActiveServer } from "@/lib/servers";
 import { useSettings } from "@/lib/settings";
 
 /** The visualiser chosen, and the way to the next one along, either way. */
@@ -22,6 +25,26 @@ export function useVisualiser() {
 
 /** How fast the current track plays: not quite its own speed around a mix. */
 const speedNow = () => look()?.[useMix.getState().live].speed ?? 1;
+
+/** A track's cover as a data URL, small: the stage can't ask the server for it. */
+function useCoverData({ albumId }: Track) {
+  const server = useActiveServer();
+  return (
+    useQuery({
+      queryKey: ["cover for visual", server?.id, albumId],
+      queryFn: async () => {
+        const { uri, headers } = coverSource(server!, "album", albumId, 160);
+        const response = await fetch(uri, { headers });
+        if (!response.ok) throw new Error(`No cover: ${response.status}`);
+        return `data:${response.headers.get("content-type") ?? "image/jpeg"};base64,${toBase64(new Uint8Array(await response.arrayBuffer()))}`;
+      },
+      enabled: server !== null,
+      staleTime: Infinity,
+      // The last track's stays up until this one's is in.
+      placeholderData: keepPreviousData,
+    }).data ?? null
+  );
+}
 
 /**
  * What Now playing's Visual shows of `track`: `stage` is for the stage it is
@@ -48,6 +71,7 @@ export function useVisual(track: Track) {
     [isMixing, mix, partner, partnerStructure],
   );
   const cues = useMemo(() => (mix ? cuesOf(mix.plan) : []), [mix]);
+  const cover = useCoverData(track);
   const [moves, setMoves] = useState<MoveAhead[]>([]);
   const stage = useRef<VisualFeed>(null);
 
@@ -81,7 +105,7 @@ export function useVisual(track: Track) {
   );
 
   return {
-    stage: { ref: stage, visualiser, track: onStage, mix: mixing, playing },
+    stage: { ref: stage, visualiser, track: onStage, mix: mixing, cover, playing },
     moves: mix && moves.length ? { moves, titles: { out: mix.from.title, into: mix.to.title } } : null,
   };
 }

@@ -102,7 +102,7 @@ React Native comes from `react-native-tvos` for all of them; on a phone it is Re
 - `modules/halo` and `src/lib/halo.ts` what covers are lit with: the native side blurs a cover out past its edges into one small picture and finds its strongest colour, once, so that nothing is blurred while a page scrolls.
 - `modules/keys` and `src/lib/keys.ts` a keyboard: the native side has the menus and says which key it was, JavaScript does what it is for. `plugins/with-keys.js` joins it to the app delegate.
 - `modules/car` and `src/lib/car.ts` CarPlay: the native side builds the templates, JavaScript fills them and plays what is chosen.
-- `patches/` a fix to expo-audio, which added another set of play/pause handlers each track, so a car's Play key toggled several times a press; and one to react-native-screens, which swapped what is on the bar all at once, so that a playlist's name arrives the way the system animates it.
+- `patches/` a fix to expo-audio, which added another set of play/pause handlers each track, so a car's Play key toggled several times a press; and one to react-native-screens, which swapped what is on the bar all at once, so that a playlist's name arrives the way the system animates it. The one to expo-gl has it build for tvOS, and only there, without its camera; and has it stop drawing once the app is away rather than as it goes, or JavaScript, and the queue with it, could hang until the app was back.
 - `plugins/with-scene-lifecycle.js` goes when the app moves to Expo SDK 58.
 
 For the TV:
@@ -110,5 +110,6 @@ For the TV:
 - `tv/` its pages (expo-router), in place of `app/`. `tv/_layout.tsx` lays all of it out in 1200 by 675 points and draws it 1.6 times bigger, so that an iPad's parts are the right size from a sofa.
 - `*.tv.ts` and `*.tv.tsx` are taken instead of the file of the same name on a TV (`metro.config.js`): track lists, waveforms, text fields and pages are other parts there. `src/components/tv/` has what only a TV has.
 - `src/components/press.tsx` anything that can be pressed. On a TV it is what the remote moves between, framed in ivory while the remote is on it. A `TVFocusGuideView` round a row lets the remote find it from further along; on a phone it is a plain view.
-- `src/lib/canvas.ts` a TV has no web view, so the visualisers and Mix's waveforms, the website's own canvas code, are drawn on this stand-in for a `<canvas>` over Skia. `../src/lib/visualisers/shader.ts` is where a shader runs on WebGL or on it. Only the TV app has Skia in it (`react-native.config.js`).
+- `src/components/tv/lit.tsx` a TV has no web view, so the visualisers draw through Expo's GL, which is the website's WebGL 2 but for a few extensions: `../src/lib/visualisers/studio.ts` is the same on both. It starts at an HD screen's worth of pixels and gives up some of them if the TV can't keep up. A simulator draws GL in software, so a scene takes seconds to appear there.
+- `src/lib/canvas.ts` what is drawn with a canvas's 2D context (Phrase, and Mix's waveforms) goes on this stand-in for a `<canvas>` over Skia. Only the TV app has Skia and Expo's GL in it (`react-native.config.js`, and the patch above).
 - `modules/sharpness` text, icons and borders drawn with the pixels they are seen at, not stretched to them.
