@@ -1,5 +1,4 @@
 import { useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { PanResponder, Platform, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 
 import { phraseLights } from "~/lib/automix/countdown";
@@ -9,8 +8,9 @@ import { scale, type LaneColours } from "~/lib/automix/lanes";
 import type { Channel } from "~/lib/automix/moves";
 import LanesStage, { type LanesFeed, type StageLane } from "@/components/lanes-stage.dom";
 import { Cover, Plate } from "@/components/ui";
+import { useFineWaveform, useStructure, useWaveform } from "@/components/use-analysis";
 import { useWhileOpen } from "@/components/use-while-open";
-import { useTRPC, type Track } from "@/lib/api";
+import type { Track } from "@/lib/api";
 import { formatDuration } from "@/lib/format";
 import { canMix, handBack, holdKnob, look, useMix, type DeckLook } from "@/lib/mixer";
 import { positionNow, usePlayer } from "@/lib/player";
@@ -19,12 +19,9 @@ import { deck, font, glass, ink, label, lamp, usePalette } from "@/lib/theme";
 
 /** What a deck's lane is drawn from. The fine waveform takes the server a second or two, and the coarse one stands in until then. */
 function useLane(track: Track | undefined) {
-  const trpc = useTRPC();
-  const input = { trackId: track?.id ?? 0 };
-  const options = { enabled: track !== undefined, staleTime: Infinity };
-  const structure = useQuery(trpc.library.structure.queryOptions(input, options)).data ?? null;
-  const coarse = useQuery(trpc.library.waveform.queryOptions(input, options)).data ?? null;
-  const fine = useQuery(trpc.library.waveformDetail.queryOptions(input, { ...options, retry: false })).data ?? null;
+  const structure = useStructure(track?.id);
+  const coarse = useWaveform(track?.id);
+  const fine = useFineWaveform(track?.id);
   const duration = track?.duration;
   return useMemo(() => (duration === undefined ? null : { duration, structure, coarse, fine }), [duration, structure, coarse, fine]);
 }

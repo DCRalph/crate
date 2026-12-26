@@ -26,7 +26,7 @@ const sourceNames = { apple: "Apple Music", deezer: "Deezer" } as const;
 /** A release date as a catalogue gives it: "2023-06-09" as a date, a bare year as it is. */
 const released = (date: string) => (/^\d{4}-\d{2}-\d{2}$/.test(date) ? formatDate(new Date(`${date}T00:00:00`)) : date);
 
-/** ReplayGain as tagged: "-6.20 dB, peak 0.988". */
+/** ReplayGain: "-6.20 dB, peak 0.988". */
 const gain = (db: number | null, peak: number | null) =>
   db === null ? null : `${db > 0 ? "+" : ""}${db.toFixed(2)} dB${peak === null ? "" : `, peak ${peak.toFixed(3)}`}`;
 

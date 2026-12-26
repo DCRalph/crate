@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Pressable, StyleSheet, TVFocusGuideView, useTVEventHandler, View } from "react-native";
 
-import { useTRPC } from "@/lib/api";
 import { deck } from "@/lib/theme";
 import { Bars, pitch } from "./bars";
+import { useWaveform } from "./use-analysis";
 import type { Waveform as Phone } from "./waveform";
 
 /** How far one press goes, in seconds, and how often a key held down goes that far again. */
@@ -20,14 +19,12 @@ const settleMs = 450;
  * Without `onSeek` it is only to be read, and the remote passes it by.
  */
 export function Waveform({ trackId, position, duration, color, lit = color, onSeek, height = 40 }: Parameters<typeof Phone>[0]) {
-  const trpc = useTRPC();
-  const waveform = useQuery(trpc.library.waveform.queryOptions({ trackId: trackId ?? 0 }, { enabled: trackId !== undefined, staleTime: Infinity, retry: false }));
+  const peaks = useWaveform(trackId);
   const [width, setWidth] = useState(0);
   const [isFocused, setFocused] = useState(false);
   /** Where it is being moved to, in seconds, until the music has gone there. */
   const [target, setTarget] = useState<number | null>(null);
   const held = useRef<ReturnType<typeof setInterval>>(undefined);
-  const peaks = trackId === undefined ? undefined : waveform.data;
   const count = Math.max(1, Math.floor(width / pitch));
   const at = target ?? position;
   const played = duration ? Math.min(at / duration, 1) : 0;

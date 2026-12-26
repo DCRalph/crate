@@ -1,6 +1,7 @@
 import { Directory, File, Paths } from "expo-file-system";
 import { create } from "zustand";
 
+import { analysisFiles, askAgain, gatherAnalysis, readAnalysis, readFineWaveform } from "./analysis";
 import { clientFor, type Track } from "./api";
 import { arrivesAs, fetchSealed, sentAs } from "./media";
 import { useNetwork } from "./network";
@@ -18,6 +19,9 @@ import { useSettings, type Quality } from "./settings";
 // A track keeps what it arrived as (`sent`). When the quality in Settings
 // changes, `refresh` fetches every track that would come out different now;
 // each one here plays until its new copy has arrived and taken its place.
+//
+// What the server's analysis knows of each track comes too (`analysis.ts`), so
+// that Automix mixes them with no connection.
 
 type Download = {
   track: Track;
@@ -82,6 +86,13 @@ export function downloadOf(serverId: string, trackId: number) {
   return entry?.state === "downloaded" ? { sealed: sealedFile(serverId, trackId), sent: arrivedAs(entry), suffix: entry.suffix } : null;
 }
 
+/** A downloaded track's details as the server last gave them: its gain and key may have been worked out since it was queued. */
+export const latestOf = (serverId: string, track: Track) => useDownloads.getState().shelves[serverId]?.tracks[track.id]?.track ?? track;
+
+/** What a mix of a downloaded track is planned from, and its fine waveform. Null when they aren't on the phone. */
+export const analysisOf = (serverId: string, trackId: number) => readAnalysis(shelfDirectory(serverId), trackId);
+export const fineWaveformOf = (serverId: string, trackId: number) => readFineWaveform(shelfDirectory(serverId), trackId);
+
 const index = () => new File(Paths.document, "downloads.json");
 const write = (shelves: Downloads["shelves"]) => {
   const file = index();
@@ -107,12 +118,13 @@ function wanted(serverId: string, tracks: Shelf["tracks"], playlists: Shelf["pla
   const kept: Shelf["tracks"] = {};
   for (const entry of Object.values(tracks)) {
     if (ids.has(entry.track.id)) kept[entry.track.id] = entry;
-    else for (const file of [sealedFile(serverId, entry.track.id), replacementFile(serverId, entry.track.id)]) if (file.exists) file.delete();
+    else for (const file of [sealedFile(serverId, entry.track.id), replacementFile(serverId, entry.track.id), ...analysisFiles(shelfDirectory(serverId), entry.track.id)]) if (file.exists) file.delete();
   }
   return kept;
 }
 
 let arriving = 0;
+let gathering = false;
 const allowed = () => useSettings.getState().downloadOver === "any" || !useNetwork.getState().mobileData;
 
 export const useDownloads = create<Downloads>()((set, get) => {
@@ -126,10 +138,28 @@ export const useDownloads = create<Downloads>()((set, get) => {
     write(shelves);
   };
 
+  /** Fetches the analysis of every track that is here or on its way and hasn't got it, until a round of the servers brings nothing new. */
+  const gather = async () => {
+    if (gathering) return;
+    gathering = true;
+    try {
+      for (let hasNew = true; hasNew; ) {
+        hasNew = false;
+        for (const server of useServers.getState().servers) {
+          const wanted = () => Object.values(get().shelves[server.id]?.tracks ?? {}).map((entry) => entry.track.id);
+          if (wanted().length && (await gatherAnalysis(server, shelfDirectory(server.id), wanted, allowed))) hasNew = true;
+        }
+      }
+    } finally {
+      gathering = false;
+    }
+  };
+
   /** Starts as many waiting tracks as there is room for, on a connection downloads may use. Runs again each time one finishes. */
   const pump = () => {
     set({ held: !allowed() });
     if (!allowed()) return;
+    void gather();
     const quality = useSettings.getState().downloadQuality;
     for (const server of useServers.getState().servers) {
       for (const entry of Object.values(get().shelves[server.id]?.tracks ?? {})) {
@@ -217,6 +247,8 @@ export const useDownloads = create<Downloads>()((set, get) => {
       write(shelves);
     },
     sync: async () => {
+      askAgain();
+      pump();
       if (!useSettings.getState().syncDownloads || !allowed()) return;
       for (const server of useServers.getState().servers) {
         for (const { id } of Object.values(get().shelves[server.id]?.playlists ?? {})) {

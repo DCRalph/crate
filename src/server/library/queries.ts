@@ -29,6 +29,7 @@ import { audienceResolver, canListen, type AudienceResolver } from "~/server/pla
 import type { Heard } from "./analysis/quality";
 import type { Sound } from "./sonic";
 import { trackBpm } from "./track-bpm";
+import { albumGain, albumPeak, trackGain, trackPeak } from "./track-gain";
 import { trackKey } from "./track-key";
 import { songsOf, type SongRow } from "./versions";
 
@@ -69,10 +70,10 @@ const trackColumns = {
   genre: track.genre,
   duration: track.duration,
   bitRate: track.bitRate,
-  trackGain: track.trackGain,
-  albumGain: track.albumGain,
-  trackPeak: track.trackPeak,
-  albumPeak: track.albumPeak,
+  trackGain,
+  albumGain,
+  trackPeak,
+  albumPeak,
   bpm: trackBpm,
   /** The key as a Camelot code. */
   key: trackKey,

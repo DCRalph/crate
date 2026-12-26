@@ -5,13 +5,14 @@ import { AppState } from "react-native";
 import { cuesOf } from "~/lib/automix/cues";
 import { comingUp, type MoveAhead } from "~/lib/automix/moment";
 import { visualisers } from "~/lib/visualisers";
+import { useStructure } from "@/components/use-analysis";
 import { useWhileOpen } from "@/components/use-while-open";
 import type { VisualFeed } from "@/components/visual-stage.dom";
-import { useTRPC, type Track } from "@/lib/api";
+import type { Track } from "@/lib/api";
 import { toBase64 } from "@/lib/format";
 import { coverSource } from "@/lib/media";
 import { look, useMix } from "@/lib/mixer";
-import { hearDecks, positionNow, usePlayer } from "@/lib/player";
+import { hearDecks, levelNow, positionNow, usePlayer } from "@/lib/player";
 import { useActiveServer } from "@/lib/servers";
 import { useSettings } from "@/lib/settings";
 
@@ -53,7 +54,6 @@ function useCoverData({ albumId }: Track) {
  * next, as one nears.
  */
 export function useVisual(track: Track) {
-  const trpc = useTRPC();
   const visualiser = useSettings((state) => state.visualiser);
   const automix = useSettings((state) => state.automix);
   const playing = usePlayer((state) => state.playing && !state.loading);
@@ -61,8 +61,8 @@ export function useVisual(track: Track) {
   const isLinked = usePlayer((state) => state.link !== null);
   const mix = useMix((state) => state.mix);
   const partner = mix && (mix.swapped ? mix.from : mix.to);
-  const structure = useQuery(trpc.library.structure.queryOptions({ trackId: track.id }, { staleTime: Infinity })).data ?? null;
-  const partnerStructure = useQuery(trpc.library.structure.queryOptions({ trackId: partner?.id ?? 0 }, { enabled: partner !== null, staleTime: Infinity })).data ?? null;
+  const structure = useStructure(track.id);
+  const partnerStructure = useStructure(partner?.id);
   const onStage = useMemo(() => ({ structure, duration: track.duration }), [structure, track.duration]);
   // The desk can be a moment behind the track that is playing.
   const isMixing = mix !== null && (mix.swapped ? mix.to : mix.from).id === track.id;
@@ -81,7 +81,7 @@ export function useVisual(track: Track) {
     let stop: (() => void) | undefined;
     const set = (state: string) => {
       stop?.();
-      stop = state === "active" ? hearDecks((sound, rate) => stage.current?.feed?.(positionNow(), speedNow(), sound, rate, 1 / Math.max(0.05, usePlayer.getState().volume))) : undefined;
+      stop = state === "active" ? hearDecks((sound, rate) => stage.current?.feed?.(positionNow(), speedNow(), sound, rate, 1 / Math.max(0.05, levelNow()))) : undefined;
     };
     set(AppState.currentState);
     const listener = AppState.addEventListener("change", set);

@@ -12,6 +12,7 @@ import type { Camelot } from "~/lib/musical-key";
 import type { Structure } from "~/lib/structure";
 import { runKeeper, traceRates, type Codec, type Kept } from "./analysis/encoder-trace";
 import { keyMeter } from "./analysis/key";
+import { levelMeter, levelOutput, type Level } from "./analysis/level";
 import { listen, modelReach, modelSampleRate } from "./analysis/music-model";
 import { qualityMeter, type Heard } from "./analysis/quality";
 import { downsample, loudnessMeter, thumbBuckets, toPeaks, waveformSampleRate, waveformSlices } from "./peaks";
@@ -35,13 +36,16 @@ const unheard = (reach: Reach) =>
 /** Whether a drawn waveform lacks its quality, or has one from before encoders' marks were looked for (`Heard.traces`). */
 const unmeasured = sql`${trackWaveform.quality}->'traces' is null`;
 
+/** Whether a drawn waveform is from before loudness was measured. */
+const unlevelled = isNull(trackWaveform.loudness);
+
 /** Whether a drawn waveform lacks its key, and the file doesn't say what that is. */
 const unkeyed = and(isNull(trackWaveform.key), isNull(track.tagKey));
 
 /**
  * Whether a track (joined to its waveform, if any) still has to be analysed:
  * never drawn, drawn of an older file, failed, drawn at another detail, or
- * drawn before its quality or its key was measured or an encoder's marks were
+ * drawn before its quality, its loudness or its key was measured or an encoder's marks were
  * looked for. With the music model (`reach`), one it hasn't listened to as well.
  */
 export const unanalysed = (reach: Reach) =>
@@ -51,6 +55,7 @@ export const unanalysed = (reach: Reach) =>
     ne(trackWaveform.mtimeMs, track.mtimeMs),
     sql`length(${trackWaveform.peaks}) <> ${storedLength}`,
     unmeasured,
+    unlevelled,
     unkeyed,
     unheard(reach),
   );
@@ -76,15 +81,15 @@ const readers = 4;
 /** How long a decode may go without any audio coming out before it is given up on: a read from a share that stalled. */
 const stallMs = 60_000;
 
-/** What one decode of a file gives: its waveform, its key (null when it holds no notes), what its audio really holds, and with the model, its structure (null when not measured). */
-type Reading = { peaks: Uint8Array; key: Camelot | null; quality: Heard; structure: Structure | null };
+/** What one decode of a file gives: its waveform, its key (null when it holds no notes), how loud it is, what its audio really holds, and with the model, its structure (null when not measured). */
+type Reading = { peaks: Uint8Array; key: Camelot | null; loudness: Level; quality: Heard; structure: Structure | null };
 
 /**
- * Decodes a file once and measures it: its waveform and its key; the first minutes as
+ * Decodes a file once and measures it: its waveform, its key and its loudness; the first minutes as
  * they are, as floats on a second pipe, for what the audio really holds
  * (`qualityMeter`); the same minutes in mono at each of `traceRates`, for the
  * marks of an encoder; and given `modelRate` (the model's sample rate) up to
- * `modelSeconds` at that rate on the last, for the music model. Fails when the
+ * `modelSeconds` at that rate on another, for the music model. Fails when the
  * file can't be opened, ffmpeg stops short of a clean finish, or the read stalls.
  */
 async function readFile(command: string, source: LibrarySource, relPath: string, modelRate: number | null) {
@@ -92,7 +97,7 @@ async function readFile(command: string, source: LibrarySource, relPath: string,
   const qualityOutput = ["-map", "0:a:0", "-t", String(listenSeconds), "-c:a", "pcm_f32le", "-f", "wav", "pipe:3"];
   const traceOutputs = traceRates.flatMap((rate, i) => ["-map", "0:a:0", "-ac", "1", "-ar", String(rate), "-t", String(listenSeconds), "-f", "f32le", `pipe:${4 + i}`]);
   const modelOutput = modelRate ? ["-map", "0:a:0", "-ac", "1", "-ar", String(modelRate), "-t", String(modelSeconds), "-f", "f32le", "pipe:6"] : [];
-  const audio = await new Promise<{ peaks: Uint8Array; key: Camelot | null; quality: Heard; kept: Kept[]; samples: Buffer[] }>((resolve, reject) => {
+  const audio = await new Promise<{ peaks: Uint8Array; key: Camelot | null; loudness: Level; quality: Heard; kept: Kept[]; samples: Buffer[] }>((resolve, reject) => {
     const ffmpeg = spawn(
       command,
       [
@@ -101,12 +106,13 @@ async function readFile(command: string, source: LibrarySource, relPath: string,
         ...qualityOutput,
         ...traceOutputs,
         ...modelOutput,
+        ...levelOutput(7),
       ],
-      { stdio: ["ignore", "pipe", "pipe", "pipe", "pipe", "pipe", "pipe"] },
+      { stdio: ["ignore", "pipe", "pipe", "pipe", "pipe", "pipe", "pipe", "pipe"] },
     );
     const { stdout, stderr } = ffmpeg;
-    const [qualityPipe, tracePipe441, tracePipe48, modelPipe] = ffmpeg.stdio.slice(3);
-    if (!stdout || !stderr || !qualityPipe || !tracePipe441 || !tracePipe48 || !modelPipe) {
+    const [qualityPipe, tracePipe441, tracePipe48, modelPipe, levelPipe] = ffmpeg.stdio.slice(3);
+    if (!stdout || !stderr || !qualityPipe || !tracePipe441 || !tracePipe48 || !modelPipe || !levelPipe) {
       ffmpeg.kill("SIGKILL");
       return reject(new Error("ffmpeg's pipes didn't open."));
     }
@@ -123,6 +129,7 @@ async function readFile(command: string, source: LibrarySource, relPath: string,
     const meter = loudnessMeter();
     const key = keyMeter();
     const quality = qualityMeter();
+    const loudness = levelMeter();
     const samples: Buffer[] = [];
     const keepers = [tracePipe441, tracePipe48].map((pipe) => {
       const keeper = runKeeper();
@@ -149,6 +156,7 @@ async function readFile(command: string, source: LibrarySource, relPath: string,
       waitForAudio();
       samples.push(chunk);
     });
+    levelPipe.on("data", loudness.add);
     stderr.on("data", (chunk: Buffer) => (said = (said + chunk.toString()).slice(0, 2000)));
     ffmpeg.on("error", (error) => {
       clearTimeout(stall);
@@ -159,17 +167,17 @@ async function readFile(command: string, source: LibrarySource, relPath: string,
       if (stalled) return reject(new Error(`No audio came out for ${stallMs / 1000}s, so it was stopped. Is the library reachable?`));
       // An error partway leaves a waveform of part of the track, which would be kept as if it were all of it.
       if (code !== 0) reject(new Error(`ffmpeg exited with ${code ?? "a signal"}. ${said.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "<input>").trim().slice(-300)}`));
-      else if (!meter.windows.length || !quality.heard) reject(new Error("No audio was decoded."));
+      else if (!meter.windows.length || !quality.heard || !loudness.level) reject(new Error("No audio was decoded."));
       else {
         // A 44.1 kHz file is searched as it is; any other, brought to both rates an encoder would have worked at.
         const rates = quality.heard.sampleRate === traceRates[0] ? 1 : traceRates.length;
         const kept = keepers.slice(0, rates).map(({ runs }, i) => ({ sampleRate: traceRates[i]!, runs }));
-        resolve({ peaks: toPeaks(meter.windows), key: key.key(), quality: quality.heard, kept, samples });
+        resolve({ peaks: toPeaks(meter.windows), key: key.key(), loudness: loudness.level, quality: quality.heard, kept, samples });
       }
     });
   });
   const [traces, structure] = await Promise.all([encoderTraces(audio.kept), modelRate ? hear(audio.samples) : null]);
-  return { peaks: audio.peaks, key: audio.key, quality: { ...audio.quality, traces }, structure } satisfies Reading;
+  return { peaks: audio.peaks, key: audio.key, loudness: audio.loudness, quality: { ...audio.quality, traces }, structure } satisfies Reading;
 }
 
 /** Reads a pipe of 32-bit floats, whose chunks can end partway through one. */
@@ -235,6 +243,7 @@ async function draw(command: string, source: LibrarySource, file: FileRow) {
         peaks: Buffer.from(reading.peaks).toString("base64"),
         bpm: reading.structure?.bpm ?? null,
         key: reading.key ?? ("" as const),
+        loudness: reading.loudness,
         quality: reading.quality,
         structure: reading.structure,
         size: file.size,
@@ -242,7 +251,7 @@ async function draw(command: string, source: LibrarySource, file: FileRow) {
         failures: 0,
         failedAt: null,
       }
-    : { peaks: "", bpm: null, key: null, quality: null, structure: null, size: file.size, mtimeMs: file.mtimeMs, failures: 1, failedAt: new Date() };
+    : { peaks: "", bpm: null, key: null, loudness: null, quality: null, structure: null, size: file.size, mtimeMs: file.mtimeMs, failures: 1, failedAt: new Date() };
   const sameFile = sql`${trackWaveform.size} = excluded.size and ${trackWaveform.mtimeMs} = excluded.mtime_ms`;
   await db
     .insert(trackWaveform)
@@ -259,7 +268,7 @@ async function draw(command: string, source: LibrarySource, file: FileRow) {
 /**
  * Draws the waveform of every track in a library that doesn't have one,
  * whose file has changed since it was drawn, or whose waveform was drawn at
- * another level of detail, measuring its key and what its audio really holds as
+ * another level of detail, measuring its key, its loudness and what its audio really holds as
  * it goes, and with the music model its beat grid, tempo and sections (one drawn
  * before any of those could be measured is read again for it). One that failed is tried again by later scans, up
  * to `maxFailures` times, and by every full rescan or analysis (`full`). Run
@@ -291,6 +300,8 @@ export async function drawWaveforms(
           and(sql`length(${trackWaveform.peaks}) <> ${storedLength}`, options.full ? undefined : lt(trackWaveform.failures, maxFailures)),
           // Drawn before its quality was measured, or an encoder's marks were looked for.
           and(unmeasured, sql`length(${trackWaveform.peaks}) = ${storedLength}`),
+          // Drawn before its loudness was measured.
+          and(unlevelled, sql`length(${trackWaveform.peaks}) = ${storedLength}`),
           // Drawn before its key was listened for, and the file doesn't say.
           and(unkeyed, sql`length(${trackWaveform.peaks}) = ${storedLength}`),
           // Drawn before the model was there to listen, or before it could name sections.

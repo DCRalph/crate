@@ -99,7 +99,7 @@ export type Mixer = {
   setAutomix: (on: boolean) => void;
   /** Hears both decks as they are mixed. */
   analyser: AnalyserNode;
-  /** The player's volume, so the analyser can hear past it and the picture doesn't dim with it. */
+  /** How far the current track is turned down, by the player's volume and to even it out, so the analyser can hear past it and the picture doesn't dim with it. */
   setVolume: (volume: number) => void;
 };
 

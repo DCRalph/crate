@@ -6,6 +6,7 @@ import type { NoMix } from "~/lib/automix/desk";
 import { headroom, type Channel } from "~/lib/automix/moves";
 import type { MixPlan, MixTrack } from "~/lib/automix/plan";
 import { clientFor, type Track } from "./api";
+import { analysisOf, latestOf } from "./downloads";
 import { scriptOf, type MixScript } from "./mix-script";
 import type { Server } from "./servers";
 
@@ -204,15 +205,20 @@ export function hurryMix() {
 /** What is left of the last track goes, once the next has taken over: its deck is wanted. The mix is then done. */
 export const endTail = () => native?.hurry();
 
-/** What the planner needs of a track, kept for the tracks last asked about. Null for one the server never analysed. */
+/** What the planner needs of a track, from the phone for a downloaded one, kept for the tracks last asked about. Null for one the server never analysed. */
 const known = new Map<string, Promise<MixTrack | null>>();
-export function mixTrack(server: Server, track: Track) {
+export function mixTrack(server: Server, track: Track): Promise<MixTrack | null> {
+  const { duration } = track;
+  // The queue may be from before the server had worked out the key.
+  const { key: camelot } = latestOf(server.id, track);
+  const saved = analysisOf(server.id, track.id);
+  if (saved) return Promise.resolve({ ...saved, duration, key: camelot });
   const key = `${server.id}:${track.id}`;
   const asked = known.get(key);
   if (asked) return asked;
   const { library } = clientFor(server);
   const input = { trackId: track.id };
-  const answer = Promise.all([library.structure.query(input), library.waveform.query(input)]).then(([structure, peaks]) => (structure && peaks ? { structure, peaks, duration: track.duration, key: track.key } : null));
+  const answer = Promise.all([library.structure.query(input), library.waveform.query(input)]).then(([structure, peaks]) => (structure && peaks ? { structure, peaks, duration, key: camelot } : null));
   known.set(key, answer);
   // Asked again next time: the server was out of reach.
   answer.catch(() => known.delete(key));

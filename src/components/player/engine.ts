@@ -256,7 +256,7 @@ export function usePlayerEngine() {
     (opening.current ??= (async () => {
       const [a, b] = [first.current, second.current];
       const opened = a && b ? await openMixer([a, b]) : null;
-      opened?.setVolume(usePlayer.getState().volume);
+      opened?.setVolume(usePlayer.getState().volume * levels.current[live.current]);
       opened?.setAutomix(usePlayer.getState().automix);
       mixer.current = opened;
       if (!opened) opening.current = null;
@@ -603,7 +603,7 @@ export function usePlayerEngine() {
 
   /** The mixer's analyser, for visualisers to hear both decks. Must first be asked for after a click or key. */
   const listen = () => mixing().then((opened) => opened?.analyser ?? null);
-  useEffect(() => mixer.current?.setVolume(volume), [volume]);
+  useEffect(() => mixer.current?.setVolume(volume * level), [volume, level]);
 
   /** Moves by so many seconds from where the track is now. */
   const seekBy = (seconds: number) => {

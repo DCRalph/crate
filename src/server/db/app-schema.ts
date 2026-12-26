@@ -17,6 +17,7 @@ import {
 import type { Audience } from "~/lib/audience";
 import { librarySourceTypes, type StoredSourceConfig } from "~/lib/library-source";
 import type { Camelot } from "~/lib/musical-key";
+import type { Level } from "~/server/library/analysis/level";
 import type { Heard } from "~/server/library/analysis/quality";
 import type { Structure } from "~/lib/structure";
 import type { SmartRules } from "~/lib/smart-rules";
@@ -163,7 +164,7 @@ export const track = pgTable(
     relPath: text("rel_path").notNull(),
     /** With `size`, how the scanner knows a file hasn't changed. */
     mtimeMs: bigint("mtime_ms", { mode: "number" }).notNull(),
-    // ReplayGain tags, when the file has them: gain in dB, peak as a ratio of full scale.
+    // ReplayGain tags, when the file has them: gain in dB, peak as a ratio of full scale. What was measured goes first (src/server/library/track-gain.ts).
     trackGain: real("track_gain"),
     albumGain: real("album_gain"),
     trackPeak: real("track_peak"),
@@ -224,6 +225,8 @@ export const trackWaveform = pgTable("track_waveform", {
   key: text("key").$type<Camelot | "">(),
   /** What the audio really holds (src/server/library/analysis/quality.ts). Null when it was read before this was measured. */
   quality: jsonb("quality").$type<Heard>(),
+  /** How loud the whole track is (src/server/library/analysis/level.ts). Null when it was read before this was measured. */
+  loudness: jsonb("loudness").$type<Level>(),
   /** The beat grid and sections the music model hears (src/server/library/analysis/music-model.ts). Null when it hasn't listened. */
   structure: jsonb("structure").$type<Structure>(),
 });

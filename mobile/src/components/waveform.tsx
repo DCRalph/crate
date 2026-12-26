@@ -1,9 +1,8 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { PanResponder, View } from "react-native";
 
-import { useTRPC } from "@/lib/api";
 import { Bars, pitch } from "./bars";
+import { useWaveform } from "./use-analysis";
 
 /**
  * A track drawn as its waveform, one colour (or its played part in `lit`): the
@@ -11,14 +10,12 @@ import { Bars, pitch } from "./bars";
  * when the finger lifts. With no waveform to draw it is a plain line.
  */
 export function Waveform({ trackId, position, duration, color, lit = color, onSeek, height = 40 }: { trackId: number | undefined; position: number; duration: number; color: string; lit?: string; onSeek?: (seconds: number) => void; height?: number }) {
-  const trpc = useTRPC();
-  const waveform = useQuery(trpc.library.waveform.queryOptions({ trackId: trackId ?? 0 }, { enabled: trackId !== undefined, staleTime: Infinity, retry: false }));
+  const peaks = useWaveform(trackId);
   const [width, setWidth] = useState(0);
   /** Where the finger is, as a share of the width, while it is down. */
   const [touched, setTouched] = useState<number | null>(null);
   const played = touched ?? (duration ? Math.min(position / duration, 1) : 0);
   const count = Math.max(1, Math.floor(width / pitch));
-  const peaks = trackId === undefined ? undefined : waveform.data;
 
   const responder = useMemo(() => {
     const share = (x: number) => Math.min(1, Math.max(0, x / Math.max(width, 1)));

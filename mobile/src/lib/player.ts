@@ -8,7 +8,7 @@ import { isNextOnAlbum, planMix } from "~/lib/automix/plan";
 import { levelFor } from "~/lib/replay-gain";
 import { shuffled } from "~/lib/shuffle";
 import { clientFor, type Track } from "./api";
-import { downloadOf } from "./downloads";
+import { downloadOf, latestOf } from "./downloads";
 import { toBase64 } from "./format";
 import { coverSource, rankOf, sentAs, streamUrl } from "./media";
 import { armMix, canMix, dropMix, emptyMixer, endTail, heardNow, hurryMix, listen, mixerDecks, mixTrack, onMix, useMix, type Deck, type DeckStatus, type MixEvent } from "./mixer";
@@ -239,6 +239,19 @@ let syncedAt: string | undefined;
 /** An offer the person turned down, so it isn't made again. */
 let dismissedAt: string | undefined;
 
+/** How far a track of the queue is turned down: by the volume, and to even it out. */
+const levelOf = (track: Track) => {
+  const { serverId, volume } = usePlayer.getState();
+  return levelFor(latestOf(serverId ?? "", track), useSettings.getState().normalise) * volume;
+};
+
+/** The same of the current track, for seeing past it: a picture of the sound shouldn't dim as it is turned down. */
+export function levelNow() {
+  const { queue, index } = usePlayer.getState();
+  const track = queue[index];
+  return track ? levelOf(track) : 1;
+}
+
 /**
  * The play queue and what is sounding. It carries on with the screen locked,
  * puts the track on the lock screen, and answers Next and Previous from
@@ -247,7 +260,6 @@ let dismissedAt: string | undefined;
  */
 export const usePlayer = create<Player>()((set, get) => {
   const serverOf = () => useServers.getState().servers.find((server) => server.id === get().serverId) ?? null;
-  const levelOf = (track: Track) => levelFor(track, useSettings.getState().normalise) * get().volume;
   const spare = () => (live === 0 ? 1 : 0);
 
   /** The queue position that follows the current one by itself: the next, or back to the first when repeating all. */
@@ -689,10 +701,26 @@ export const usePlayer = create<Player>()((set, get) => {
     else void prepare();
   };
 
+  /** Puts both decks at the level their tracks should have now: the volume was moved, or how loudness is evened out was changed. */
+  const relevel = () => {
+    stopFading();
+    const { queue, index } = get();
+    const current = queue[index];
+    const next = ready ? queue[ready.index] : undefined;
+    if (decks && current) decks[live].volume = levelOf(current);
+    const { mix } = useMix.getState();
+    if (decks && next) decks[spare()].volume = levelOf(next);
+    // The last track of a mix, on its way out.
+    else if (decks && mix?.swapped) decks[spare()].volume = levelOf(mix.from);
+  };
+
   /** Nothing on. */
   const bare = { queue: [], index: 0, from: null, unshuffled: null, playing: false, loading: false, position: 0, duration: 0, offer: null };
 
-  useSettings.subscribe((now, was) => now.automix !== was.automix && changeDecks());
+  useSettings.subscribe((now, was) => {
+    if (now.automix !== was.automix) changeDecks();
+    if (now.normalise !== was.normalise) relevel();
+  });
 
   return {
     link: null,
@@ -820,16 +848,8 @@ export const usePlayer = create<Player>()((set, get) => {
       edited();
     },
     setVolume: (volume) => {
-      stopFading();
       set({ volume });
-      const { queue, index } = get();
-      const current = queue[index];
-      const next = ready ? queue[ready.index] : undefined;
-      if (decks && current) decks[live].volume = levelOf(current);
-      const { mix } = useMix.getState();
-      if (decks && next) decks[spare()].volume = levelOf(next);
-      // The last track of a mix, on its way out.
-      else if (decks && mix?.swapped) decks[spare()].volume = levelOf(mix.from);
+      relevel();
     },
     setRepeat: (repeat) => {
       set({ repeat });
@@ -877,6 +897,10 @@ export const usePlayer = create<Player>()((set, get) => {
         .catch(() => null);
       // Nothing saved, or the phone moved on while the server was answering: to playing, or to another server.
       if (!saved || get().link || get().playing || useServers.getState().activeId !== server.id) return;
+      // A queue brought back from last time has its tracks as they were then: the server may have measured their gain or key since.
+      const latest = new Map(saved.tracks.map((track) => [track.id, track]));
+      const renewed = (tracks: Track[]) => tracks.map((track) => latest.get(track.id) ?? track);
+      if (get().serverId === server.id) set(({ queue, unshuffled }) => ({ queue: renewed(queue), unshuffled: unshuffled && renewed(unshuffled) }));
       const changedAt = saved.changedAt.toISOString();
       // This phone's own last save, or an offer already turned down.
       if (changedAt === syncedAt || changedAt === dismissedAt) return set({ offer: null });

@@ -67,7 +67,7 @@ export const infoRouter = router({
       /** Path on the server, for admins. */
       path: ctx.scope.isAdmin ? (file?.path ?? null) : null,
       addedAt: found.createdAt,
-      // ReplayGain, when the file is tagged: gain in dB, peak as a ratio of full scale.
+      // ReplayGain, once the track is analysed or when the file is tagged: gain in dB, peak as a ratio of full scale.
       trackGain: found.trackGain,
       trackPeak: found.trackPeak,
       albumGain: found.albumGain,
