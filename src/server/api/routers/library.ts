@@ -33,6 +33,7 @@ import {
   type TrackRow,
 } from "~/server/library/queries";
 import { trackBpm } from "~/server/library/track-bpm";
+import { trackKey } from "~/server/library/track-key";
 import { copiesOf } from "~/server/library/versions";
 import { structureOf, waveformDetail, waveformOf, waveformThumbs } from "~/server/library/waveform";
 import { buildListQuery, listResult, type ListColumnMap } from "~/server/list/build-list-query";
@@ -105,7 +106,7 @@ const trackListColumns = {
   bitRate: { column: track.bitRate, type: "number", sortable: true, filterable: true },
   duration: { column: track.duration, type: "number", sortable: true },
   bpm: { column: trackBpm, type: "number", sortable: true, filterable: true },
-  key: { column: track.tagKey, type: "enum", sortable: true, filterable: true },
+  key: { column: trackKey, type: "enum", sortable: true, filterable: true },
   createdAt: { column: track.createdAt, type: "date", sortable: true, filterable: true },
 } satisfies ListColumnMap;
 

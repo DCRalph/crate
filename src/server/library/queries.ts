@@ -29,6 +29,7 @@ import { audienceResolver, canListen, type AudienceResolver } from "~/server/pla
 import type { Heard } from "./analysis/quality";
 import type { Sound } from "./sonic";
 import { trackBpm } from "./track-bpm";
+import { trackKey } from "./track-key";
 import { songsOf, type SongRow } from "./versions";
 
 // Every read of the library, for both the web API and the Subsonic API. Each
@@ -73,8 +74,8 @@ const trackColumns = {
   trackPeak: track.trackPeak,
   albumPeak: track.albumPeak,
   bpm: trackBpm,
-  /** The key as a Camelot code, from the file's tags or name. */
-  key: track.tagKey,
+  /** The key as a Camelot code. */
+  key: trackKey,
   size: track.size,
   suffix: track.suffix,
   contentType: track.contentType,
@@ -257,7 +258,7 @@ export async function trackDetails(scope: Scope, trackIds: number[]): Promise<Ma
 export async function listSounds(scope: Scope): Promise<Sound[]> {
   const energy = sql<number | null>`(select avg((section->>'energy')::real) from jsonb_path_query(${trackWaveform.structure}, '$.sections[*]') as section)`;
   return db
-    .select({ id: track.id, bpm: trackBpm, key: track.tagKey, energy, genre: track.genre })
+    .select({ id: track.id, bpm: trackBpm, key: trackKey, energy, genre: track.genre })
     .from(track)
     .leftJoin(trackWaveform, analysisOf)
     .where(inScope(track.libraryId, scope));
@@ -789,8 +790,8 @@ export async function listMixes(scope: Scope, trackId: number, limit = 200) {
   const tempoGap = sql`least(abs(${trackBpm} - ${bpm}), abs(${trackBpm} * 2 - ${bpm}), abs(${trackBpm} / 2 - ${bpm}))`;
   const tracks = await listTracks(scope, {
     // A hair over the reach, so a tempo right on its edge isn't lost to `real` rounding.
-    where: and(ne(track.id, seed.id), inArray(track.tagKey, compatibleKeys(key)), lte(tempoGap, bpm * tempoReach + 0.005)),
-    orderBy: [asc(tempoGap), desc(sql`${track.tagKey} = ${key}`), asc(track.id)],
+    where: and(ne(track.id, seed.id), inArray(trackKey, compatibleKeys(key)), lte(tempoGap, bpm * tempoReach + 0.005)),
+    orderBy: [asc(tempoGap), desc(sql`${trackKey} = ${key}`), asc(track.id)],
     limit,
   });
   return { track: seed, tracks };

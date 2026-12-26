@@ -11,36 +11,35 @@ export const waveformSampleRate = 4000;
 /** Samples measured together: 20 ms. */
 const windowSamples = waveformSampleRate / 50;
 
-/**
- * Measures how loud 16-bit mono audio is, window by window, as it arrives in
- * chunks. A chunk can end halfway through a sample; the odd byte waits for the next.
- */
+/** Gives `take` every sample of 16-bit mono audio that arrives in chunks. A chunk can end halfway through a sample; the odd byte waits for the next. */
+export function eachSample(take: (sample: number) => void) {
+  let carry: number | null = null;
+  return (chunk: Uint8Array) => {
+    let at = 0;
+    if (carry !== null && chunk.length) {
+      take(((chunk[0]! << 8) | carry) << 16 >> 16);
+      carry = null;
+      at = 1;
+    }
+    for (; at + 1 < chunk.length; at += 2) take(((chunk[at + 1]! << 8) | chunk[at]!) << 16 >> 16);
+    if (at < chunk.length) carry = chunk[at]!;
+  };
+}
+
+/** Measures how loud 16-bit mono audio is, window by window, as it arrives in chunks. */
 export function loudnessMeter() {
   const windows: number[] = [];
   let sum = 0;
   let counted = 0;
-  let carry: number | null = null;
-
-  const take = (sample: number) => {
-    sum += sample * sample;
-    if (++counted < windowSamples) return;
-    windows.push(Math.sqrt(sum / counted));
-    sum = 0;
-    counted = 0;
-  };
-
   return {
     windows,
-    add(chunk: Uint8Array) {
-      let at = 0;
-      if (carry !== null && chunk.length) {
-        take(((chunk[0]! << 8) | carry) << 16 >> 16);
-        carry = null;
-        at = 1;
-      }
-      for (; at + 1 < chunk.length; at += 2) take(((chunk[at + 1]! << 8) | chunk[at]!) << 16 >> 16);
-      if (at < chunk.length) carry = chunk[at]!;
-    },
+    add: eachSample((sample) => {
+      sum += sample * sample;
+      if (++counted < windowSamples) return;
+      windows.push(Math.sqrt(sum / counted));
+      sum = 0;
+      counted = 0;
+    }),
   };
 }
 

@@ -6,6 +6,7 @@ import { compatibleKeys } from "~/lib/musical-key";
 import type { SmartRules, SmartSort } from "~/lib/smart-rules";
 import { annotation, playEvent, playlistTrack, track } from "~/server/db/app-schema";
 import { trackBpm } from "~/server/library/track-bpm";
+import { trackKey } from "~/server/library/track-key";
 
 // What a smart playlist's rules come to in SQL, on `track`. Kept apart from
 // the writes in smart.ts so it can be checked without a database.
@@ -41,7 +42,7 @@ export function smartWhere(rules: SmartRules, ownerId: string, now = new Date())
   return and(
     bpm?.min !== undefined ? gte(trackBpm, bpm.min - shownAs) : undefined,
     bpm?.max !== undefined ? lte(trackBpm, bpm.max + shownAs) : undefined,
-    key && inArray(track.tagKey, key.kind === "in" ? key.keys : compatibleKeys(key.key)),
+    key && inArray(trackKey, key.kind === "in" ? key.keys : compatibleKeys(key.key)),
     rules.genres && inArray(genreKeyOf, [...new Set(rules.genres.map(genreKey))]),
     year?.min !== undefined ? gte(track.year, year.min) : undefined,
     year?.max !== undefined ? lte(track.year, year.max) : undefined,

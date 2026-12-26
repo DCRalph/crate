@@ -168,7 +168,7 @@ export const track = pgTable(
     albumGain: real("album_gain"),
     trackPeak: real("track_peak"),
     albumPeak: real("album_peak"),
-    /** Tempo and key as the file's tags (or, for the key, its name) give them. The tempo the audio is measured at is in `trackWaveform`. */
+    /** Tempo and key as the file's tags (or, for the key, its name) give them. The tempo and key heard in the audio are in `trackWaveform`. */
     tagBpm: real("tag_bpm"),
     /** A Camelot code, "8A". */
     tagKey: text("tag_key").$type<Camelot>(),
@@ -220,6 +220,8 @@ export const trackWaveform = pgTable("track_waveform", {
   failedAt: timestamp("failed_at"),
   /** The tempo the beat grid model hears: 0 when it hears no beat, null when it hasn't listened (no model when this was measured). */
   bpm: real("bpm"),
+  /** The key heard in the audio (src/server/library/analysis/key.ts): empty when it holds no notes, null when it was read before this was measured. The file's own word for it (`track.tagKey`) goes first. */
+  key: text("key").$type<Camelot | "">(),
   /** What the audio really holds (src/server/library/analysis/quality.ts). Null when it was read before this was measured. */
   quality: jsonb("quality").$type<Heard>(),
   /** The beat grid and sections the music model hears (src/server/library/analysis/music-model.ts). Null when it hasn't listened. */

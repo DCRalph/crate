@@ -8,8 +8,10 @@ import { db } from "~/server/db";
 import { track, trackWaveform } from "~/server/db/app-schema";
 import { ffmpegCommand, findFfmpeg } from "~/server/media/ffmpeg";
 import { getLibrarySource, type LibrarySource } from "~/server/storage";
+import type { Camelot } from "~/lib/musical-key";
 import type { Structure } from "~/lib/structure";
 import { runKeeper, traceRates, type Codec, type Kept } from "./analysis/encoder-trace";
+import { keyMeter } from "./analysis/key";
 import { listen, modelReach, modelSampleRate } from "./analysis/music-model";
 import { qualityMeter, type Heard } from "./analysis/quality";
 import { downsample, loudnessMeter, thumbBuckets, toPeaks, waveformSampleRate, waveformSlices } from "./peaks";
@@ -33,11 +35,14 @@ const unheard = (reach: Reach) =>
 /** Whether a drawn waveform lacks its quality, or has one from before encoders' marks were looked for (`Heard.traces`). */
 const unmeasured = sql`${trackWaveform.quality}->'traces' is null`;
 
+/** Whether a drawn waveform lacks its key, and the file doesn't say what that is. */
+const unkeyed = and(isNull(trackWaveform.key), isNull(track.tagKey));
+
 /**
  * Whether a track (joined to its waveform, if any) still has to be analysed:
  * never drawn, drawn of an older file, failed, drawn at another detail, or
- * drawn before its quality was measured or an encoder's marks were looked
- * for. With the music model (`reach`), one it hasn't listened to as well.
+ * drawn before its quality or its key was measured or an encoder's marks were
+ * looked for. With the music model (`reach`), one it hasn't listened to as well.
  */
 export const unanalysed = (reach: Reach) =>
   or(
@@ -46,6 +51,7 @@ export const unanalysed = (reach: Reach) =>
     ne(trackWaveform.mtimeMs, track.mtimeMs),
     sql`length(${trackWaveform.peaks}) <> ${storedLength}`,
     unmeasured,
+    unkeyed,
     unheard(reach),
   );
 
@@ -70,11 +76,11 @@ const readers = 4;
 /** How long a decode may go without any audio coming out before it is given up on: a read from a share that stalled. */
 const stallMs = 60_000;
 
-/** What one decode of a file gives: its waveform, what its audio really holds, and with the model, its structure (null when not measured). */
-type Reading = { peaks: Uint8Array; quality: Heard; structure: Structure | null };
+/** What one decode of a file gives: its waveform, its key (null when it holds no notes), what its audio really holds, and with the model, its structure (null when not measured). */
+type Reading = { peaks: Uint8Array; key: Camelot | null; quality: Heard; structure: Structure | null };
 
 /**
- * Decodes a file once and measures it: its waveform; the first minutes as
+ * Decodes a file once and measures it: its waveform and its key; the first minutes as
  * they are, as floats on a second pipe, for what the audio really holds
  * (`qualityMeter`); the same minutes in mono at each of `traceRates`, for the
  * marks of an encoder; and given `modelRate` (the model's sample rate) up to
@@ -86,7 +92,7 @@ async function readFile(command: string, source: LibrarySource, relPath: string,
   const qualityOutput = ["-map", "0:a:0", "-t", String(listenSeconds), "-c:a", "pcm_f32le", "-f", "wav", "pipe:3"];
   const traceOutputs = traceRates.flatMap((rate, i) => ["-map", "0:a:0", "-ac", "1", "-ar", String(rate), "-t", String(listenSeconds), "-f", "f32le", `pipe:${4 + i}`]);
   const modelOutput = modelRate ? ["-map", "0:a:0", "-ac", "1", "-ar", String(modelRate), "-t", String(modelSeconds), "-f", "f32le", "pipe:6"] : [];
-  const audio = await new Promise<{ peaks: Uint8Array; quality: Heard; kept: Kept[]; samples: Buffer[] }>((resolve, reject) => {
+  const audio = await new Promise<{ peaks: Uint8Array; key: Camelot | null; quality: Heard; kept: Kept[]; samples: Buffer[] }>((resolve, reject) => {
     const ffmpeg = spawn(
       command,
       [
@@ -115,6 +121,7 @@ async function readFile(command: string, source: LibrarySource, relPath: string,
     };
     waitForAudio();
     const meter = loudnessMeter();
+    const key = keyMeter();
     const quality = qualityMeter();
     const samples: Buffer[] = [];
     const keepers = [tracePipe441, tracePipe48].map((pipe) => {
@@ -132,6 +139,7 @@ async function readFile(command: string, source: LibrarySource, relPath: string,
     stdout.on("data", (chunk: Uint8Array) => {
       waitForAudio();
       meter.add(chunk);
+      key.add(chunk);
     });
     qualityPipe.on("data", (chunk: Buffer) => {
       waitForAudio();
@@ -156,12 +164,12 @@ async function readFile(command: string, source: LibrarySource, relPath: string,
         // A 44.1 kHz file is searched as it is; any other, brought to both rates an encoder would have worked at.
         const rates = quality.heard.sampleRate === traceRates[0] ? 1 : traceRates.length;
         const kept = keepers.slice(0, rates).map(({ runs }, i) => ({ sampleRate: traceRates[i]!, runs }));
-        resolve({ peaks: toPeaks(meter.windows), quality: quality.heard, kept, samples });
+        resolve({ peaks: toPeaks(meter.windows), key: key.key(), quality: quality.heard, kept, samples });
       }
     });
   });
   const [traces, structure] = await Promise.all([encoderTraces(audio.kept), modelRate ? hear(audio.samples) : null]);
-  return { peaks: audio.peaks, quality: { ...audio.quality, traces }, structure } satisfies Reading;
+  return { peaks: audio.peaks, key: audio.key, quality: { ...audio.quality, traces }, structure } satisfies Reading;
 }
 
 /** Reads a pipe of 32-bit floats, whose chunks can end partway through one. */
@@ -226,6 +234,7 @@ async function draw(command: string, source: LibrarySource, file: FileRow) {
     ? {
         peaks: Buffer.from(reading.peaks).toString("base64"),
         bpm: reading.structure?.bpm ?? null,
+        key: reading.key ?? ("" as const),
         quality: reading.quality,
         structure: reading.structure,
         size: file.size,
@@ -233,7 +242,7 @@ async function draw(command: string, source: LibrarySource, file: FileRow) {
         failures: 0,
         failedAt: null,
       }
-    : { peaks: "", bpm: null, quality: null, structure: null, size: file.size, mtimeMs: file.mtimeMs, failures: 1, failedAt: new Date() };
+    : { peaks: "", bpm: null, key: null, quality: null, structure: null, size: file.size, mtimeMs: file.mtimeMs, failures: 1, failedAt: new Date() };
   const sameFile = sql`${trackWaveform.size} = excluded.size and ${trackWaveform.mtimeMs} = excluded.mtime_ms`;
   await db
     .insert(trackWaveform)
@@ -250,8 +259,8 @@ async function draw(command: string, source: LibrarySource, file: FileRow) {
 /**
  * Draws the waveform of every track in a library that doesn't have one,
  * whose file has changed since it was drawn, or whose waveform was drawn at
- * another level of detail, measuring what its audio really holds as it goes,
- * and with the music model its beat grid, tempo and sections (one drawn
+ * another level of detail, measuring its key and what its audio really holds as
+ * it goes, and with the music model its beat grid, tempo and sections (one drawn
  * before any of those could be measured is read again for it). One that failed is tried again by later scans, up
  * to `maxFailures` times, and by every full rescan or analysis (`full`). Run
  * at the end of a scan, so a track has its waveform from the moment it is
@@ -282,6 +291,8 @@ export async function drawWaveforms(
           and(sql`length(${trackWaveform.peaks}) <> ${storedLength}`, options.full ? undefined : lt(trackWaveform.failures, maxFailures)),
           // Drawn before its quality was measured, or an encoder's marks were looked for.
           and(unmeasured, sql`length(${trackWaveform.peaks}) = ${storedLength}`),
+          // Drawn before its key was listened for, and the file doesn't say.
+          and(unkeyed, sql`length(${trackWaveform.peaks}) = ${storedLength}`),
           // Drawn before the model was there to listen, or before it could name sections.
           reach ? and(unheard(reach), sql`length(${trackWaveform.peaks}) = ${storedLength}`) : undefined,
         ),
