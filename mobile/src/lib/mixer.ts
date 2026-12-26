@@ -204,7 +204,7 @@ export function hurryMix() {
 /** What is left of the last track goes, once the next has taken over: its deck is wanted. The mix is then done. */
 export const endTail = () => native?.hurry();
 
-/** What the planner needs of a track, from the phone for a downloaded one (`analysis.ts`), and kept for the tracks last asked about. Null for one the server never analysed. */
+/** What the planner needs of a track, kept for the tracks last asked about. Null for one the server never analysed. */
 const known = new Map<string, Promise<MixTrack | null>>();
 export function mixTrack(server: Server, track: Track) {
   const key = `${server.id}:${track.id}`;

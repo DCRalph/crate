@@ -6,7 +6,6 @@ import { createTRPCContext } from "@trpc/tanstack-react-query";
 import superjson from "superjson";
 
 import type { AppRouter } from "~/server/api/root";
-import { analysisLink } from "./analysis";
 import { authHeaders, type Server } from "./servers";
 
 /**
@@ -28,8 +27,7 @@ const clients = new Map<string, TRPCClient<AppRouter>>();
 
 /**
  * The client for one server, for code that isn't a screen (the player, the
- * downloads). Screens get the same one through `ServerProvider`. It answers
- * for a downloaded track's analysis itself (`analysis.ts`).
+ * downloads). Screens get the same one through `ServerProvider`.
  */
 export function clientFor(server: Server) {
   const key = `${server.id}:${server.token}`;
@@ -39,7 +37,7 @@ export function clientFor(server: Server) {
     const options = { url: `${server.url}/api/trpc`, transformer: superjson, headers: () => authHeaders(server) };
     client = createTRPCClient<AppRouter>({
       // Listening for news of the decks is a request held open, which nothing else should wait in a batch with.
-      links: [analysisLink(server.id), splitLink({ condition: ({ path }) => path === "decks.listen", true: httpLink(options), false: httpBatchLink(options) })],
+      links: [splitLink({ condition: ({ path }) => path === "decks.listen", true: httpLink(options), false: httpBatchLink(options) })],
     });
     clients.set(key, client);
   }
