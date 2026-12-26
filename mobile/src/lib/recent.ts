@@ -2,10 +2,10 @@ import { Directory, File, Paths } from "expo-file-system";
 import { create } from "zustand";
 
 import type { Track } from "./api";
-import { folderOf } from "./downloads";
 import { fetchSealed, sentAs } from "./media";
 import type { Server } from "./servers";
 import { useSettings, type Quality } from "./settings";
+import { folderOf } from "./shelf";
 
 // The tracks played last, kept for a while so they play again at once and with
 // no connection. Each is sealed for this device, as a download is, and only the

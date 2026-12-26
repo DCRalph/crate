@@ -1,11 +1,14 @@
+import { TRPCClientError } from "@trpc/client";
 import { Directory, File, Paths } from "expo-file-system";
 import { create } from "zustand";
 
+import { analysisFile, saveAnalysis } from "./analysis";
 import { clientFor, type Track } from "./api";
 import { arrivesAs, fetchSealed, sentAs } from "./media";
 import { useNetwork } from "./network";
 import { useServers, type Server } from "./servers";
 import { useSettings, type Quality } from "./settings";
+import { folderOf, sealedDirectory, shelfDirectory } from "./shelf";
 
 // Playlists downloaded to the phone. Every track arrives sealed for this
 // device (`sealed.ts`) and is stored exactly as it arrived, so what is on the
@@ -18,6 +21,9 @@ import { useSettings, type Quality } from "./settings";
 // A track keeps what it arrived as (`sent`). When the quality in Settings
 // changes, `refresh` fetches every track that would come out different now;
 // each one here plays until its new copy has arrived and taken its place.
+//
+// What the server's analysis found in a track is kept beside it (`analysis.ts`),
+// so that Automix mixes with no connection too.
 
 type Download = {
   track: Track;
@@ -29,6 +35,8 @@ type Download = {
   sent?: string;
   /** A copy at the quality now chosen is waiting or on its way, to take this one's place. */
   replacing?: "waiting" | "arriving";
+  /** All of its analysis is here. Missing until then, and on a track downloaded before that was kept. */
+  analysed?: true;
 };
 export type DownloadedPlaylist = { id: number; name: string; coverKey: string; trackIds: number[] };
 type Shelf = { tracks: Record<number, Download>; playlists: Record<number, DownloadedPlaylist> };
@@ -51,20 +59,12 @@ type Downloads = {
   remove: (server: Server, playlistId: number) => void;
   /** Removes everything downloaded from a server, for when the phone is signed out of it. */
   removeAll: (serverId: string) => void;
-  /** Brings every downloaded playlist up to date with its server, when Settings asks for that and the connection is one downloads may use. */
+  /** Carries on with what is still to come, and brings every downloaded playlist up to date with its server, when Settings asks for that and the connection is one downloads may use. */
   sync: () => Promise<void>;
   /** Downloads again, at the quality now chosen, every track from a server that would come out different. */
   refresh: (serverId: string) => void;
 };
 
-/** A folder name for a server, from its id. Not a secret, only something safe to name a folder with. */
-export const folderOf = (serverId: string) => {
-  let hash = 5381;
-  for (const char of serverId) hash = ((hash << 5) + hash + char.charCodeAt(0)) >>> 0;
-  return hash.toString(16);
-};
-const sealedDirectory = () => new Directory(Paths.document, "sealed");
-const shelfDirectory = (serverId: string) => new Directory(sealedDirectory(), folderOf(serverId));
 /** The sealed file for a track, whether or not it has arrived. */
 const sealedFile = (serverId: string, trackId: number) => new File(shelfDirectory(serverId), `${trackId}.crt`);
 /** Where a track's new copy arrives, beside the one it replaces. */
@@ -107,10 +107,25 @@ function wanted(serverId: string, tracks: Shelf["tracks"], playlists: Shelf["pla
   const kept: Shelf["tracks"] = {};
   for (const entry of Object.values(tracks)) {
     if (ids.has(entry.track.id)) kept[entry.track.id] = entry;
-    else for (const file of [sealedFile(serverId, entry.track.id), replacementFile(serverId, entry.track.id)]) if (file.exists) file.delete();
+    else for (const file of [sealedFile, replacementFile, analysisFile].map((of) => of(serverId, entry.track.id))) if (file.exists) file.delete();
   }
   return kept;
 }
+
+/** Keeps what the server's analysis found in a track, and says whether that is all of it. What is here already isn't fetched again: the client answers for it. */
+async function keepAnalysis(server: Server, trackId: number) {
+  const { library } = clientFor(server);
+  const input = { trackId };
+  const [structure, waveform, waveformDetail] = await Promise.all([library.structure.query(input), library.waveform.query(input), library.waveformDetail.query(input)]);
+  saveAnalysis(server.id, trackId, { structure, waveform, waveformDetail });
+  // The fine waveform is null for a long set, and stays so.
+  return structure !== null && waveform !== null;
+}
+
+/** Tracks whose analysis is asked for together, in one request. The server decodes each for its fine waveform. */
+const analysesAtOnce = 4;
+/** How long a track the server hadn't analysed yet is left before it is asked about again. */
+const askAgainMs = 60 * 60 * 1000;
 
 let arriving = 0;
 const allowed = () => useSettings.getState().downloadOver === "any" || !useNetwork.getState().mobileData;
@@ -126,10 +141,42 @@ export const useDownloads = create<Downloads>()((set, get) => {
     write(shelves);
   };
 
+  /** The servers whose tracks' analysis is being fetched, and when each track without it was last asked about. */
+  const analysing = new Set<string>();
+  const askedAt = new Map<string, number>();
+  /** Fetches the analysis of every track on a server's shelf that is here without it, a few at a time, beside the audio. Stops when the server is out of reach, until `pump` next runs. */
+  const analyse = async (server: Server) => {
+    if (analysing.has(server.id)) return;
+    analysing.add(server.id);
+    const keyOf = (trackId: number) => `${server.id}:${trackId}`;
+    const missing = () =>
+      Object.values(get().shelves[server.id]?.tracks ?? {})
+        .filter(({ track, analysed }) => !analysed && Date.now() - (askedAt.get(keyOf(track.id)) ?? 0) > askAgainMs)
+        .slice(0, analysesAtOnce);
+    let isReached = true;
+    for (let next = missing(); next.length && isReached && allowed(); next = missing()) {
+      await Promise.all(
+        next.map(async ({ track }) => {
+          askedAt.set(keyOf(track.id), Date.now());
+          try {
+            if (await keepAnalysis(server, track.id)) mark(server.id, track.id, { analysed: true });
+          } catch (failure) {
+            // Refused, as for a track that is gone, it is left a while like any other. With no answer at all it wasn't asked.
+            if (failure instanceof TRPCClientError && failure.data) return;
+            askedAt.delete(keyOf(track.id));
+            isReached = false;
+          }
+        }),
+      );
+    }
+    analysing.delete(server.id);
+  };
+
   /** Starts as many waiting tracks as there is room for, on a connection downloads may use. Runs again each time one finishes. */
   const pump = () => {
     set({ held: !allowed() });
     if (!allowed()) return;
+    for (const server of useServers.getState().servers) void analyse(server);
     const quality = useSettings.getState().downloadQuality;
     for (const server of useServers.getState().servers) {
       for (const entry of Object.values(get().shelves[server.id]?.tracks ?? {})) {
@@ -217,6 +264,7 @@ export const useDownloads = create<Downloads>()((set, get) => {
       write(shelves);
     },
     sync: async () => {
+      pump();
       if (!useSettings.getState().syncDownloads || !allowed()) return;
       for (const server of useServers.getState().servers) {
         for (const { id } of Object.values(get().shelves[server.id]?.playlists ?? {})) {
