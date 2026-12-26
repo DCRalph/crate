@@ -69,7 +69,7 @@ export function PlaybackView() {
         </SettingRow>
         <SettingRow
           label="Even out volume"
-          detail="Turns louder tracks down so everything plays at a similar level. Per album keeps the quiet and loud tracks of an album as they are."
+          detail="Turns louder tracks down so everything plays at a similar level. Per album keeps the quiet and loud tracks of an album as they are. Tracks without ReplayGain tags are left alone."
         >
           <Choice label="Even out volume" options={normaliseOptions} value={normalise} onChange={setNormalise} />
         </SettingRow>

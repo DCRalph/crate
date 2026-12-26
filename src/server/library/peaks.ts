@@ -43,24 +43,6 @@ export function loudnessMeter() {
   };
 }
 
-/**
- * Reads how loud a track is as a whole, in LUFS, from what ffmpeg's `ebur128`
- * filter prints while it listens: each figure is of everything so far, so the
- * last one is of all of it. Null for silence, and for too little to measure.
- */
-export function lufsReader() {
-  const decoder = new TextDecoder();
-  let said = "";
-  return {
-    add: (chunk: Uint8Array) => void (said = (said + decoder.decode(chunk, { stream: true })).slice(-400)),
-    get lufs() {
-      const last = [...said.matchAll(/lavfi\.r128\.I=(-?\d+(?:\.\d+)?)/g)].at(-1);
-      // The filter's floor: it has heard nothing louder than that.
-      return last && Number(last[1]) > -70 ? Number(last[1]) : null;
-    },
-  };
-}
-
 /** Buckets in a track's small waveform, the one drawn on its row. */
 export const thumbBuckets = 64;
 

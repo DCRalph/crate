@@ -57,7 +57,7 @@ export type Preferences = {
   streamOverDownloads: boolean;
   /** How many of the tracks played last stay on the phone for a while (`recent.ts`). */
   keepPlayed: (typeof keptCounts)[number];
-  /** Evens out loudness, from what the server measured of each track. */
+  /** Evens out loudness from the ReplayGain in the files. */
   normalise: Normalise;
   crossfade: (typeof crossfades)[number];
   /** Mixes each track into the next on the beat, the way a DJ would. Tracks are then fetched whole before they play. */

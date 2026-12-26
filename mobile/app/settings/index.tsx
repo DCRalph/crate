@@ -217,7 +217,7 @@ export default function Settings() {
               <Setting title="Crossfade" note="Off, one track starts as the last one ends, with no gap.">
                 <Choice name="Crossfade" options={crossfadeChoices} value={settings.crossfade} onChange={(crossfade) => settings.change({ crossfade })} />
               </Setting>
-              <Setting title="Even out volume" note="Turns loud tracks down to match the rest. By album, an album keeps its own quiet and loud tracks.">
+              <Setting title="Even out volume" note="Turns loud tracks down to match the rest, from the ReplayGain in the files. An album keeps its own quiet and loud tracks.">
                 <Choice name="Even out volume" options={normaliseChoices} value={settings.normalise} onChange={(normalise) => settings.change({ normalise })} />
               </Setting>
               <Setting title="Now playing" note="Detailed has the queue, Minimal only the cover and the keys. Visual moves with the music, and Mix shows both decks and the mixer.">

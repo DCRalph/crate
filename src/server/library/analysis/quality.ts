@@ -16,12 +16,8 @@ import { Fft, periodicHann } from "./fft";
  * the frequency in Hz it is cut off at, or null when it reaches the top, and
  * the encoders whose marks are in it (`findTraces`), a lossy file's own among
  * them. `traces` is missing when they haven't been looked for.
- *
- * `loudness` is how loud all of it is, in LUFS (EBU R128), which volume is
- * evened out from (track-gain.ts). Missing when it hasn't been measured, and
- * null when there was nothing to measure.
  */
-export type Heard = { sampleRate: number; channels: number; bits: number; cutoff: number | null; traces?: Codec[]; loudness?: number | null };
+export type Heard = { sampleRate: number; channels: number; bits: number; cutoff: number | null; traces?: Codec[] };
 
 /** Samples each spectrum is taken over. At 44.1 kHz a bin is 11 Hz wide. */
 const fftSize = 4096;

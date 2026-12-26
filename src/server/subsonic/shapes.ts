@@ -36,10 +36,10 @@ const toGenres = (genre: string | null) => (genre ? [{ name: genre }] : []);
 /** The bit depth to show for a file whose samples use `bits`: 16 or 24. None for lossy files, which are heard as 32, or silence. */
 const toBitDepth = (bits = 0) => (bits > 0 && bits <= 24 ? (bits <= 16 ? 16 : 24) : undefined);
 
-/** OpenSubsonic's `replayGain` for a song, or undefined when it hasn't been measured and the file has no ReplayGain tags. */
+/** OpenSubsonic's `replayGain` for a song, or undefined when the file has no ReplayGain tags. */
 function toReplayGain({ trackGain, albumGain, trackPeak, albumPeak }: TrackRow) {
-  const known = { trackGain, albumGain, trackPeak, albumPeak };
-  return Object.values(known).some((value) => value !== null) ? known : undefined;
+  const tags = { trackGain, albumGain, trackPeak, albumPeak };
+  return Object.values(tags).some((value) => value !== null) ? tags : undefined;
 }
 
 /** What the caller's bitrate cap turns a song into when a client asks for no format, so one that saves the stream names the file rightly. */

@@ -67,7 +67,7 @@ export const infoRouter = router({
       /** Path on the server, for admins. */
       path: ctx.scope.isAdmin ? (file?.path ?? null) : null,
       addedAt: found.createdAt,
-      // Gains in dB, as measured or else as the file is tagged (track-gain.ts). Peaks, a ratio of full scale, are only ever the tag's.
+      // ReplayGain, when the file is tagged: gain in dB, peak as a ratio of full scale.
       trackGain: found.trackGain,
       trackPeak: found.trackPeak,
       albumGain: found.albumGain,
@@ -87,7 +87,7 @@ export const infoRouter = router({
     await rejectMatch(input.id);
   }),
 
-  /** Analyses one track again now (`analyseTrack`): its waveform, real quality, loudness and tempo. Takes as long as reading the file does. */
+  /** Analyses one track again now (`analyseTrack`): its waveform, real quality and tempo. Takes as long as reading the file does. */
   analyse: adminProcedure.input(z.object({ id })).mutation(async ({ input }) => {
     const problem = await analyseTrack(input.id);
     if (problem) throw new TRPCError({ code: "PRECONDITION_FAILED", message: problem });
