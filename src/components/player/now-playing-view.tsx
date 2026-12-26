@@ -14,7 +14,7 @@ import { markScrolled, ScrollEdge } from "~/components/shell/scroll-edge";
 import { formatDuration } from "~/lib/format";
 import { cuesOf } from "~/lib/automix/cues";
 import { comingUp, type MoveAhead } from "~/lib/automix/moment";
-import { director, hearing, noStructure, settings, timeline, visualisers, withMix } from "~/lib/visualisers";
+import { director, hearing, loadCover, noStructure, perform, settings, timeline, visualisers, withMix } from "~/lib/visualisers";
 import type { Scene } from "~/lib/visualisers/engine";
 import { cn } from "~/lib/utils";
 import type { WebTrack } from "~/server/api/routers/library";
@@ -538,9 +538,10 @@ function Visual({ track, time, playing, onSeek, onPrevious, bar, position, liste
     () => (mix && partner && partnerStructure ? { ...mix, cues: cuesOf(mix.plan), other: timeline(partnerStructure, partner.duration) } : null),
     [mix, partner, partnerStructure],
   );
+  const [cover, setCover] = useState<HTMLImageElement | null>(null);
+  useEffect(() => loadCover(`/api/cover/track/${track.id}?size=160`, setCover), [track.id]);
   const [moves, setMoves] = useState<MoveAhead[]>([]);
   const stage = useRef<HTMLDivElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
   const analyser = useRef<AnalyserNode | null>(null);
   /** Draws again from now: set by the scene, for a change of track, a seek or a press of play. */
   const redraw = useRef(() => {});
@@ -554,7 +555,7 @@ function Visual({ track, time, playing, onSeek, onPrevious, bar, position, liste
   /** One frame of the scene. False once there is nothing more to draw: paused. */
   const paint = useEffectEvent((scene: Scene<Record<string, number>>, dt: number) => {
     const now = position();
-    const frame = lab.frame(now, playing ? dt : 0, usePlayer.getState().link ? null : analyser.current);
+    const frame = lab.frame(now, playing ? dt : 0, usePlayer.getState().link ? null : analyser.current, cover);
     // The desk can be a moment behind the track that is playing.
     const isMixing = mixing !== null && (mixing.swapped ? mixing.to : mixing.from).id === track.id;
     scene.draw(isMixing ? withMix(frame, mixing, mixing.other) : frame, values);
@@ -563,50 +564,23 @@ function Visual({ track, time, playing, onSeek, onPrevious, bar, position, liste
     return playing;
   });
 
-  // The scene: made again when the visualiser changes, on a fresh canvas (a canvas keeps the kind of context it first gave).
+  // The scene: made again when the visualiser changes.
   useEffect(() => {
-    const element = canvas.current;
-    const box = stage.current;
-    if (!element || !box) return;
-    const scene = visualiser.create(element);
-    let last = performance.now();
-    let frameId = 0;
-    const draw = () => {
-      const now = performance.now();
-      const dt = Math.min(0.1, (now - last) / 1000);
-      last = now;
-      if (paint(scene, dt)) frameId = requestAnimationFrame(draw);
-    };
-    const start = () => {
-      cancelAnimationFrame(frameId);
-      last = performance.now();
-      draw();
-    };
-    const observer = new ResizeObserver(() => {
-      const ratio = Math.min(2, window.devicePixelRatio || 1);
-      element.width = Math.round(box.clientWidth * ratio);
-      element.height = Math.round(box.clientHeight * ratio);
-      scene.resize(element.width, element.height);
-      start();
-    });
-    observer.observe(box);
-    redraw.current = start;
+    if (!stage.current) return;
+    const show = perform(stage.current, visualiser, (scene, dt) => paint(scene, dt));
+    redraw.current = show.redraw;
     return () => {
-      observer.disconnect();
-      cancelAnimationFrame(frameId);
       redraw.current = () => {};
-      scene.dispose?.();
+      show.close();
     };
   }, [visualiser]);
   // While playing the loop keeps itself going; paused, a seek moves the one frame.
   const pausedAt = playing ? null : time;
-  useEffect(() => redraw.current(), [playing, lab, pausedAt]);
+  useEffect(() => redraw.current(), [playing, lab, pausedAt, cover]);
 
   return (
     <>
-      <div ref={stage} aria-hidden className="absolute inset-0 -z-10 bg-black">
-        <canvas key={visualiser.id} ref={canvas} className="absolute inset-0 size-full" />
-      </div>
+      <div ref={stage} aria-hidden className="absolute inset-0 -z-10 bg-black" />
       <div className={controls}>{bar}</div>
       <span className="flex-1" />
       {/* Stays when the keys step back: it is part of what is being watched. */}

@@ -11,7 +11,7 @@ import { Slider } from "~/components/ui/slider";
 import type { Structure } from "~/lib/structure";
 import { demoDuration, demoStructure, renderDemo } from "~/lib/visualisers/demo-track";
 import { css, palettes, type Scene } from "~/lib/visualisers/engine";
-import { director, settings, visualisers } from "~/lib/visualisers";
+import { director, loadCover, perform, settings, visualisers } from "~/lib/visualisers";
 import { cn } from "~/lib/utils";
 import { useTRPC } from "~/trpc/react";
 
@@ -36,6 +36,9 @@ export function VisualiserLab() {
   const [search, setSearch] = useState("");
   const [playing, setPlaying] = useState(false);
   const [demoUrl, setDemoUrl] = useState<string | null>(null);
+  const [cover, setCover] = useState<HTMLImageElement | null>(null);
+  // The demo has none, and its address finds none.
+  useEffect(() => loadCover(`/api/cover/track/${source.id}?size=160`, setCover), [source.id]);
 
   const trackStructure = useQuery({
     ...trpc.library.structure.queryOptions({ trackId: typeof source.id === "number" ? source.id : 0 }),
@@ -46,7 +49,6 @@ export function VisualiserLab() {
 
   const audio = useRef<HTMLAudioElement>(null);
   const stage = useRef<HTMLDivElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
   /** Where the playhead is in the structure, written each frame without a render. */
   const readout = useRef<HTMLParagraphElement>(null);
   const graph = useRef<{ context: AudioContext; analyser: AnalyserNode } | null>(null);
@@ -70,51 +72,23 @@ export function VisualiserLab() {
   const paint = useEffectEvent((scene: Scene<Record<string, number>>, dt: number) => {
     const player = audio.current;
     if (!lab || !player) return false;
-    const frame = lab.frame(player.currentTime, player.paused ? 0 : dt, graph.current?.analyser ?? null);
+    const frame = lab.frame(player.currentTime, player.paused ? 0 : dt, graph.current?.analyser ?? null, cover);
     scene.draw(frame, values[chosen]!);
     if (readout.current) readout.current.textContent = `${frame.section?.type ?? "no section"} · bar ${frame.bar + 1}.${frame.barBeat + 1} · energy ${frame.energy.toFixed(2)}`;
     return !player.paused;
   });
 
-  // The scene: made again when the visualiser changes, on a fresh canvas (a canvas keeps the kind of context it first gave).
+  // The scene: made again when the visualiser changes. Nothing loops while paused: one frame shows where it is.
   useEffect(() => {
-    const element = canvas.current;
-    const box = stage.current;
-    if (!element || !box) return;
-    const scene = visualiser.create(element);
-    let last = performance.now();
-    let frameId = 0;
-    const draw = () => {
-      const now = performance.now();
-      const dt = Math.min(0.1, (now - last) / 1000);
-      last = now;
-      // Nothing loops while paused: one frame shows where it is.
-      if (paint(scene, dt)) frameId = requestAnimationFrame(draw);
-    };
-    const resize = () => {
-      const ratio = Math.min(2, window.devicePixelRatio || 1);
-      element.width = Math.round(box.clientWidth * ratio);
-      element.height = Math.round(box.clientHeight * ratio);
-      scene.resize(element.width, element.height);
-      cancelAnimationFrame(frameId);
-      draw();
-    };
-    const observer = new ResizeObserver(resize);
-    observer.observe(box);
+    if (!stage.current) return;
+    const show = perform(stage.current, visualiser, (scene, dt) => paint(scene, dt));
     const player = audio.current;
-    const start = () => {
-      last = performance.now();
-      cancelAnimationFrame(frameId);
-      draw();
-    };
-    player?.addEventListener("play", start);
-    player?.addEventListener("seeked", start);
+    player?.addEventListener("play", show.redraw);
+    player?.addEventListener("seeked", show.redraw);
     return () => {
-      observer.disconnect();
-      cancelAnimationFrame(frameId);
-      player?.removeEventListener("play", start);
-      player?.removeEventListener("seeked", start);
-      scene.dispose?.();
+      player?.removeEventListener("play", show.redraw);
+      player?.removeEventListener("seeked", show.redraw);
+      show.close();
     };
   }, [visualiser, lab]);
 
@@ -153,7 +127,6 @@ export function VisualiserLab() {
       <div className="grid gap-5 lg:grid-cols-[1fr_300px]">
         <div className="min-w-0 space-y-3">
           <div ref={stage} className="relative aspect-video w-full overflow-hidden rounded-lg bg-black" onDoubleClick={() => void stage.current?.requestFullscreen()}>
-            <canvas key={chosen} ref={canvas} className="absolute inset-0 size-full" />
             {missing ? <p className="absolute inset-0 grid place-items-center text-sm text-white/70">This track hasn&apos;t been listened to by the music model.</p> : null}
             {source.id === "demo" && !demoUrl ? <p className="absolute inset-0 grid place-items-center text-sm text-white/70">Rendering the demo track</p> : null}
           </div>

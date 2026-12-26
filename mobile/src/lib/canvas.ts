@@ -1,10 +1,8 @@
 import { BlendMode, ClipOp, FilterMode, MipmapMode, PaintStyle, Skia, StrokeCap, StrokeJoin, TileMode, type SkCanvas, type SkFont, type SkPaint, type SkShader, type SkSurface } from "@shopify/react-native-skia";
 
-import type { Shading } from "~/lib/visualisers/shader";
-
-// A TV has no web view, so what the website draws on a canvas (the
-// visualisers, Mix's waveforms) is drawn by the same code on this: enough of a
-// `<canvas>` and its 2D context for those, over a Skia surface. What it leaves
+// A TV has no web view, so what the website draws with a canvas's 2D context
+// (the Phrase visualiser, Mix's waveforms) is drawn by the same code on this:
+// enough of a `<canvas>` for those, over a Skia surface. What it leaves
 // out isn't quietly ignored by TypeScript only because `asCanvas` says it is a
 // canvas: something new in a scene may need adding here.
 
@@ -321,31 +319,6 @@ class Element {
   }
   getContext(kind: string) {
     return kind === "2d" ? (this.context ??= new Context(this)) : null;
-  }
-
-  /** Runs a scene's WebGL shader as one of Skia's, which are written nearly alike. */
-  shading(fragment: string): Shading {
-    const source = fragment
-      .replace(/precision \w+ float;/, "")
-      .replace(/gl_FragCoord/g, "at")
-      .replace("void main() {", "half4 main(vec2 fragCoord) {\n  vec2 at = vec2(fragCoord.x, res.y - fragCoord.y);")
-      .replace(/gl_FragColor = (.*);/, "return half4($1);");
-    const effect = Skia.RuntimeEffect.Make(source);
-    if (!effect) throw new Error("shader");
-    // Values go in one after another, in the order the shader names them.
-    const names = Array.from({ length: effect.getUniformCount() }, (_, i) => effect.getUniformName(i));
-    let size = [1, 1];
-    const paint = Skia.Paint();
-    return {
-      resize: (width, height) => {
-        size = [width, height];
-      },
-      draw: (values) => {
-        paint.setShader(effect.makeShader(names.flatMap((name) => (name === "res" ? size : (values[name] ?? 0)))));
-        this.surface.getCanvas().drawPaint(paint);
-      },
-      dispose: () => {},
-    };
   }
 }
 

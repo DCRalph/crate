@@ -1,0 +1,81 @@
+diff --git a/ExpoGL.podspec b/ExpoGL.podspec
+index 58ad4acb5a3ed662797862889542b29381d5eadb..ccc3510135c39b1ba9ac82122dcc57013575568d 100644
+--- a/ExpoGL.podspec
++++ b/ExpoGL.podspec
+@@ -10,8 +10,9 @@ Pod::Spec.new do |s|
+   s.license         = package['license']
+   s.author          = package['author']
+   s.homepage        = package['homepage']
++  # Only the Apple TV app draws with this: a phone has a web view to do it in.
+   s.platforms       = {
+-    :ios => '16.4'
++    :tvos => '16.4'
+   }
+   s.source          = { git: 'https://github.com/expo/expo-gl.git' }
+   s.static_framework = true
+@@ -44,6 +45,7 @@ Pod::Spec.new do |s|
+     s.vendored_frameworks = "#{s.name}.xcframework"
+   else
+     s.source_files = "ios/**/*.{h,m,mm,swift}", "common/**/*.{h,cpp,def}"
++    s.exclude_files = "ios/EXGLCameraObject.*"
+   end
+ 
+   s.public_header_files = ['ios/**/*.h', 'common/EXGLNativeApi.h']
+diff --git a/ios/EXGLContext.mm b/ios/EXGLContext.mm
+index 09c8ac63ce71c22c25ab94c61d6ebe5bed8323f2..cfb6c0319e74e029518a1475c51cb52d9ad1466e 100644
+--- a/ios/EXGLContext.mm
++++ b/ios/EXGLContext.mm
+@@ -80,12 +80,14 @@
+                                         name:UIApplicationDidBecomeActiveNotification
+                                         object:nil];
+   [[NSNotificationCenter defaultCenter] addObserver:self
+-                                        selector:@selector(onApplicationWillResignActive:)
+-                                        name:UIApplicationWillResignActiveNotification
++                                        selector:@selector(onApplicationDidEnterBackground:)
++                                        name:UIApplicationDidEnterBackgroundNotification
+                                         object:nil];
+ }
+ 
+-- (void)onApplicationWillResignActive:(NSNotification *)notification
++// Nothing is drawn from here on, so a call from JavaScript that waits for its answer would wait until the app is back,
++// and the music with it. That is why this isn't done as the app resigns: by now JavaScript has heard, and stopped drawing.
++- (void)onApplicationDidEnterBackground:(NSNotification *)notification
+ {
+   _appIsBackgrounded = YES;
+   dispatch_sync(_glQueue, ^{
+@@ -143,7 +145,7 @@
+ - (void)destroy
+ {
+   [[NSNotificationCenter defaultCenter] removeObserver:self name:UIApplicationDidBecomeActiveNotification object:nil];
+-  [[NSNotificationCenter defaultCenter] removeObserver:self name:UIApplicationWillResignActiveNotification object:nil];
++  [[NSNotificationCenter defaultCenter] removeObserver:self name:UIApplicationDidEnterBackgroundNotification object:nil];
+ 
+   __weak EXGLContext *weakSelf = self;
+ 
+diff --git a/ios/EXGLObjectManager.mm b/ios/EXGLObjectManager.mm
+index 4f57d8d2f972fbad186879119cfce9de6cf19ad2..6f7effa3ca04283724174ae967ad620e1e5a596e 100644
+--- a/ios/EXGLObjectManager.mm
++++ b/ios/EXGLObjectManager.mm
+@@ -5,8 +5,8 @@
+ #import <React/RCTLog.h>
+ 
+ #import <ExpoGL/EXGLObjectManager.h>
++#import <ExpoGL/EXGLContext.h>
+ #import <ExpoGL/EXGLObject.h>
+-#import <ExpoGL/EXGLCameraObject.h>
+ 
+ @interface EXGLObjectManager ()
+ 
+@@ -114,10 +114,8 @@
+     return;
+   }
+ 
+-  EXGLCameraObject *cameraTexture = [[EXGLCameraObject alloc] initWithContext:glContext andCamera:cameraView];
+-
+-  self->_objects[@(cameraTexture.exglObjId)] = cameraTexture;
+-  resolve(@{ @"exglObjId": @(cameraTexture.exglObjId) });
++  // A TV has no camera, so `EXGLCameraObject` is left out of the build.
++  reject(@"E_GL_NO_CAMERA", nil, RCTErrorWithMessage(@"ExponentGLObjectManager.createCameraTextureAsync: there is no camera on Apple TV"));
+ }
+ 
+ @end

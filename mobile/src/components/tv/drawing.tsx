@@ -1,21 +1,18 @@
 import { useEffect, useState, type RefObject } from "react";
-import { AppState, PixelRatio, StyleSheet, View } from "react-native";
+import { PixelRatio, StyleSheet, View } from "react-native";
 import { Canvas, Image, Skia, useCanvasRef, type SkImage } from "@shopify/react-native-skia";
 import { scheduleOnUI } from "react-native-worklets";
 import { useSharedValue } from "react-native-reanimated";
 
 import { makeCanvas } from "@/lib/canvas";
 import { zoom } from "@/lib/layout.tv";
-
-/** What draws: given a canvas and its size in pixels, once for each, and then asked for each frame. It says whether there is another to come. */
-export type Painter = { frame: () => boolean; dispose?: () => void };
+import { frames, type Painter } from "./frames";
 
 /**
  * A canvas filling its parent, drawn on as the website draws on one
  * (`canvas.ts`). `make` is called again when it changes, and with it the
- * canvas starts empty. Frames are drawn while the painter says there is
- * another, and again from when `redraw`, which it fills in, is called. It draws
- * at up to `most` pixels a point.
+ * canvas starts empty. When frames are drawn is `frames`'s to say. It draws at
+ * up to `most` pixels a point.
  */
 export function Drawing({ make, redraw, most = 4 }: { make: (canvas: HTMLCanvasElement, ratio: number) => Painter; redraw: RefObject<() => void>; most?: number }) {
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -29,9 +26,8 @@ export function Drawing({ make, redraw, most = 4 }: { make: (canvas: HTMLCanvasE
     const [width, height] = [Math.round(size.width * ratio), Math.round(size.height * ratio)];
     [canvas.width, canvas.height] = [width, height];
     const painter = make(canvas, ratio);
-    let frame = 0;
     let isShown = false;
-    const draw = () => {
+    const stop = frames(redraw, () => {
       const isMore = painter.frame();
       const drawn = texture();
       // The same texture all along, so it is handed over once.
@@ -43,19 +39,10 @@ export function Drawing({ make, redraw, most = 4 }: { make: (canvas: HTMLCanvasE
         });
       }
       shown.current?.redraw();
-      if (isMore && AppState.currentState === "active") frame = requestAnimationFrame(draw);
-    };
-    const begin = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(draw);
-    };
-    begin();
-    redraw.current = begin;
-    const listener = AppState.addEventListener("change", (state) => state === "active" && begin());
+      return isMore;
+    });
     return () => {
-      listener.remove();
-      cancelAnimationFrame(frame);
-      redraw.current = () => {};
+      stop();
       painter.dispose?.();
       dispose();
     };
