@@ -1,5 +1,6 @@
 import { defineVisualiser, mix, pick, vary, type Hsl } from "../engine";
-import { light, studio, type Buffer } from "../studio";
+import { fluid } from "../fluid";
+import { light, studio } from "../studio";
 
 /**
  * Ink dropped into water on ivory paper: a real fluid, worked out afresh each
@@ -21,38 +22,23 @@ export const ink = defineVisualiser({
   },
   create(canvas) {
     const gpu = studio(canvas, { pixels: 2e6 });
-    const carry = gpu.shade(carryFragment);
-    const push = gpu.shade(pushFragment);
-    const swirl = gpu.shade(swirlFragment);
-    const squeeze = gpu.shade(squeezeFragment);
-    const settle = gpu.shade(settleFragment);
-    const free = gpu.shade(freeFragment);
+    const water = fluid(gpu);
     const page = gpu.shade(pageFragment);
-    let [flow, press, gap, dye]: (Buffer | null)[] = [null, null, null, null];
     let [lastKick, lastSnare, lastHat, struck, wash] = [0, 0, 0, 0, 0];
     return {
       resize(width, height) {
         gpu.resize(width, height);
-        for (const each of [flow, press, gap, dye]) each?.dispose();
-        const wide = width / height;
-        const [w, h] = wide > 1 ? [Math.round(200 * wide), 200] : [200, Math.round(200 / wide)];
-        [flow, press, gap] = [gpu.buffer(w, h), gpu.buffer(w, h), gpu.buffer(w, h)];
-        dye = gpu.buffer(w * 4, h * 4);
+        water.resize(width, height);
       },
       draw(f, v) {
-        if (!flow || !press || !gap || !dye) return;
         gpu.listen(f);
         const dt = Math.min(0.033, f.dt) * v.flow;
-        const wide = flow.width / flow.height;
         if (dt > 0) {
-          const texel = [1 / flow.width, 1 / flow.height];
-          carry({ what: flow.read, by: flow.read, dt, keep: Math.exp(-dt * 0.3), wide }, flow);
-          swirl({ flow: flow.read, texel, dt, curl: v.curl * (1 + f.energy + f.snare), wide }, flow);
-          carry({ what: dye.read, by: flow.read, dt, keep: Math.exp(-dt * v.fade * (0.5 + f.loudness * 0.3)) * (1 - wash * 0.22), wide }, dye);
+          water.carry(dt, { curl: v.curl * (1 + f.energy + f.snare), keep: Math.exp(-dt * v.fade * (0.5 + f.loudness * 0.3)) * (1 - wash * 0.22) });
           /** A push of the water at a place, and ink let in with it: how much of each of the section's three. */
           const jet = (x: number, y: number, dx: number, dy: number, size: number, amounts: readonly number[]) => {
-            push({ was: flow!.read, at: [x, y], size, add: [dx, dy, 0], wide }, flow!);
-            push({ was: dye!.read, at: [x, y], size: size * 0.75, add: amounts, wide }, dye!);
+            water.push(x, y, dx, dy, size);
+            water.pour(x, y, amounts, size * 0.75);
           };
           const way = pick(f, 3, 91);
           const kind = f.change.p > 0.5 ? way.to : way.from;
@@ -63,7 +49,7 @@ export const ink = defineVisualiser({
             if (kind === 0) return i % 2 ? [0.03, 0.3 + 0.2 * i * 0.6 + sway * 0.06, 1, sway * 0.5] : [0.97, 0.7 - i * 0.18 + sway * 0.06, -1, sway * 0.5];
             if (kind === 1) return [0.2 + i * 0.2 + sway * 0.04, 0.03, sway * 0.45, 1];
             const a = (i / 4) * Math.PI * 2 + f.clock * 0.25;
-            return [0.5 + (Math.cos(a) * 0.3) / wide, 0.5 + Math.sin(a) * 0.3, -Math.sin(a + 0.5), Math.cos(a + 0.5)];
+            return [0.5 + (Math.cos(a) * 0.3) / water.wide, 0.5 + Math.sin(a) * 0.3, -Math.sin(a + 0.5), Math.cos(a + 0.5)];
           });
           nozzles.forEach(([x, y, dx, dy], i) => {
             const amounts = [0, 1, 2].map((k) => (k === (i + (f.bar % 3)) % 3 ? 1 : 0.04) * pour);
@@ -89,14 +75,12 @@ export const ink = defineVisualiser({
           [lastKick, lastSnare, lastHat] = [f.kick, f.snare, f.hat];
           // The drop: everything is pushed out from the middle and washed away.
           wash += ((f.impact > 0.55 ? 1 : 0) - wash) * Math.min(1, f.dt * 14);
-          if (f.impact > 0.9) push({ was: flow.read, at: [0.5, 0.5], size: 0.05, add: [0, 0, 2.6 * dt * 60], wide }, flow);
-          squeeze({ flow: flow.read, texel }, gap);
-          for (let i = 0; i < 18; i++) settle({ press: press.read, gap: gap.read, texel }, press);
-          free({ flow: flow.read, press: press.read, texel }, flow);
+          if (f.impact > 0.9) water.burst(0.5, 0.5, 2.6 * dt * 60, 0.05);
+          water.settle();
         }
         // Inks are stronger and deeper than the section's lights.
         const strong = ([hue, s]: Hsl, l: number) => light([hue, Math.max(78, s), hue > 30 && hue < 75 ? l + 9 : l]);
-        page({ dye: dye.read, one: strong(f.palette[0], 48), two: strong(f.palette[1], 48), three: strong(f.palette[2], 30), full: 2.1 + f.rise * 1.2, texel: [1 / dye.width, 1 / dye.height], dusk: mix(0, 0.35, f.rise * f.rise) });
+        page({ dye: water.dye.read, one: strong(f.palette[0], 48), two: strong(f.palette[1], 48), three: strong(f.palette[2], 30), full: 2.1 + f.rise * 1.2, texel: [1 / water.dye.width, 1 / water.dye.height], dusk: mix(0, 0.35, f.rise * f.rise) });
         gpu.finish({ glow: 0.03, vignette: 0.16 });
       },
       dispose: gpu.dispose,
@@ -104,60 +88,6 @@ export const ink = defineVisualiser({
   },
 });
 
-const carryFragment = `
-uniform sampler2D what, by; uniform float dt, keep, wide;
-void main() {
-  vec2 uv = gl_FragCoord.xy / res;
-  vec2 v = texture2D(by, uv).xy / vec2(wide, 1.0);
-  // Back half a step and look again, so curls keep their shape.
-  vec2 half1 = texture2D(by, uv - v * dt * 0.5).xy / vec2(wide, 1.0);
-  gl_FragColor = vec4(texture2D(what, uv - half1 * dt).rgb * keep, 1.0);
-}`;
-const pushFragment = `
-uniform sampler2D was; uniform vec2 at; uniform vec3 add; uniform float size, wide;
-void main() {
-  vec2 uv = gl_FragCoord.xy / res;
-  vec2 d = (uv - at) * vec2(wide, 1.0);
-  float near = exp(-dot(d, d) / size);
-  vec3 more = size > 0.04 ? vec3(d * add.z * near * 3.0, 0.0) : add * near;
-  gl_FragColor = vec4(texture2D(was, uv).rgb + more, 1.0);
-}`;
-const swirlFragment = `
-uniform sampler2D flow; uniform vec2 texel; uniform float dt, curl, wide;
-float spin(vec2 uv) { return texture2D(flow, uv + vec2(texel.x, 0.0)).y - texture2D(flow, uv - vec2(texel.x, 0.0)).y - texture2D(flow, uv + vec2(0.0, texel.y)).x + texture2D(flow, uv - vec2(0.0, texel.y)).x; }
-void main() {
-  vec2 uv = gl_FragCoord.xy / res;
-  float l = abs(spin(uv - vec2(texel.x, 0.0))), r = abs(spin(uv + vec2(texel.x, 0.0))), d = abs(spin(uv - vec2(0.0, texel.y))), u = abs(spin(uv + vec2(0.0, texel.y)));
-  vec2 way = vec2(u - d, l - r);
-  way /= length(way) + 0.0001;
-  vec2 v = texture2D(flow, uv).xy + way * clamp(spin(uv), -0.6, 0.6) * curl * dt;
-  gl_FragColor = vec4(clamp(v, vec2(-4.0), vec2(4.0)), 0.0, 1.0);
-}`;
-const squeezeFragment = `
-uniform sampler2D flow; uniform vec2 texel;
-void main() {
-  vec2 uv = gl_FragCoord.xy / res;
-  float l = texture2D(flow, uv - vec2(texel.x, 0.0)).x, r = texture2D(flow, uv + vec2(texel.x, 0.0)).x, d = texture2D(flow, uv - vec2(0.0, texel.y)).y, u = texture2D(flow, uv + vec2(0.0, texel.y)).y;
-  gl_FragColor = vec4(0.5 * (r - l + u - d), 0.0, 0.0, 1.0);
-}`;
-const settleFragment = `
-uniform sampler2D press, gap; uniform vec2 texel;
-void main() {
-  vec2 uv = gl_FragCoord.xy / res;
-  float l = texture2D(press, uv - vec2(texel.x, 0.0)).x, r = texture2D(press, uv + vec2(texel.x, 0.0)).x, d = texture2D(press, uv - vec2(0.0, texel.y)).x, u = texture2D(press, uv + vec2(0.0, texel.y)).x;
-  gl_FragColor = vec4((l + r + d + u - texture2D(gap, uv).x) * 0.25, 0.0, 0.0, 1.0);
-}`;
-const freeFragment = `
-uniform sampler2D flow, press; uniform vec2 texel;
-void main() {
-  vec2 uv = gl_FragCoord.xy / res;
-  float l = texture2D(press, uv - vec2(texel.x, 0.0)).x, r = texture2D(press, uv + vec2(texel.x, 0.0)).x, d = texture2D(press, uv - vec2(0.0, texel.y)).x, u = texture2D(press, uv + vec2(0.0, texel.y)).x;
-  // A little thickness to the water, which keeps the grid out of it, and glass at the edges.
-  vec2 near = (texture2D(flow, uv - vec2(texel.x, 0.0)).xy + texture2D(flow, uv + vec2(texel.x, 0.0)).xy + texture2D(flow, uv - vec2(0.0, texel.y)).xy + texture2D(flow, uv + vec2(0.0, texel.y)).xy) * 0.25;
-  vec2 v = mix(texture2D(flow, uv).xy, near, 0.12) - 0.5 * vec2(r - l, u - d);
-  vec2 wall = smoothstep(vec2(0.0), texel * 5.0, uv) * smoothstep(vec2(0.0), texel * 5.0, 1.0 - uv);
-  gl_FragColor = vec4(v * wall, 0.0, 1.0);
-}`;
 const pageFragment = `
 uniform sampler2D dye; uniform vec3 one, two, three; uniform vec2 texel; uniform float dusk, full;
 void main() {

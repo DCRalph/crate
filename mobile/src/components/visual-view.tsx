@@ -3,9 +3,10 @@ import { ChevronLeft, ChevronRight } from "lucide-react-native";
 import { StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { Fades } from "@/components/fades";
 import { MovesAhead } from "@/components/moves-ahead";
 import { Press } from "@/components/press";
-import { Seek, Transport } from "@/components/transport";
+import { Seek, Transport, TransportLine } from "@/components/transport";
 import { Inset } from "@/components/ui";
 import { useVisual, useVisualiser } from "@/components/use-visual";
 import VisualStage from "@/components/visual-stage.dom";
@@ -35,40 +36,54 @@ export function Picker() {
  * Now playing's Visual: a visualiser over the whole of it, following the
  * track's structure and its sound, with what the mix does next over it as one
  * nears. Drawn by a page of its own (`visual-stage.dom.tsx`), which is told
- * where the track is and given its sound while the app is in front.
+ * where the track is and given its sound while the app is in front. `isBare`
+ * leaves nothing else over it but that (`full-screen.ts`). On an iPhone on its
+ * side the name, the keys and the waveform are in one line.
  */
-export function VisualView({ track, bar }: { track: Track; bar: ReactNode }) {
+export function VisualView({ track, bar, isBare }: { track: Track; bar: ReactNode; isBare: boolean }) {
   const insets = useSafeAreaInsets();
-  const { isWide } = useLayout();
+  const { isShort } = useLayout();
   const { stage, moves } = useVisual(track);
+  const name = (
+    <>
+      <Text numberOfLines={1} style={styles.title}>
+        {track.title}
+      </Text>
+      <Text numberOfLines={1} style={styles.artist}>
+        {track.artistName}
+      </Text>
+    </>
+  );
 
   return (
     <View style={{ flex: 1, backgroundColor: "#000" }}>
       <View style={StyleSheet.absoluteFill} pointerEvents="none">
         <VisualStage {...stage} dom={{ style: { flex: 1 }, scrollEnabled: false }} />
       </View>
-      {bar}
-      <View style={{ alignSelf: "flex-start", marginLeft: isWide ? 20 : 16, marginTop: 10 }}>
-        <Picker />
-      </View>
+      <Fades out={isBare} pointerEvents={isBare ? "none" : "box-none"}>
+        {bar}
+      </Fades>
       <View style={{ flex: 1 }} pointerEvents="none" />
       {moves ? (
-        <View style={styles.moves}>
+        <View style={[styles.moves, isShort && { marginLeft: insets.left, width: 480 }]}>
           <MovesAhead {...moves} />
         </View>
       ) : null}
-      <View style={[styles.foot, { paddingBottom: insets.bottom + 14 }]}>
-        <Text numberOfLines={1} style={styles.title}>
-          {track.title}
-        </Text>
-        <Text numberOfLines={1} style={styles.artist}>
-          {track.artistName}
-        </Text>
-        <View style={{ marginVertical: 10 }}>
-          <Seek track={track} bare />
-        </View>
-        <Transport />
-      </View>
+      <Fades out={isBare} pointerEvents={isBare ? "none" : "auto"} style={[styles.foot, { paddingBottom: insets.bottom + (isShort ? 6 : 14) }, isShort && { paddingLeft: insets.left, paddingRight: insets.right }]}>
+        {isShort ? (
+          <TransportLine track={track} bare>
+            <View style={{ width: 200 }}>{name}</View>
+          </TransportLine>
+        ) : (
+          <>
+            {name}
+            <View style={{ marginVertical: 10 }}>
+              <Seek track={track} bare />
+            </View>
+            <Transport />
+          </>
+        )}
+      </Fades>
     </View>
   );
 }

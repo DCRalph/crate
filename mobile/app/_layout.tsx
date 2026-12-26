@@ -4,7 +4,6 @@ import { Jost_400Regular, Jost_500Medium, Jost_600SemiBold } from "@expo-google-
 import { useFonts } from "expo-font";
 import { DarkTheme, Stack, ThemeProvider, useSegments, type NativeStackNavigationOptions } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
-import { StatusBar } from "expo-status-bar";
 import { Appearance, AppState, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaInsetsContext, SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
@@ -141,12 +140,11 @@ function Frame() {
 
   return (
     <>
-      <StatusBar style={isOnCabinet && !palette.isNight ? "dark" : "light"} />
       <View style={{ flex: 1, flexDirection: "row", backgroundColor: isWide ? palette.cab : glass, paddingTop: isWide ? insets.top : 0 }}>
         {isWide ? <Rail /> : null}
         <GlassWindow key="pages" isSet={isWide} style={{ flex: 1, ...(isWide && { marginRight: 10, marginBottom: 10 }) }}>
           <SafeAreaInsetsContext.Provider value={isWide ? noInsets : insets}>
-            <Stack screenOptions={{ ...bar, contentStyle: { backgroundColor: glass } }}>
+            <Stack screenOptions={{ ...bar, statusBarStyle: isOnCabinet && !palette.isNight ? "dark" : "light", contentStyle: { backgroundColor: glass } }}>
               <Stack.Screen name="(tabs)" />
               <Stack.Screen name="album/[id]" />
               <Stack.Screen name="playlist/[id]" />

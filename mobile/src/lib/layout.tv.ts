@@ -23,6 +23,7 @@ const layout: ReturnType<typeof Phone.useLayout> = {
   ...screen,
   isWide: true,
   isRoomy: true,
+  isShort: false,
   rail,
   side: 0,
   pane: screen.width - margin.x * 2 - rail - glassGap,

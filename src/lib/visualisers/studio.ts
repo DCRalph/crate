@@ -1,4 +1,4 @@
-import { bandCount, waveLength, type Frame, type Hsl, type Pixels } from "./engine";
+import { bandCount, waveLength, type Frame, type Hsl, type Palette, type Pixels } from "./engine";
 
 /**
  * What the visualisers are drawn with: a small studio on WebGL 2. Scenes are
@@ -79,6 +79,9 @@ export function rgb([h, s, l]: Hsl) {
 const toLinear = (x: number) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
 /** A colour as light: linear red, green and blue. */
 export const light = (colour: Hsl) => rgb(colour).map(toLinear) as [number, number, number];
+
+/** The deepest of a section's colours, for laying on thick. A build's is an amber that is olive once it is dark, so the red beside it goes there instead. */
+export const deepOf = ([, , [h, s, l]]: Palette) => light(h > 24 && h < 75 ? [8, 84, 28] : [h, s, l]);
 
 export type Finish = {
   /** How much of the light spreads, and how bright it all is. */

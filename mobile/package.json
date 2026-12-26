@@ -1,6 +1,6 @@
 {
   "name": "crate-mobile",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "main": "expo-router/entry",
   "private": true,
   "scripts": {
@@ -37,9 +37,9 @@
     "expo-linking": "~57.0.11",
     "expo-network": "~57.0.3",
     "expo-router": "~57.0.24",
+    "expo-screen-orientation": "~57.0.3",
     "expo-secure-store": "~57.0.4",
     "expo-splash-screen": "~57.0.9",
-    "expo-status-bar": "~57.0.1",
     "lucide-react-native": "^1.31.0",
     "react": "19.2.3",
     "react-dom": "19.2.3",

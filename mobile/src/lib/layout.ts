@@ -6,7 +6,7 @@ import { useSettings } from "./settings";
 export const isPad = Platform.OS === "ios" && Platform.isPad;
 export const device: string = isPad ? "iPad" : "phone";
 
-/** A window this wide is the cabinet: the rail, the page and the queue side by side. An iPad mini held upright is 744. Anything narrower is laid out as on a phone. */
+/** An iPad's window this wide is the cabinet: the rail, the page and the queue side by side. An iPad mini held upright is 744. Anything narrower is laid out as on a phone. */
 const wideFrom = 700;
 /** From here up the rail names its pages. Below, it is their signs alone. */
 const roomyFrom = 1000;
@@ -22,16 +22,18 @@ export const glassGap = 14;
  * is resized. `pane` is how wide the page is: what a page goes by to decide
  * how many tiles go in a row. `corner` is how much of the top left the
  * system's window buttons take, for what is lettered there to start after.
+ * `isShort` is an iPhone on its side, which only full screen lets it be.
  */
 export function useLayout() {
   const { width, height } = useWindowDimensions();
   const screen = Dimensions.get("screen");
   const hasSide = useSettings((state) => state.side !== "none");
-  const isWide = width >= wideFrom;
+  const isWide = isPad && width >= wideFrom;
+  const isShort = !isPad && width > height;
   const isRoomy = width >= roomyFrom;
   const rail = isRoomy ? 198 : 66;
   const side = isRoomy ? 296 : 262;
   const pane = isWide ? width - rail - glassGap - (hasSide ? side + glassGap : 0) : width;
   const corner = width < screen.width || height < screen.height ? buttons : 0;
-  return { width, height, isWide, isRoomy, rail, side, pane, corner };
+  return { width, height, isWide, isRoomy, isShort, rail, side, pane, corner };
 }

@@ -47,6 +47,8 @@ const config: ExpoConfig = {
     entitlements: icloud ? { "com.apple.developer.ubiquity-kvstore-identifier": "$(TeamIdentifierPrefix)$(CFBundleIdentifier)" } : {},
     infoPlist: {
       "UISupportedInterfaceOrientations~ipad": ["UIInterfaceOrientationPortrait", "UIInterfaceOrientationPortraitUpsideDown", "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"],
+      // Each screen says what its status bar is like. Asking the app for it does nothing any more.
+      UIViewControllerBasedStatusBarAppearance: true,
       NSAppTransportSecurity: { NSAllowsArbitraryLoads: true },
       NSLocalNetworkUsageDescription: "Crate connects to music servers on your network.",
       // Only the encryption that comes with the operating system.

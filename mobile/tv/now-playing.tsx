@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { useRouter } from "expo-router";
-import { FlatList, Pressable, StyleSheet, Text, TVFocusGuideView, useTVEventHandler, View } from "react-native";
-import Animated from "react-native-reanimated";
+import { Maximize2 } from "lucide-react-native";
+import { FlatList, Modal, Pressable, StyleSheet, Text, TVFocusGuideView, useTVEventHandler, View } from "react-native";
 
+import { Fades } from "@/components/fades";
 import { CoverPool } from "@/components/light";
 import { Like } from "@/components/like";
 import { LitCover } from "@/components/lit-cover";
@@ -11,7 +12,7 @@ import { MixTable } from "@/components/mix-table";
 import { MovesAhead } from "@/components/moves-ahead";
 import { Seek, Transport, TransportLine } from "@/components/transport";
 import { Key, Lamp, Note, Segments } from "@/components/ui";
-import { useVisual } from "@/components/use-visual";
+import { useVisual, useVisualiser } from "@/components/use-visual";
 import VisualStage from "@/components/visual-stage.dom";
 import { Picker } from "@/components/visual-view";
 import { GlassGround } from "@/components/window";
@@ -50,9 +51,22 @@ function useResting() {
   return isResting;
 }
 
-/** What fades while the remote rests. */
-function Fades({ out, children }: { out: boolean; children: ReactNode }) {
-  return <Animated.View style={{ opacity: out ? 0 : 1, transitionProperty: "opacity", transitionDuration: out ? 900 : 180 }}>{children}</Animated.View>;
+/**
+ * The remote, in full screen: nothing on the screen for it to be on, so it
+ * can't press by mistake what isn't seen. Left and right (`onStep`) go through
+ * the visualisers. The middle and Back both bring the keys back (`onLeave`).
+ * A modal, as Back is then its own: over a page it would close the page.
+ */
+function FullScreen({ onStep, onLeave }: { onStep?: (by: 1 | -1) => void; onLeave: () => void }) {
+  useTVEventHandler(({ eventType }) => {
+    if (eventType === "left") onStep?.(-1);
+    if (eventType === "right") onStep?.(1);
+  });
+  return (
+    <Modal transparent animationType="none" onRequestClose={onLeave}>
+      <Pressable hasTVPreferredFocus accessibilityRole="button" accessibilityLabel="Leave full screen" tvParallaxProperties={{ enabled: false }} onPress={onLeave} style={{ flex: 1 }} />
+    </Modal>
+  );
 }
 
 /**
@@ -60,7 +74,8 @@ function Fades({ out, children }: { out: boolean; children: ReactNode }) {
  * the keys at the top switch between: Detailed with the queue beside the
  * track, Minimal, Visual, and Mix, where the mixer is watched and not worked.
  * Over Minimal's cover and the visualisers the keys fade once the remote is
- * put down, and any key on it brings them back. The TV stays awake while it shows music playing.
+ * put down, and any key on it brings them back. Full screen sends them away at
+ * once, and until they are asked for. The TV stays awake while it shows music playing.
  */
 export default function NowPlaying() {
   const router = useRouter();
@@ -74,7 +89,11 @@ export default function NowPlaying() {
   }, [playing]);
 
   const [isOpening, setOpening] = useState(true);
-  const isResting = useResting() && playing && (mode === "minimal" || mode === "visual");
+  const canFill = mode === "minimal" || mode === "visual";
+  const [isFull, setFull] = useState(false);
+  const { step } = useVisualiser();
+  const isResting = useResting() && playing && canFill;
+  const isBare = isResting || isFull;
 
   if (!track)
     return (
@@ -90,10 +109,10 @@ export default function NowPlaying() {
   return (
     <GroundContext value="glass">
       <GlassGround />
-      <Layout track={track} isResting={isResting} first={isOpening} />
+      <Layout track={track} isBare={isBare} first={isOpening} />
       {/* As wide as the page, so Up finds the keys from anywhere below them. */}
       <TVFocusGuideView autoFocus style={styles.bar}>
-        <Fades out={isResting}>
+        <Fades out={isBare}>
           <View style={{ flexDirection: "row", gap: 16 }}>
             <TVFocusGuideView autoFocus>
               <Segments
@@ -111,15 +130,17 @@ export default function NowPlaying() {
                 <Picker />
               </TVFocusGuideView>
             ) : null}
+            {canFill ? <Key icon={Maximize2} label="Full screen" onPress={() => setFull(true)} /> : null}
           </View>
         </Fades>
       </TVFocusGuideView>
+      {isFull ? <FullScreen onStep={mode === "visual" ? step : undefined} onLeave={() => setFull(false)} /> : null}
     </GroundContext>
   );
 }
 
-/** `first` puts the remote on Play, as the page opens. Going between layouts leaves it on the keys that do. */
-type LayoutProps = { track: Track; isResting: boolean; first: boolean };
+/** `isBare` is while the keys are away. `first` puts the remote on Play, as the page opens. Going between layouts leaves it on the keys that do. */
+type LayoutProps = { track: Track; isBare: boolean; first: boolean };
 
 function Detailed({ track, first }: LayoutProps) {
   const playing = usePlayer((state) => state.playing);
@@ -221,8 +242,8 @@ function Queue() {
   );
 }
 
-/** The cover, the name, the waveform and three keys. At rest only the cover, the name and the waveform are left. */
-function Minimal({ track, isResting, first }: LayoutProps) {
+/** The cover, the name, the waveform and three keys. Bare, only the cover, the name and the waveform are left. */
+function Minimal({ track, isBare, first }: LayoutProps) {
   const playing = usePlayer((state) => state.playing);
   const loading = usePlayer((state) => state.loading);
   const { width, height } = useLayout();
@@ -244,7 +265,7 @@ function Minimal({ track, isResting, first }: LayoutProps) {
         <TVFocusGuideView autoFocus style={styles.seek}>
           <Seek track={track} bare style={{ width: 720 }} />
         </TVFocusGuideView>
-        <Fades out={isResting}>
+        <Fades out={isBare}>
           <Transport first={first} />
         </Fades>
       </View>
@@ -252,8 +273,8 @@ function Minimal({ track, isResting, first }: LayoutProps) {
   );
 }
 
-/** A visualiser over the whole screen. At rest that is all there is, but for what the mix does next as one nears. */
-function Visual({ track, isResting, first }: LayoutProps) {
+/** A visualiser over the whole screen. Bare, that is all there is, but for what the mix does next as one nears. */
+function Visual({ track, isBare, first }: LayoutProps) {
   const { stage, moves } = useVisual(track);
   return (
     <View style={{ flex: 1, backgroundColor: "#000" }}>
@@ -264,7 +285,7 @@ function Visual({ track, isResting, first }: LayoutProps) {
           <MovesAhead {...moves} />
         </View>
       ) : null}
-      <Fades out={isResting}>
+      <Fades out={isBare}>
         <TransportLine track={track} bare first={first} style={styles.foot}>
           <View style={{ width: 300 }}>
             <Text numberOfLines={1} style={[styles.title, { fontSize: 30, lineHeight: 33 }]}>

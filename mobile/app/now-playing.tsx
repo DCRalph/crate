@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from "react";
-import { useRouter } from "expo-router";
-import { X } from "lucide-react-native";
+import { Stack, useRouter } from "expo-router";
+import { Maximize2, Minimize2, X } from "lucide-react-native";
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type StyleProp, type ViewStyle } from "react-native";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { Fades } from "@/components/fades";
 import { GlassButton } from "@/components/glass";
 import { Like } from "@/components/like";
 import { CoverPool } from "@/components/light";
@@ -14,9 +15,11 @@ import { MixView } from "@/components/mix-view";
 import { showTrackMenu } from "@/components/track-menu";
 import { Seek, Transport } from "@/components/transport";
 import { Inset, Key, Lamp, Note, Segments } from "@/components/ui";
-import { VisualView } from "@/components/visual-view";
+import { Picker, VisualView } from "@/components/visual-view";
 import { GlassGround } from "@/components/window";
+import type { Track } from "@/lib/api";
 import { count, formatDuration } from "@/lib/format";
+import { useFullScreen } from "@/lib/full-screen";
 import { useLayout } from "@/lib/layout";
 import { useCurrentTrack, usePlayer } from "@/lib/player";
 import { useActiveServer } from "@/lib/servers";
@@ -39,10 +42,12 @@ const modes = [
  *    ends, then the queue. A long press on a row of the queue moves it up next
  *    or takes it out.
  *  - Minimal: the cover, the name, the waveform and three keys, centred.
- *    Nothing fades on a phone: the keys are always there to touch.
  *  - Visual: a visualiser over the whole of it, following the track.
  *  - Mix: both decks beat by beat and the mixer between them, as Automix
  *    works it, with what it does next.
+ * Minimal and Visual have a key for full screen, where the rest of the keys go
+ * away until the screen is touched (`full-screen.ts`), and an iPhone can be
+ * turned on its side.
  * Linked to another device, a line at the top says which, with the way out.
  * It covers the whole window, and only its Close key closes it, so that
  * nothing is lost to a finger that slips. On an iPad Detailed has the queue
@@ -59,7 +64,7 @@ export default function NowPlaying() {
 
 function Layouts() {
   const router = useRouter();
-  const { isWide, corner } = useLayout();
+  const { isWide, isShort, corner } = useLayout();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const track = useCurrentTrack();
@@ -69,13 +74,26 @@ function Layouts() {
   const link = usePlayer((state) => state.link);
   // Detailed scrolls under the bar, which is taller while linked.
   const [barHeight, setBarHeight] = useState(insets.top + 58);
+  const canFill = mode === "minimal" || mode === "visual";
+  const full = useFullScreen(canFill, playing);
 
+  // In line with the layouts where they fit, which on an iPhone held upright is under them.
+  const isOneRow = isWide || isShort;
+  const above = (
+    <>
+      {mode === "visual" ? <Picker /> : null}
+      <View style={{ flex: 1 }} />
+      {canFill ? <GlassButton label={full.isFull ? "Leave full screen" : "Full screen"} icon={full.isFull ? Minimize2 : Maximize2} size={38} onPress={full.toggle} /> : null}
+    </>
+  );
   const bar = (
     <View onLayout={({ nativeEvent }) => setBarHeight(nativeEvent.layout.height)}>
-      <View style={[styles.bar, { paddingTop: insets.top + (isWide ? 10 : 6) }, isWide && { paddingLeft: Math.max(20, corner), paddingRight: 20 }]}>
+      <View style={[styles.bar, { paddingTop: insets.top + (isOneRow ? 10 : 6) }, isWide && { paddingLeft: Math.max(20, corner), paddingRight: 20 }, isShort && { paddingLeft: insets.left, paddingRight: insets.right }]}>
         <Segments name="Layout" options={modes} value={mode} onChange={(nowPlaying) => useSettings.getState().change({ nowPlaying })} />
+        {isOneRow ? above : null}
         <GlassButton label="Close" icon={X} size={38} onPress={() => router.back()} />
       </View>
+      {canFill && !isOneRow ? <View style={[styles.bar, { paddingTop: 10 }]}>{above}</View> : null}
       {link ? (
         <Inset style={styles.linked}>
           <Lamp lit={playing} />
@@ -102,8 +120,8 @@ function Layouts() {
 
   const cover = { type: "album", id: track.albumId } as const;
 
-  if (mode === "visual" || mode === "mix") {
-    const View = mode === "visual" ? VisualView : isWide ? MixTable : MixView;
+  if (mode === "mix") {
+    const View = isWide ? MixTable : MixView;
     return (
       <GroundContext value="glass">
         <GlassGround />
@@ -112,30 +130,14 @@ function Layouts() {
     );
   }
 
-  if (mode === "minimal") {
-    // As big as there is room for, leaving the name, the waveform and the keys on screen.
-    const side = Math.min(width - 64, height - (isWide ? 440 : 400));
+  if (canFill) {
     return (
       <GroundContext value="glass">
-        <View style={styles.page}>
-          <GlassGround>
-            <CoverPool cover={cover} at="player" x={width / 2} y={height * 0.4} rx={side * 1.32} ry={side * 1.5} strength={0.4} />
-          </GlassGround>
-          {bar}
-          <View style={[styles.minimal, { paddingBottom: insets.bottom + 24 }]}>
-            <LitCover cover={cover} lit={playing} at="player" style={{ width: side, marginBottom: 28 }} />
-            <Text numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.7} style={[styles.title, { textAlign: "center", opacity: loading ? 0.55 : 1 }]}>
-              {track.title}
-            </Text>
-            <Text numberOfLines={1} style={[styles.artist, { textAlign: "center" }]}>
-              {track.artistName}
-            </Text>
-            <View style={[{ alignSelf: "stretch", marginVertical: 22 }, isWide && { alignSelf: "center", width: Math.min(width - 96, 720) }]}>
-              <Seek track={track} bare />
-            </View>
-            <Transport />
-          </View>
-        </View>
+        <Stack.Screen options={{ statusBarHidden: full.isFull, statusBarAnimation: "fade", autoHideHomeIndicator: full.isFull }} />
+        {/* Round everything, so that it is told of a touch on anything, and has those on nothing else to itself. */}
+        <Pressable accessible={false} disabled={!full.isFull} onTouchStart={full.stir} onPress={full.tap} style={styles.page}>
+          {mode === "visual" ? <VisualView track={track} bar={bar} isBare={full.isBare} /> : <Minimal track={track} bar={bar} isBare={full.isBare} />}
+        </Pressable>
       </GroundContext>
     );
   }
@@ -183,6 +185,45 @@ function Layouts() {
         <ScrollEdge style={styles.over}>{bar}</ScrollEdge>
       </View>
     </GroundContext>
+  );
+}
+
+/** The cover, the name, the waveform and three keys. `isBare` leaves out the keys (`full-screen.ts`). On an iPhone on its side the cover is beside the rest. */
+function Minimal({ track, bar, isBare }: { track: Track; bar: ReactNode; isBare: boolean }) {
+  const { width, height, isWide, isShort } = useLayout();
+  const insets = useSafeAreaInsets();
+  const playing = usePlayer((state) => state.playing);
+  const loading = usePlayer((state) => state.loading);
+  const cover = { type: "album", id: track.albumId } as const;
+  // As big as there is room for, leaving the name, the waveform and the keys on screen.
+  const side = isShort ? height - 150 : Math.min(width - 64, height - (isWide ? 440 : 400));
+  const align = isShort ? "left" : "center";
+  return (
+    <View style={styles.page}>
+      <GlassGround>
+        <CoverPool cover={cover} at="player" x={isShort ? insets.left + side / 2 : width / 2} y={height * (isShort ? 0.55 : 0.4)} rx={side * 1.32} ry={side * 1.5} strength={0.4} />
+      </GlassGround>
+      <Fades out={isBare} pointerEvents={isBare ? "none" : "auto"}>
+        {bar}
+      </Fades>
+      <View style={[styles.minimal, { paddingBottom: insets.bottom + 24 }, isShort && { flexDirection: "row", gap: 36, paddingLeft: insets.left, paddingRight: insets.right, paddingBottom: insets.bottom }]}>
+        <LitCover cover={cover} lit={playing} at="player" style={{ width: side, marginBottom: isShort ? 0 : 28 }} />
+        <View style={isShort ? { flex: 1 } : { alignSelf: "stretch" }}>
+          <Text numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.7} style={[styles.title, { textAlign: align, opacity: loading ? 0.55 : 1 }]}>
+            {track.title}
+          </Text>
+          <Text numberOfLines={1} style={[styles.artist, { textAlign: align }]}>
+            {track.artistName}
+          </Text>
+          <View style={[{ marginVertical: isShort ? 14 : 22 }, isWide && { alignSelf: "center", width: Math.min(width - 96, 720) }]}>
+            <Seek track={track} bare />
+          </View>
+          <Fades out={isBare} pointerEvents={isBare ? "none" : "auto"} style={isShort && { alignSelf: "flex-start" }}>
+            <Transport />
+          </Fades>
+        </View>
+      </View>
+    </View>
   );
 }
 
@@ -248,7 +289,7 @@ function QueueList({ under, children }: { under: number; children?: ReactNode })
 const styles = StyleSheet.create({
   page: { flex: 1 },
   linked: { flexDirection: "row", alignItems: "center", gap: 9, marginHorizontal: 16, marginTop: 10, marginBottom: 2, paddingLeft: 12, paddingRight: 7, paddingVertical: 7 },
-  bar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16 },
+  bar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, paddingHorizontal: 16 },
   over: { position: "absolute", top: 0, left: 0, right: 0 },
   detailed: { paddingHorizontal: 20 },
   beside: { flexGrow: 1, paddingHorizontal: 32 },

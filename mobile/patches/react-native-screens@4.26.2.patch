@@ -52,3 +52,21 @@ index 1c844846a5c66e31cfa530ca462774d2fb6bbea1..ea1233cd6db2c1e0265178fb913297f0
  
    // Setting navigation bar visibility is split to mitigate iOS 26 bug with bar button items
    // (setting nav bar visibility should be done after `navitem.*BarButtonItems`).
+diff --git a/ios/RNSScreenWindowTraits.mm b/ios/RNSScreenWindowTraits.mm
+index fd6f70dafef35994ec73de1d58b45506df3b2186..b8389050d142ef553ba25f3505c04988acecc22f 100644
+--- a/ios/RNSScreenWindowTraits.mm
++++ b/ios/RNSScreenWindowTraits.mm
+@@ -33,7 +33,12 @@
+ + (void)updateHomeIndicatorAutoHidden
+ {
+ #if !TARGET_OS_TV
+-  [RCTKeyWindow().rootViewController setNeedsUpdateOfHomeIndicatorAutoHidden];
++  // A full screen modal takes the screens under it out of the window, and the system doesn't listen to one that isn't in it.
++  UIViewController *front = RCTKeyWindow().rootViewController;
++  while (front.presentedViewController != nil) {
++    front = front.presentedViewController;
++  }
++  [front setNeedsUpdateOfHomeIndicatorAutoHidden];
+ #endif
+ }
+ 

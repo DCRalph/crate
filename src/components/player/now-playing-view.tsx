@@ -113,13 +113,15 @@ const fillsScreen = (mode: Mode) => mode === "minimal" || mode === "visual";
  *    everything known about the file and your plays; up next down the right.
  *  - Minimal: the art, blurred and dimmed, is the whole ground. The cover,
  *    the name, a thin waveform and three keys, which fade after a few still
- *    seconds and come back with the pointer. F takes it to full screen.
+ *    seconds and come back with the pointer.
  *  - Visual: a visualiser (src/lib/visualisers) fills it, drawn from the
  *    track's structure and the sound itself, with the name and keys along
- *    the bottom that step back as Minimal's do. F takes it to full screen.
+ *    the bottom that step back as Minimal's do.
  *  - Mix: both decks beat by beat and the mixer between them, as Automix
  *    works it (`mix-view.tsx`). Only where there is a mixer: not on an iPhone
  *    or iPad, nor while the music plays on another device.
+ * F or the key by Close takes Minimal and Visual to full screen: the browser's
+ * own, or where it has none to give (an iPhone's) over the whole of the page.
  * Escape, V or the close key put it away. Rendered by the console, which has
  * the clock and the seek, into the layer the shell sets out over the glass.
  */
@@ -152,6 +154,10 @@ export function NowPlayingView({
     () => null,
   );
 
+  const [isFull, setFull] = useState(false);
+  const awake = useAwake(open && fillsScreen(chosen), isFull, chosen === "visual" ? track?.id : undefined);
+  useAwakeScreen(isFull && playing);
+
   // Nothing left to show: it puts itself away.
   useEffect(() => {
     if (open && !track) close();
@@ -171,14 +177,35 @@ export function NowPlayingView({
     };
   }, [open, layer]);
 
-  /** Into or out of full screen, where the browser allows it; a refusal changes nothing. */
-  const toggleFullscreen = () => {
-    if (!document.fullscreenEnabled) return;
-    void (document.fullscreenElement ? document.exitFullscreen() : panel.current?.requestFullscreen())?.catch(() => {});
+  /** Into full screen, or out of it. Covering the page is a popover, which goes over everything where it stands: a scene moved elsewhere would start again. */
+  const fillScreen = (fill: boolean) => {
+    const box = panel.current;
+    if (!box) return;
+    const cover = () => {
+      box.popover = "manual";
+      box.showPopover();
+      setFull(true);
+    };
+    if (fill) {
+      if (document.fullscreenEnabled) box.requestFullscreen().catch(cover);
+      else cover();
+      return;
+    }
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    box.popover = null;
+    setFull(false);
   };
+  // The browser has its own ways out of full screen, and closing Now playing is one.
+  useEffect(() => {
+    const onChange = () => setFull(document.fullscreenElement !== null);
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+  if (!open && isFull) setFull(false);
+
   const choose = (next: Mode) => {
     // Full screen belongs to Minimal and Visual; the others have no way out of it.
-    if (!fillsScreen(next) && document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    if (!fillsScreen(next) && isFull) fillScreen(false);
     setMode(next);
   };
 
@@ -190,11 +217,14 @@ export function NowPlayingView({
       if (event.defaultPrevented) return;
       if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable], [role=menu], [role=listbox], [role=dialog]:not([data-queue])")) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.key === "Escape" && !document.fullscreenElement) close();
+      if (event.key === "Escape") {
+        if (isFull) fillScreen(false);
+        else close();
+      }
       // Held down, F would go in and straight back out.
       if ((event.key === "f" || event.key === "F") && !event.repeat && fillsScreen(useNowPlayingView.getState().mode)) {
         event.preventDefault();
-        toggleFullscreen();
+        fillScreen(!isFull);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -225,15 +255,15 @@ export function NowPlayingView({
       </div>
       {mode === "visual" ? <VisualiserPicker /> : null}
       <span className="flex-1" />
-      {fillsScreen(mode) && document.fullscreenEnabled ? (
+      {fillsScreen(mode) ? (
         <button
           type="button"
-          aria-label="Full screen"
+          aria-label={isFull ? "Leave full screen" : "Full screen"}
           aria-keyshortcuts="F"
-          onClick={toggleFullscreen}
+          onClick={() => fillScreen(!isFull)}
           className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/60 grid size-8 place-items-center rounded-md outline-none focus-visible:ring-[3px]"
         >
-          <Maximize2 className="size-4" />
+          {isFull ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
         </button>
       ) : null}
       <button
@@ -248,6 +278,9 @@ export function NowPlayingView({
     </div>
   );
 
+  /** On what steps back while it is left alone. What has stepped back can't be pressed by mistake: the first touch or click only brings it back. */
+  const controls = cn("transition-opacity duration-500", awake ? "opacity-100" : "pointer-events-none opacity-0 has-focus-visible:pointer-events-auto has-focus-visible:opacity-100");
+
   return createPortal(
     <div
       ref={panel}
@@ -257,16 +290,21 @@ export function NowPlayingView({
       aria-label={`Now playing: ${track.title}, ${track.artistName}`}
       // Marks the one dialog the deck's keys still work in, as the queue is.
       data-queue
-      className="glass animate-arrive absolute inset-0 z-10 flex flex-col overflow-hidden bg-(--glass) outline-none"
+      className={cn(
+        "glass animate-arrive absolute inset-0 z-10 flex flex-col overflow-hidden bg-(--glass) outline-none",
+        // Undoes what a browser gives a popover.
+        "open:fixed open:m-0 open:size-full open:border-0 open:p-0",
+        !awake && "cursor-none",
+      )}
     >
       {mode === "detailed" ? (
         <Detailed track={track} time={time} duration={duration} playing={playing} onSeek={onSeek} onPrevious={onPrevious} bar={bar} />
       ) : mode === "minimal" ? (
-        <Minimal track={track} time={time} duration={duration} playing={playing} onSeek={onSeek} onPrevious={onPrevious} bar={bar} />
+        <Minimal track={track} time={time} duration={duration} playing={playing} onSeek={onSeek} onPrevious={onPrevious} bar={bar} controls={controls} />
       ) : mode === "mix" ? (
         <MixView track={track} time={time} playing={playing} bar={bar} />
       ) : (
-        <Visual track={track} time={time} duration={duration} playing={playing} onSeek={onSeek} onPrevious={onPrevious} bar={bar} position={position} listen={listen} />
+        <Visual track={track} time={time} duration={duration} playing={playing} onSeek={onSeek} onPrevious={onPrevious} bar={bar} controls={controls} isFull={isFull} position={position} listen={listen} />
       )}
     </div>,
     layer,
@@ -285,6 +323,9 @@ type ViewProps = {
   onPrevious: () => void;
   bar: React.ReactNode;
 };
+
+/** What steps back, in Minimal and Visual, takes these classes. */
+type StepsBack = { controls: string };
 
 /** Following a link out of Now playing puts it away, so the page it leads to isn't left behind it. */
 const leave = (event: React.MouseEvent) => {
@@ -415,21 +456,20 @@ const UpNext = memo(function UpNext({ className }: { className?: string }) {
   );
 });
 
-/** How long the pointer has to be still before Minimal's keys step back. */
+/** How long it has to be left alone before the keys step back. */
 const idleMs = 3000;
 
 /**
- * Classes for what steps back when the pointer is still. With a mouse, the
- * keys and the bar show while it moves or the keyboard is used, and step back
- * once it is still. A touch screen has no pointer to move, so there they
- * always show. A key that has stepped back can't be pressed by mistake: the
- * first touch or click only brings it back. A new `key` (the track) brings them back too.
+ * Whether Minimal's and Visual's keys are showing. With a mouse they show
+ * while it moves or the keyboard is used, and step back once it is still. A
+ * touch screen has no pointer to move, so there they always show, but for in
+ * full screen, where a touch brings them back. A new `key` (the track) does too.
  */
-function useStepBack(key: number) {
+function useAwake(isOn: boolean, isFull: boolean, key?: number) {
   const [awake, setAwake] = useState(true);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => {
-    if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
+    if (!isOn || (!isFull && !window.matchMedia("(hover: hover) and (pointer: fine)").matches)) return;
     const wake = () => {
       setAwake(true);
       clearTimeout(timer.current);
@@ -440,18 +480,35 @@ function useStepBack(key: number) {
     window.addEventListener("pointerdown", wake);
     window.addEventListener("keydown", wake);
     return () => {
+      setAwake(true);
       clearTimeout(timer.current);
       window.removeEventListener("pointermove", wake);
       window.removeEventListener("pointerdown", wake);
       window.removeEventListener("keydown", wake);
     };
-  }, [key]);
-  return cn("transition-opacity duration-500", awake ? "opacity-100" : "pointer-events-none opacity-0 has-focus-visible:pointer-events-auto has-focus-visible:opacity-100");
+  }, [isOn, isFull, key]);
+  return awake;
 }
 
-function Minimal({ track, time, duration, playing, onSeek, onPrevious, bar }: ViewProps) {
-  const controls = useStepBack(0);
+/** Keeps the screen from going to sleep. The browser lets go of it while the page is out of sight, so it is asked again on the way back. */
+function useAwakeScreen(isOn: boolean) {
+  useEffect(() => {
+    if (!isOn || !("wakeLock" in navigator)) return;
+    let held: Promise<WakeLockSentinel | null> | undefined;
+    const hold = () => {
+      // Refused when the battery is low: the screen then sleeps as it always does.
+      if (document.visibilityState === "visible") held = navigator.wakeLock.request("screen").catch(() => null);
+    };
+    hold();
+    document.addEventListener("visibilitychange", hold);
+    return () => {
+      document.removeEventListener("visibilitychange", hold);
+      void held?.then((lock) => lock?.release());
+    };
+  }, [isOn]);
+}
 
+function Minimal({ track, time, duration, playing, onSeek, onPrevious, bar, controls }: ViewProps & StepsBack) {
   return (
     <>
       {/* The art itself, blurred and dimmed, is the ground. Drawn once per track; nothing on it moves. */}
@@ -521,9 +578,8 @@ function VisualiserPicker() {
  * plays; paused, it shows where it is with one frame, and nothing loops. As a
  * mix nears, it turns to the next track with it, over what the mix does next.
  */
-function Visual({ track, time, playing, onSeek, onPrevious, bar, position, listen }: ViewProps & Hearing) {
+function Visual({ track, time, playing, onSeek, onPrevious, bar, controls, isFull, position, listen }: ViewProps & StepsBack & Hearing & { isFull: boolean }) {
   const trpc = useTRPC();
-  const controls = useStepBack(track.id);
   const chosen = useNowPlayingView((state) => state.visualiser);
   const visualiser = visualisers.find((v) => v.id === chosen) ?? visualisers[0]!;
   const values = useMemo(() => settings(visualiser), [visualiser]);
@@ -581,7 +637,8 @@ function Visual({ track, time, playing, onSeek, onPrevious, bar, position, liste
   return (
     <>
       <div ref={stage} aria-hidden className="absolute inset-0 -z-10 bg-black" />
-      <div className={controls}>{bar}</div>
+      {/* On a shade, as the foot is, so they read over anything drawn. */}
+      <div className={cn("bg-linear-to-b from-black/70 to-transparent pb-10", controls)}>{bar}</div>
       <span className="flex-1" />
       {/* Stays when the keys step back: it is part of what is being watched. */}
       {mix && moves.length ? (
@@ -589,8 +646,8 @@ function Visual({ track, time, playing, onSeek, onPrevious, bar, position, liste
           <MovesAhead moves={moves} titles={{ out: mix.from.title, into: mix.to.title }} className="rounded-md bg-black/80 px-4 py-3" />
         </div>
       ) : null}
-      {/* The track along the bottom, on a shade so it reads over anything drawn. */}
-      <div className={cn("flex items-end gap-4 bg-linear-to-t from-black/70 to-transparent px-4 pt-16 pb-5 sm:px-6 lg:px-8", controls)}>
+      {/* The track along the bottom. A small screen has the keys on the console under it, until full screen covers that. */}
+      <div className={cn("flex items-end gap-4 max-sm:flex-wrap bg-linear-to-t from-black/70 to-transparent px-4 pt-16 pb-5 sm:px-6 lg:px-8", controls)}>
         <Cover key={track.id} type="track" id={track.id} size={160} glow={playing ? "lit" : true} className="size-16 shrink-0 max-sm:hidden" />
         <div className="min-w-0 flex-1">
           <h1 key={track.id} className="font-title animate-arrive truncate text-[28px] leading-none lg:text-[34px]">
@@ -601,7 +658,7 @@ function Visual({ track, time, playing, onSeek, onPrevious, bar, position, liste
             <PlayerScrubber trackId={track.id} time={time} duration={track.duration} onSeek={onSeek} tone="lamp" />
           </div>
         </div>
-        <Transport playing={playing} disabled={false} large onPrevious={onPrevious} className="max-md:hidden [&>[data-wide][aria-pressed]]:hidden" />
+        <Transport playing={playing} disabled={false} large onPrevious={onPrevious} className={cn("max-sm:w-full max-sm:justify-center [&>[data-wide][aria-pressed]]:hidden", !isFull && "max-md:hidden")} />
       </div>
     </>
   );
