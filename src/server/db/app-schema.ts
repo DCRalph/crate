@@ -163,7 +163,7 @@ export const track = pgTable(
     relPath: text("rel_path").notNull(),
     /** With `size`, how the scanner knows a file hasn't changed. */
     mtimeMs: bigint("mtime_ms", { mode: "number" }).notNull(),
-    // ReplayGain tags, when the file has them: gain in dB, peak as a ratio of full scale.
+    // ReplayGain tags, when the file has them: gain in dB, peak as a ratio of full scale. How loud it was measured to be goes first (track-gain.ts).
     trackGain: real("track_gain"),
     albumGain: real("album_gain"),
     trackPeak: real("track_peak"),

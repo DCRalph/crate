@@ -56,7 +56,7 @@ export const toWebTrack = (scope: Scope, row: TrackRow) => ({
   duration: row.duration,
   suffix: row.suffix,
   bitRate: row.bitRate,
-  // ReplayGain in dB, for the player's volume levelling.
+  // In dB, for the player's volume levelling (track-gain.ts).
   trackGain: row.trackGain,
   albumGain: row.albumGain,
   bpm: row.bpm,

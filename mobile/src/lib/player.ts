@@ -689,10 +689,27 @@ export const usePlayer = create<Player>()((set, get) => {
     else void prepare();
   };
 
+  /** Puts both decks at the level their tracks should have, once something that decides it has changed. */
+  const relevel = () => {
+    stopFading();
+    if (!decks) return;
+    const { queue, index } = get();
+    const current = queue[index];
+    const next = ready ? queue[ready.index] : undefined;
+    const { mix } = useMix.getState();
+    if (current) decks[live].volume = levelOf(current);
+    if (next) decks[spare()].volume = levelOf(next);
+    // The last track of a mix, on its way out.
+    else if (mix?.swapped) decks[spare()].volume = levelOf(mix.from);
+  };
+
   /** Nothing on. */
   const bare = { queue: [], index: 0, from: null, unshuffled: null, playing: false, loading: false, position: 0, duration: 0, offer: null };
 
-  useSettings.subscribe((now, was) => now.automix !== was.automix && changeDecks());
+  useSettings.subscribe((now, was) => {
+    if (now.automix !== was.automix) changeDecks();
+    if (now.normalise !== was.normalise) relevel();
+  });
 
   return {
     link: null,
@@ -820,16 +837,8 @@ export const usePlayer = create<Player>()((set, get) => {
       edited();
     },
     setVolume: (volume) => {
-      stopFading();
       set({ volume });
-      const { queue, index } = get();
-      const current = queue[index];
-      const next = ready ? queue[ready.index] : undefined;
-      if (decks && current) decks[live].volume = levelOf(current);
-      const { mix } = useMix.getState();
-      if (decks && next) decks[spare()].volume = levelOf(next);
-      // The last track of a mix, on its way out.
-      else if (decks && mix?.swapped) decks[spare()].volume = levelOf(mix.from);
+      relevel();
     },
     setRepeat: (repeat) => {
       set({ repeat });
@@ -878,7 +887,15 @@ export const usePlayer = create<Player>()((set, get) => {
       // Nothing saved, or the phone moved on while the server was answering: to playing, or to another server.
       if (!saved || get().link || get().playing || useServers.getState().activeId !== server.id) return;
       const changedAt = saved.changedAt.toISOString();
-      // This phone's own last save, or an offer already turned down.
+      // This phone's own last save. The server may know more of its tracks by now, such as how loud they are.
+      if (changedAt === syncedAt && get().serverId === server.id) {
+        const latest = new Map(saved.tracks.map((track) => [track.id, track]));
+        const withLatest = (tracks: Track[]) => tracks.map((track) => latest.get(track.id) ?? track);
+        const { queue, unshuffled } = get();
+        set({ queue: withLatest(queue), unshuffled: unshuffled && withLatest(unshuffled), offer: null });
+        return relevel();
+      }
+      // Or an offer already turned down.
       if (changedAt === syncedAt || changedAt === dismissedAt) return set({ offer: null });
       set({ offer: { serverId: server.id, tracks: saved.tracks, index: Math.max(0, saved.tracks.findIndex((track) => track.id === saved.currentId)), position: saved.positionMs / 1000, device: saved.changedBy, changedAt } });
     },

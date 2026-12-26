@@ -29,6 +29,7 @@ import { audienceResolver, canListen, type AudienceResolver } from "~/server/pla
 import type { Heard } from "./analysis/quality";
 import type { Sound } from "./sonic";
 import { trackBpm } from "./track-bpm";
+import { trackGain, withAlbumGain } from "./track-gain";
 import { trackKey } from "./track-key";
 import { songsOf, type SongRow } from "./versions";
 
@@ -69,7 +70,8 @@ const trackColumns = {
   genre: track.genre,
   duration: track.duration,
   bitRate: track.bitRate,
-  trackGain: track.trackGain,
+  /** How far to turn it, and its album, to play as loud as the rest, in dB (track-gain.ts). The album's is the tag's until `withAlbumGain`. */
+  trackGain,
   albumGain: track.albumGain,
   trackPeak: track.trackPeak,
   albumPeak: track.albumPeak,
@@ -92,7 +94,7 @@ export type TrackRow = Awaited<ReturnType<typeof listTracks>>[number];
 export const albumOrder = [asc(track.discNumber), asc(track.trackNumber), asc(track.title)];
 
 export async function listTracks(scope: Scope, options: Page & { where?: SQL; orderBy?: SQL[] } = {}) {
-  return db
+  const rows = await db
     .select(trackColumns)
     .from(track)
     .innerJoin(album, eq(album.id, track.albumId))
@@ -101,6 +103,7 @@ export async function listTracks(scope: Scope, options: Page & { where?: SQL; or
     .orderBy(...(options.orderBy ?? albumOrder))
     .limit(options.limit ?? 500)
     .offset(options.offset ?? 0);
+  return withAlbumGain(rows);
 }
 
 /** One track with the file and library source details the media routes need, or undefined when it isn't in scope. */
@@ -204,7 +207,7 @@ export async function listMostPlayed(scope: Scope, range: PlayRange, limit = 50)
     .groupBy(playEvent.trackId)
     .as("plays");
 
-  return db
+  const rows = await db
     .select({ ...trackColumns, plays: plays.plays, lastPlayedAt: plays.lastPlayedAt })
     .from(plays)
     .innerJoin(track, eq(track.id, plays.trackId))
@@ -213,6 +216,7 @@ export async function listMostPlayed(scope: Scope, range: PlayRange, limit = 50)
     .where(inScope(track.libraryId, scope))
     .orderBy(desc(plays.plays), desc(plays.lastPlayedAt), asc(track.id))
     .limit(limit);
+  return withAlbumGain(rows);
 }
 
 /** How many times this person has played each of `trackIds`, all time, for the counts on track rows. Tracks they never played are left out. */
@@ -745,7 +749,7 @@ export async function listPlaylists(scope: Scope, where?: SQL, within?: { tx: Re
  * when the scope was let see it.
  */
 export async function getPlaylist(scope: Scope, id: number) {
-  return snapshot(async (tx) => {
+  const found = await snapshot(async (tx) => {
     const [row] = await listPlaylists(scope, eq(playlist.id, id), { tx });
     if (!row) return null;
     const tracks = await tx
@@ -758,6 +762,7 @@ export async function getPlaylist(scope: Scope, id: number) {
       .orderBy(asc(playlistTrack.position));
     return { ...row, canEdit: canEditPlaylist(scope, row), tracks };
   });
+  return found && { ...found, tracks: await withAlbumGain(found.tracks) };
 }
 
 /** The ids from `trackIds` that exist and are in scope, in the order given. */

@@ -1,5 +1,5 @@
 import "server-only";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { Worker } from "node:worker_threads";
 import { and, eq, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 
@@ -14,7 +14,7 @@ import { runKeeper, traceRates, type Codec, type Kept } from "./analysis/encoder
 import { keyMeter } from "./analysis/key";
 import { listen, modelReach, modelSampleRate } from "./analysis/music-model";
 import { qualityMeter, type Heard } from "./analysis/quality";
-import { downsample, loudnessMeter, thumbBuckets, toPeaks, waveformSampleRate, waveformSlices } from "./peaks";
+import { downsample, loudnessMeter, lufsReader, thumbBuckets, toPeaks, waveformSampleRate, waveformSlices } from "./peaks";
 
 type FileRow = { id: number; path: string; relPath: string; size: number; mtimeMs: number };
 
@@ -38,13 +38,17 @@ const unmeasured = sql`${trackWaveform.quality}->'traces' is null`;
 /** Whether a drawn waveform lacks its key, and the file doesn't say what that is. */
 const unkeyed = and(isNull(trackWaveform.key), isNull(track.tagKey));
 
+/** Whether a drawn waveform is from before its track's loudness was measured. */
+const unlevelled = sql`${trackWaveform.quality}->'loudness' is null`;
+
 /**
- * Whether a track (joined to its waveform, if any) still has to be analysed:
- * never drawn, drawn of an older file, failed, drawn at another detail, or
- * drawn before its quality or its key was measured or an encoder's marks were
- * looked for. With the music model (`reach`), one it hasn't listened to as well.
+ * Whether a track (joined to its waveform, if any) has to be read from the
+ * start: never drawn, drawn of an older file, failed, drawn at another detail,
+ * or drawn before its quality or its key was measured or an encoder's marks
+ * were looked for. With the music model (`reach`), one it hasn't listened to
+ * as well.
  */
-export const unanalysed = (reach: Reach) =>
+const unread = (reach: Reach) =>
   or(
     isNull(trackWaveform.trackId),
     ne(trackWaveform.size, track.size),
@@ -54,6 +58,9 @@ export const unanalysed = (reach: Reach) =>
     unkeyed,
     unheard(reach),
   );
+
+/** Whether a track still has to be analysed: read from the start, or only listened to for how loud it is (`level`). */
+export const unanalysed = (reach: Reach) => or(unread(reach), unlevelled);
 
 export { modelReach };
 
@@ -76,6 +83,34 @@ const readers = 4;
 /** How long a decode may go without any audio coming out before it is given up on: a read from a share that stalled. */
 const stallMs = 60_000;
 
+/** Stops a decode that has gone `stallMs` without anything coming out. `heard` is called each time something does, and `over` at its end. */
+function watchForStall(ffmpeg: ChildProcess) {
+  let stalled = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const heard = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      stalled = true;
+      ffmpeg.kill("SIGKILL");
+    }, stallMs);
+  };
+  heard();
+  return {
+    heard,
+    over: () => clearTimeout(timer),
+    get stalled() {
+      return stalled;
+    },
+  };
+}
+
+/**
+ * The ffmpeg output that says how loud a file is, on `pipe`, for `lufsReader`:
+ * EBU R128, over all of it. A mono file is measured as it is heard, from both
+ * speakers. The colon is escaped twice: for the filter, and for the list of them.
+ */
+const loudnessOutput = (pipe: number) => ["-map", "0:a:0", "-af", `ebur128=metadata=1:dualmono=true,ametadata=mode=print:key=lavfi.r128.I:file=pipe\\\\:${pipe}`, "-f", "null", "-"];
+
 /** What one decode of a file gives: its waveform, its key (null when it holds no notes), what its audio really holds, and with the model, its structure (null when not measured). */
 type Reading = { peaks: Uint8Array; key: Camelot | null; quality: Heard; structure: Structure | null };
 
@@ -83,9 +118,9 @@ type Reading = { peaks: Uint8Array; key: Camelot | null; quality: Heard; structu
  * Decodes a file once and measures it: its waveform and its key; the first minutes as
  * they are, as floats on a second pipe, for what the audio really holds
  * (`qualityMeter`); the same minutes in mono at each of `traceRates`, for the
- * marks of an encoder; and given `modelRate` (the model's sample rate) up to
- * `modelSeconds` at that rate on the last, for the music model. Fails when the
- * file can't be opened, ffmpeg stops short of a clean finish, or the read stalls.
+ * marks of an encoder; given `modelRate` (the model's sample rate) up to
+ * `modelSeconds` at that rate, for the music model; and on the last pipe how
+ * loud all of it is. Fails when the file can't be opened, ffmpeg stops short of a clean finish, or the read stalls.
  */
 async function readFile(command: string, source: LibrarySource, relPath: string, modelRate: number | null) {
   const target = await source.ffmpegInput(relPath);
@@ -101,25 +136,18 @@ async function readFile(command: string, source: LibrarySource, relPath: string,
         ...qualityOutput,
         ...traceOutputs,
         ...modelOutput,
+        ...loudnessOutput(7),
       ],
-      { stdio: ["ignore", "pipe", "pipe", "pipe", "pipe", "pipe", "pipe"] },
+      { stdio: ["ignore", "pipe", "pipe", "pipe", "pipe", "pipe", "pipe", "pipe"] },
     );
     const { stdout, stderr } = ffmpeg;
-    const [qualityPipe, tracePipe441, tracePipe48, modelPipe] = ffmpeg.stdio.slice(3);
-    if (!stdout || !stderr || !qualityPipe || !tracePipe441 || !tracePipe48 || !modelPipe) {
+    const [qualityPipe, tracePipe441, tracePipe48, modelPipe, loudnessPipe] = ffmpeg.stdio.slice(3);
+    if (!stdout || !stderr || !qualityPipe || !tracePipe441 || !tracePipe48 || !modelPipe || !loudnessPipe) {
       ffmpeg.kill("SIGKILL");
       return reject(new Error("ffmpeg's pipes didn't open."));
     }
-    let stalled = false;
-    let stall: ReturnType<typeof setTimeout> | undefined;
-    const waitForAudio = () => {
-      clearTimeout(stall);
-      stall = setTimeout(() => {
-        stalled = true;
-        ffmpeg.kill("SIGKILL");
-      }, stallMs);
-    };
-    waitForAudio();
+    const stall = watchForStall(ffmpeg);
+    const lufs = lufsReader();
     const meter = loudnessMeter();
     const key = keyMeter();
     const quality = qualityMeter();
@@ -128,7 +156,7 @@ async function readFile(command: string, source: LibrarySource, relPath: string,
       const keeper = runKeeper();
       const floats = floatReader();
       pipe.on("data", (chunk: Buffer) => {
-        waitForAudio();
+        stall.heard();
         keeper.add(floats(chunk));
       });
       return keeper;
@@ -137,26 +165,30 @@ async function readFile(command: string, source: LibrarySource, relPath: string,
     // so addresses are taken out. The start is kept, not the end, so an address is never cut off before its scheme.
     let said = "";
     stdout.on("data", (chunk: Uint8Array) => {
-      waitForAudio();
+      stall.heard();
       meter.add(chunk);
       key.add(chunk);
     });
     qualityPipe.on("data", (chunk: Buffer) => {
-      waitForAudio();
+      stall.heard();
       quality.add(chunk);
     });
     modelPipe.on("data", (chunk: Buffer) => {
-      waitForAudio();
+      stall.heard();
       samples.push(chunk);
+    });
+    loudnessPipe.on("data", (chunk: Buffer) => {
+      stall.heard();
+      lufs.add(chunk);
     });
     stderr.on("data", (chunk: Buffer) => (said = (said + chunk.toString()).slice(0, 2000)));
     ffmpeg.on("error", (error) => {
-      clearTimeout(stall);
+      stall.over();
       reject(error);
     });
     ffmpeg.on("close", (code) => {
-      clearTimeout(stall);
-      if (stalled) return reject(new Error(`No audio came out for ${stallMs / 1000}s, so it was stopped. Is the library reachable?`));
+      stall.over();
+      if (stall.stalled) return reject(new Error(`No audio came out for ${stallMs / 1000}s, so it was stopped. Is the library reachable?`));
       // An error partway leaves a waveform of part of the track, which would be kept as if it were all of it.
       if (code !== 0) reject(new Error(`ffmpeg exited with ${code ?? "a signal"}. ${said.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "<input>").trim().slice(-300)}`));
       else if (!meter.windows.length || !quality.heard) reject(new Error("No audio was decoded."));
@@ -164,7 +196,7 @@ async function readFile(command: string, source: LibrarySource, relPath: string,
         // A 44.1 kHz file is searched as it is; any other, brought to both rates an encoder would have worked at.
         const rates = quality.heard.sampleRate === traceRates[0] ? 1 : traceRates.length;
         const kept = keepers.slice(0, rates).map(({ runs }, i) => ({ sampleRate: traceRates[i]!, runs }));
-        resolve({ peaks: toPeaks(meter.windows), key: key.key(), quality: quality.heard, kept, samples });
+        resolve({ peaks: toPeaks(meter.windows), key: key.key(), quality: { ...quality.heard, loudness: lufs.lufs }, kept, samples });
       }
     });
   });
@@ -257,11 +289,46 @@ async function draw(command: string, source: LibrarySource, file: FileRow) {
 }
 
 /**
+ * Listens to how loud one track is and keeps that with the rest of its
+ * analysis, which it leaves as it is. For a track analysed before loudness was
+ * measured: seconds of work, where `draw` has the music model listen all over
+ * again. Returns whether it could.
+ */
+async function level(command: string, source: LibrarySource, file: FileRow) {
+  const target = await source.ffmpegInput(file.relPath);
+  const lufs = lufsReader();
+  const isRead = await new Promise<boolean>((resolve) => {
+    const ffmpeg = spawn(command, ["-v", "error", ...(target.preInputArgs ?? []), "-i", target.input, ...loudnessOutput(1)], { stdio: ["ignore", "pipe", "ignore"] });
+    const stall = watchForStall(ffmpeg);
+    ffmpeg.stdout.on("data", (chunk: Buffer) => {
+      stall.heard();
+      lufs.add(chunk);
+    });
+    const over = (code: number | null) => {
+      stall.over();
+      resolve(code === 0);
+    };
+    ffmpeg.on("error", () => over(null));
+    ffmpeg.on("close", over);
+  });
+  if (!isRead) {
+    console.warn(`[waveform] could not measure how loud ${file.path} is.`);
+    return false;
+  }
+  await db
+    .update(trackWaveform)
+    .set({ quality: sql`${trackWaveform.quality} || ${JSON.stringify({ loudness: lufs.lufs })}::jsonb` })
+    .where(and(eq(trackWaveform.trackId, file.id), eq(trackWaveform.size, file.size), eq(trackWaveform.mtimeMs, file.mtimeMs)));
+  return true;
+}
+
+/**
  * Draws the waveform of every track in a library that doesn't have one,
  * whose file has changed since it was drawn, or whose waveform was drawn at
  * another level of detail, measuring its key and what its audio really holds as
  * it goes, and with the music model its beat grid, tempo and sections (one drawn
- * before any of those could be measured is read again for it). One that failed is tried again by later scans, up
+ * before any of those could be measured is read again for it). One that only
+ * lacks how loud it is is listened to for that alone (`level`). One that failed is tried again by later scans, up
  * to `maxFailures` times, and by every full rescan or analysis (`full`). Run
  * at the end of a scan, so a track has its waveform from the moment it is
  * imported, and by Analyse tracks. `stopped` is asked before each file, and
@@ -277,7 +344,7 @@ export async function drawWaveforms(
   const command = await ffmpegCommand();
   const reach = await modelReach();
   const missing = await db
-    .select({ id: track.id, path: track.path, relPath: track.relPath, size: track.size, mtimeMs: track.mtimeMs })
+    .select({ id: track.id, path: track.path, relPath: track.relPath, size: track.size, mtimeMs: track.mtimeMs, isRead: sql<boolean>`not (${unread(reach)})` })
     .from(track)
     .leftJoin(trackWaveform, eq(trackWaveform.trackId, track.id))
     .where(
@@ -293,6 +360,8 @@ export async function drawWaveforms(
           and(unmeasured, sql`length(${trackWaveform.peaks}) = ${storedLength}`),
           // Drawn before its key was listened for, and the file doesn't say.
           and(unkeyed, sql`length(${trackWaveform.peaks}) = ${storedLength}`),
+          // Drawn before its loudness was measured.
+          and(unlevelled, sql`length(${trackWaveform.peaks}) = ${storedLength}`),
           // Drawn before the model was there to listen, or before it could name sections.
           reach ? and(unheard(reach), sql`length(${trackWaveform.peaks}) = ${storedLength}`) : undefined,
         ),
@@ -305,11 +374,11 @@ export async function drawWaveforms(
   await Promise.all(
     Array.from({ length: readers }, async () => {
       for (let file = missing[next++]; file && !options.stopped(); file = missing[next++]) {
-        const peaks = await draw(command, source, file).catch((error: unknown) => {
+        const isDone = await (file.isRead ? level : draw)(command, source, file).catch((error: unknown) => {
           console.warn(`[waveform] could not keep ${file.path}:`, error);
           return null;
         });
-        if (!peaks) failed++;
+        if (!isDone) failed++;
         options.onProgress(++done, missing.length);
       }
     }),

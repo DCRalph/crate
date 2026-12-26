@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { downsample, loudnessMeter, toPeaks } from "./peaks";
+import { downsample, loudnessMeter, lufsReader, toPeaks } from "./peaks";
 
 /** `seconds` of a square wave at `level`, as 16-bit little-endian mono at 4 kHz. */
 function tone(level: number, seconds: number) {
@@ -56,4 +56,22 @@ test("a small waveform keeps the loudest slice of each bucket", () => {
 
 test("a waveform shorter than its buckets is stretched across them", () => {
   expect(downsample([10, 20], 4)).toEqual([10, 10, 20, 20]);
+});
+
+/** What ffmpeg prints for each figure, given in chunks that end anywhere. */
+function reading(...figures: string[]) {
+  const reader = lufsReader();
+  const said = new TextEncoder().encode(figures.map((figure, i) => `frame:${i}    pts:${i * 4410}    pts_time:${i / 10}\nlavfi.r128.I=${figure}\n`).join(""));
+  for (let at = 0; at < said.length; at += 7) reader.add(said.subarray(at, at + 7));
+  return reader.lufs;
+}
+
+test("a track's loudness is the last figure ffmpeg gives, which is of all of it", () => {
+  expect(reading(...Array.from({ length: 50 }, () => "-23.100"), "-9.418")).toBe(-9.418);
+  expect(reading("-8")).toBe(-8);
+});
+
+test("silence, and too little to measure, has no loudness", () => {
+  expect(reading("-70.000", "-70.000")).toBeNull();
+  expect(reading()).toBeNull();
 });
