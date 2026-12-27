@@ -7,15 +7,16 @@ import type { Server } from "./servers";
 
 // What the server's analysis knows of a downloaded track, kept beside its
 // audio so that Automix, the waveforms and the visualisers need no connection:
-// the beats, sections and waveform a mix is planned from in one file, and the
-// waveform fine enough to see its beats, for Mix, in another. Tempo, key and
-// gain come with the track itself (`downloads.ts`). About 35 KB a track.
+// the beats, sections and waveform a mix is planned from in one file, and its
+// bass, mids and highs, fine enough to see its beats, for Mix, in another.
+// Tempo, key and gain come with the track itself (`downloads.ts`). About 75 KB
+// a track. A track downloaded before one of these was kept is given it too.
 
 type Library = ReturnType<typeof clientFor>["library"];
 type Input = { trackId: number };
 export type Analysis = Pick<MixTrack, "structure"> & { peaks: number[] };
 
-/** The files, in the order they are fetched: what a mix can't do without goes first. The fine waveform is decoded as it is asked for, so the server is given one at a time. Null is a track the server hasn't one for. */
+/** The files, in the order they are fetched: what a mix can't do without goes first. The bands are decoded as they are asked for, so the server is given one at a time. Null is a track the server hasn't one for. */
 const kinds = [
   {
     ending: "json",
@@ -25,10 +26,14 @@ const kinds = [
       return structure && peaks ? JSON.stringify({ structure, peaks } satisfies Analysis) : null;
     },
   },
-  { ending: "wave", atOnce: 1, ask: (library: Library, input: Input) => library.waveformDetail.query(input) },
+  { ending: "bands", atOnce: 1, ask: (library: Library, input: Input) => library.waveformBands.query(input) },
 ];
+/** What the bands took the place of, in 0.7. */
+const replaced = "wave";
 
-export const analysisFiles = (directory: Directory, trackId: number) => kinds.map(({ ending }) => new File(directory, `${trackId}.${ending}`));
+const fileOf = (directory: Directory, trackId: number, ending: string) => new File(directory, `${trackId}.${ending}`);
+/** Every file there may be for a track, for removing them with it. */
+export const analysisFiles = (directory: Directory, trackId: number) => [...kinds.map(({ ending }) => ending), replaced].map((ending) => fileOf(directory, trackId, ending));
 
 /** Files the server had nothing for, by address. They aren't asked for again until `askAgain`. */
 const without = new Set<string>();
@@ -47,7 +52,7 @@ export async function gatherAnalysis(server: Server, directory: Directory, wante
     while (mayGoOn() && directory.exists) {
       const here = new Set(directory.list().map((item) => item.name));
       const missing = wanted()
-        .map((trackId) => ({ trackId, file: new File(directory, `${trackId}.${ending}`) }))
+        .map((trackId) => ({ trackId, file: fileOf(directory, trackId, ending) }))
         .filter(({ file }) => !here.has(file.name) && !without.has(file.uri))
         .slice(0, atOnce);
       if (!missing.length) break;
@@ -60,6 +65,7 @@ export async function gatherAnalysis(server: Server, directory: Directory, wante
             else if (directory.exists && wanted().includes(trackId)) {
               file.write(found);
               hasNew = true;
+              if (ending === "bands" && here.has(`${trackId}.${replaced}`)) fileOf(directory, trackId, replaced).delete();
             }
             return true;
           } catch (failure) {
@@ -78,8 +84,8 @@ export async function gatherAnalysis(server: Server, directory: Directory, wante
 
 /** Reads back what a mix is planned from. Null when it isn't on the phone. */
 export function readAnalysis(directory: Directory, trackId: number) {
-  const [file] = analysisFiles(directory, trackId);
-  if (!file?.exists) return null;
+  const file = fileOf(directory, trackId, "json");
+  if (!file.exists) return null;
   try {
     return JSON.parse(file.textSync()) as Analysis;
   } catch {
@@ -89,8 +95,8 @@ export function readAnalysis(directory: Directory, trackId: number) {
   }
 }
 
-/** Reads back the fine waveform, as the server gives it. */
-export function readFineWaveform(directory: Directory, trackId: number) {
-  const [, file] = analysisFiles(directory, trackId);
-  return file?.exists ? file.textSync() : null;
+/** Reads back the bands, as the server gives them. */
+export function readBandsFile(directory: Directory, trackId: number) {
+  const file = fileOf(directory, trackId, "bands");
+  return file.exists ? file.textSync() : null;
 }

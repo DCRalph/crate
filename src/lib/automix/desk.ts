@@ -1,8 +1,10 @@
+import { readBands } from "~/lib/bands";
 import { phraseStarts } from "~/lib/automix/plan";
 import type { Structure } from "~/lib/structure";
 import type { countdown } from "./countdown";
-import { cuesOf, headedFor, type Cue } from "./cues";
-import type { LaneCue, LaneTrack } from "./lanes";
+import { headedFor, type Cue } from "./cues";
+import type { Turned } from "./heard";
+import type { LaneTrack, Ruled } from "./lanes";
 import { clock, momentOf, movesAhead, type MixState, type MoveAhead } from "./moment";
 import { flat, movesAt, type Channel } from "./moves";
 import type { MixPlan } from "./plan";
@@ -26,18 +28,18 @@ export const silent: Channel = { ...flat, fader: 0 };
 const litMs = 400;
 /** Beats ahead that a knob says it is going to be turned. */
 const warnBeats = 32;
-const knobs = ["high", "mid", "low", "filter", "fader"] as const satisfies (keyof Channel)[];
+const knobNames = ["high", "mid", "low", "filter", "fader"] as const satisfies (keyof Channel)[];
 
 /** A knob: where it is, whether it is moving, whether a hand has it, and where the mix turns it next, in how many beats. */
 export type Setting = { value: number; lit: boolean; held: boolean; next: ReturnType<typeof headedFor> };
-export type Strip = Record<(typeof knobs)[number], Setting>;
+export type Strip = Record<(typeof knobNames)[number], Setting>;
 /** What of the desk isn't drawn afresh every frame: only what has changed enough to see. */
 export type Shown = { strips: [Strip, Strip]; count: ReturnType<typeof countdown> | null; moves: MoveAhead[] };
 
 const round = (value: number, step: number) => Math.round(value / step) * step;
 const stripOf = (channel: Channel, before: Channel | undefined, nextOf: (knob: keyof Channel) => Setting["next"] = () => null, hand: Partial<Channel> = {}) =>
   Object.fromEntries(
-    knobs.map((knob) => {
+    knobNames.map((knob) => {
       const held = hand[knob] !== undefined;
       // Only what the mix turns is lit. One a hand has stays where it is, whatever was coming.
       const lit = !held && !!before && Math.abs(channel[knob] - before[knob]) > 1e-4;
@@ -69,6 +71,12 @@ export function deskReader() {
   let before: { at: number; channels: readonly [Channel, Channel] }[] = [];
   let shown = nothingShown;
   let planBefore: MixPlan | undefined;
+  /** What a hand has of each deck, from where it was last turned, or from now once the music has been taken back past that. */
+  let turned: readonly [Turned | null, Turned | null] = [null, null];
+  const turnedBy = (last: Turned | null, knobs: Partial<Channel>, at: number) => {
+    if (!Object.keys(knobs).length) return null;
+    return last && at >= last.since && knobNames.every((knob) => last.knobs[knob] === knobs[knob]) ? last : { since: at, knobs };
+  };
   return ({ mix, cues, out, heard, time }: { mix: MixState | null; cues: readonly Cue[]; out: Slot; heard: Heard; /** In milliseconds. */ time: number }) => {
     const plan = mix?.plan;
     const moment = mix && momentOf(mix, heard.now);
@@ -86,6 +94,8 @@ export function deskReader() {
       { ...channels[0], ...hands[0] },
       { ...channels[1], ...hands[1] },
     ];
+    const places = out === 0 ? [outAt, intoAt] as const : [intoAt, outAt] as const;
+    turned = [turnedBy(turned[0], hands[0], places[0]), turnedBy(turned[1], hands[1], places[1])];
 
     // Another plan sets the knobs elsewhere, which isn't turning them.
     if (plan !== planBefore) before = [];
@@ -105,31 +115,26 @@ export function deskReader() {
     if (JSON.stringify(shown) !== JSON.stringify(next)) shown = next;
     return {
       shown,
-      channels,
+      turned,
       /** Where each deck is and how fast it moves, the outgoing one first. */
       out: { at: outAt, speed: outSpeed },
       into: { at: intoAt, speed: (plan?.rate ?? 1) * outSpeed },
-      /** Seconds until the change from one to the other. */
-      swapIn: plan ? (plan.swap - outAt) / outSpeed : null,
       /** What the next track's lane says until its start comes into sight. */
       waiting: !plan ? `${clock(-intoAt)} until it plays` : moment?.count.until === "start" ? `${clock(moment.count.beats * plan.beat)} until it comes in` : null,
     };
   };
 }
 
-/** A mix's moves by the track they are made on, in that track's own time. */
-export function laneCues(plan: MixPlan): Record<Cue["deck"], LaneCue[]> {
-  const cues = cuesOf(plan);
-  const of = (deck: Cue["deck"], at: (t: number) => number) => cues.filter((cue) => cue.deck === deck).map(({ from, to, label }) => ({ from: at(from), to: at(to), label }));
-  return { out: of("out", (t) => t), into: of("into", (t) => plan.cue + (t - plan.swap) * plan.rate) };
-}
+/** The mix the ruler between the decks counts to. */
+export const ruledBy = (plan: MixPlan | undefined, out: Slot): Ruled | null => (plan ? { out, swap: plan.swap, end: plan.end, label: plan.kind === "cut" ? "CUT" : "SWAP" } : null);
 
-/** What a deck's lane is drawn from: `fine` is `library.waveformDetail`'s answer, and `coarse` stands in until that has been decoded. */
-export const laneTrack = (duration: number, structure: Structure | null | undefined, coarse: readonly number[] | null | undefined, fine: string | null | undefined): LaneTrack => ({
-  peaks: fine ? Uint8Array.from(atob(fine), (char) => char.charCodeAt(0)) : (coarse ?? null),
+const noBand = new Uint8Array(0);
+/** What a deck's lane is drawn from: `bands` is `library.waveformBands`'s answer, and `coarse`, all one colour, stands in until that has been decoded. */
+export const laneTrack = (duration: number, structure: Structure | null | undefined, coarse: readonly number[] | null | undefined, bands: string | null | undefined): LaneTrack => ({
+  bands: bands ? readBands(bands) : coarse ? [noBand, Uint8Array.from(coarse), noBand] : null,
   duration,
   beats: structure?.beats ?? [],
   bars: new Set(structure?.bars),
   phrases: new Set(structure ? phraseStarts(structure) : []),
-  sections: structure?.sections ?? [],
+  sections: (structure?.sections ?? []).filter(({ type }, i, all) => all[i - 1]?.type !== type),
 });

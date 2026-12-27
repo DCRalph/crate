@@ -35,7 +35,7 @@ import {
 import { trackBpm } from "~/server/library/track-bpm";
 import { trackKey } from "~/server/library/track-key";
 import { copiesOf } from "~/server/library/versions";
-import { structureOf, waveformDetail, waveformOf, waveformThumbs } from "~/server/library/waveform";
+import { structureOf, waveformBands, waveformDetail, waveformOf, waveformThumbs } from "~/server/library/waveform";
 import { buildListQuery, listResult, type ListColumnMap } from "~/server/list/build-list-query";
 import { createListInputSchema } from "~/server/list/list-input";
 import { recordPlay } from "~/server/logs";
@@ -258,7 +258,14 @@ export const libraryRouter = router({
     return waveformOf(found.id);
   }),
 
-  /** A track's loudness 50 times a second, as base64 of a byte each, to draw it beat by beat. Decoded now, so only ask for what is on screen. Null when it can't be read. */
+  /** A track's bass, mids and highs, to draw it beat by beat (`readBands`). Decoded now, so only ask for what is on screen or being downloaded. Null when it can't be read. */
+  waveformBands: protectedProcedure.input(z.object({ trackId: z.number().int() })).query(async ({ ctx, input }) => {
+    const [found] = await listTracks(ctx.scope, { where: eq(track.id, input.trackId) });
+    if (!found) throw new TRPCError({ code: "NOT_FOUND", message: "Track not found." });
+    return waveformBands(found.id, found.duration);
+  }),
+
+  /** The same in one, for the iOS app before 0.8. */
   waveformDetail: protectedProcedure.input(z.object({ trackId: z.number().int() })).query(async ({ ctx, input }) => {
     const [found] = await listTracks(ctx.scope, { where: eq(track.id, input.trackId) });
     if (!found) throw new TRPCError({ code: "NOT_FOUND", message: "Track not found." });

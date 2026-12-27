@@ -7,38 +7,42 @@ import { Cover } from "~/components/library/cover";
 import { Button } from "~/components/ui/button";
 import { phraseLights } from "~/lib/automix/countdown";
 import { cuesOf } from "~/lib/automix/cues";
-import { deskReader, laneCues, laneTrack, noMix, nothingShown, type Slot, type Strip } from "~/lib/automix/desk";
-import { drawLanes, type Lane, type LaneColours } from "~/lib/automix/lanes";
+import { deskReader, laneTrack, noMix, nothingShown, ruledBy, type Slot, type Strip } from "~/lib/automix/desk";
+import { heardAlong } from "~/lib/automix/heard";
+import { deckColours, drawLanes, ghostColour, type Lane, type LaneColours } from "~/lib/automix/lanes";
+import { momentOf } from "~/lib/automix/moment";
 import { kill } from "~/lib/automix/moves";
 import { formatDuration } from "~/lib/format";
 import type { WebTrack } from "~/server/api/routers/library";
 import { cn } from "~/lib/utils";
 import { useTRPC } from "~/trpc/react";
 import { useDesk } from "./mix-desk";
+import { MixOverview } from "./mix-overview";
 import { MovesAhead } from "./moves-ahead";
 import { upcomingTrack, usePlayer } from "./store";
 
 /** The least time between two drawings, in milliseconds. A fast display has no need of more. */
 const frameMs = 12;
 
-/** What a deck's lane is drawn from: its beats and sections, and its waveform, coarse until the fine one has been decoded. */
+/** What a deck's lane is drawn from: its beats and sections, and its waveform, coarse until its bands have been decoded. */
 function useLane(track: WebTrack | undefined) {
   const trpc = useTRPC();
   const input = { trackId: track?.id ?? 0 };
   const options = { enabled: track !== undefined, staleTime: Infinity };
   const structure = useQuery(trpc.library.structure.queryOptions(input, options)).data;
   const coarse = useQuery(trpc.library.waveform.queryOptions(input, options)).data;
-  const fine = useQuery(trpc.library.waveformDetail.queryOptions(input, { ...options, retry: false })).data;
+  const bands = useQuery(trpc.library.waveformBands.queryOptions(input, { ...options, retry: false })).data;
   const duration = track?.duration;
   return useMemo(() => {
     if (duration === undefined) return null;
-    return { lane: laneTrack(duration, structure, coarse, fine), bpm: structure?.bpm ?? null };
-  }, [structure, coarse, fine, duration]);
+    return { lane: laneTrack(duration, structure, coarse, bands), whole: { peaks: coarse ?? null, duration }, bpm: structure?.bpm ?? null };
+  }, [structure, coarse, bands, duration]);
 }
 
 /**
- * Now playing's Mix: the two decks one over the other on their beats, and the
- * mixer under them, moving as Automix works it. The knobs are there to watch.
+ * Now playing's Mix: the two decks either side of one ruler of beats, both
+ * tracks whole in a strip under them, and the mixer, moving as Automix works
+ * it. The knobs are there to watch.
  * A track stays on its deck: once it has taken over, the next one is put on
  * the other. It draws each frame only while the music plays; paused, it shows
  * where everything is with one frame.
@@ -63,8 +67,10 @@ export function MixView({ track, time, playing, bar }: { track: WebTrack; time: 
   const colours = useRef<LaneColours | null>(null);
   const [read] = useState(deskReader);
   const [shown, setShown] = useState(nothingShown);
-  const cues = useMemo(() => (mix ? cuesOf(mix.plan) : []), [mix]);
-  const moves = useMemo(() => (mix ? laneCues(mix.plan) : { out: [], into: [] }), [mix]);
+  const plan = mix?.plan;
+  const cues = useMemo(() => (plan ? cuesOf(plan) : []), [plan]);
+  const ruled = useMemo(() => ruledBy(plan, out), [plan, out]);
+  const heard = useMemo(() => ({ out: heardAlong(plan, "out"), into: heardAlong(plan, "into") }), [plan]);
   const titles = mix && { out: mix.from.title, into: mix.to.title };
   const redraw = useRef(() => {});
 
@@ -73,14 +79,12 @@ export function MixView({ track, time, playing, bar }: { track: WebTrack; time: 
     const g = element.getContext("2d");
     const look = useDesk.getState().look?.();
     if (!g || !look) return playing;
-    const plan = mix?.plan;
     const desk = read({ mix, cues, out, heard: { ...look, duration: track.duration, playing }, time: performance.now() });
     const laneOf = (slot: Slot): Lane | null => {
       const lane = (slot === 0 ? firstLane : secondLane)?.lane;
       if (!lane) return null;
       const deck = slot === out ? "out" : "into";
-      const waiting = deck === "into" ? desk.waiting : null;
-      return { track: lane, ...desk[deck], level: desk.channels[slot].fader, waiting, cues: moves[deck] };
+      return { track: lane, ...desk[deck], heard: heard[deck], waiting: deck === "into" ? desk.waiting : null };
     };
     colours.current ??= coloursOf(element);
     const ratio = element.width / Math.max(1, element.clientWidth);
@@ -89,7 +93,7 @@ export function MixView({ track, time, playing, bar }: { track: WebTrack; time: 
       width: element.clientWidth,
       height: element.clientHeight,
       lanes: [laneOf(0), laneOf(1)],
-      swap: desk.swapIn === null ? null : { in: desk.swapIn, label: plan?.kind === "cut" ? "CUT" : "BASS SWAP" },
+      ruled,
       colours: colours.current,
     });
     setShown(desk.shown);
@@ -147,10 +151,14 @@ export function MixView({ track, time, playing, bar }: { track: WebTrack; time: 
     <div className="@container flex min-h-0 flex-1 flex-col">
       {bar}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <div className="grid min-h-[22rem] flex-1 gap-x-4 gap-y-3 px-4 pt-4 pb-5 sm:px-6 @3xl:grid-cols-[13rem_minmax(0,1fr)] @3xl:grid-rows-2 @max-3xl:grid-rows-[auto_minmax(0,1fr)_auto] lg:px-8">
+        <div className="flex min-h-[27rem] flex-1 flex-col gap-2.5 px-4 pt-3 pb-4 sm:px-6 lg:px-8">
           <DeckName track={first} bpm={firstLane?.bpm ?? null} rate={mix ? (out === 0 ? mix.plan.speed : mix.plan.rate * mix.plan.speed) : undefined} lit={playing && live === 0} />
-          <canvas ref={canvas} aria-hidden className="size-full min-h-0 min-w-0 @3xl:col-start-2 @3xl:row-span-2 @3xl:row-start-1" />
+          {/* Out of the flow, so that the height it was last drawn at doesn't hold the page open. */}
+          <div className="relative min-h-0 flex-1">
+            <canvas ref={canvas} aria-hidden className="absolute inset-0 size-full" />
+          </div>
           <DeckName track={second} bpm={secondLane?.bpm ?? null} rate={mix ? (out === 1 ? mix.plan.speed : mix.plan.rate * mix.plan.speed) : undefined} lit={playing && live === 1} />
+          <MixOverview plan={plan} out={out} first={firstLane?.whole ?? null} second={secondLane?.whole ?? null} at={mix ? momentOf(mix, time).outAt : time} className="h-9 shrink-0" />
         </div>
         {titles && shown.moves.length ? <MovesAhead moves={shown.moves} titles={titles} className="border-t px-4 py-2.5 sm:px-6 lg:px-8" /> : null}
         <div className="night console grid shrink-0 items-center gap-x-5 gap-y-4 px-4 py-4 sm:px-6 @2xl:grid-cols-2 @4xl:grid-cols-[minmax(0,1fr)_15rem_minmax(0,1fr)] lg:px-8">
@@ -197,7 +205,7 @@ export function MixView({ track, time, playing, bar }: { track: WebTrack; time: 
   );
 }
 
-/** The canvas's colours, read from the page's own. */
+/** The canvas's colours, read from the page's own where it has them. */
 function coloursOf(element: HTMLElement): LaneColours {
   const style = getComputedStyle(element);
   const read = (name: string) => style.getPropertyValue(name).trim();
@@ -205,33 +213,36 @@ function coloursOf(element: HTMLElement): LaneColours {
     text: read("--chrome"),
     muted: read("--chrome-2"),
     box: read("--field"),
-    strip: read("--cab-3"),
-    swap: read("--band"),
+    veil: read("--glass"),
+    strip: read("--cab-2"),
+    stripOn: read("--cab-3"),
+    swap: read("--strip"),
     ink: read("--ink"),
     now: read("--lamp"),
-    print: read("--strip"),
-    // Chrome, and the day cabinet's seafoam, to tell the decks apart.
-    waves: [read("--chrome"), "#7fb8b0"],
+    bass: read("--band"),
+    ghost: ghostColour,
+    decks: deckColours,
     font: style.fontFamily,
+    numbers: read("--font-display"),
   };
 }
 
 /** What is on a deck: its cover, lit on the one that is the current track, its name, tempo (and what it is played at to match) and key. */
 function DeckName({ track, bpm, rate, lit }: { track: WebTrack | undefined; bpm: number | null; rate: number | undefined; lit: boolean }) {
-  if (!track) return <div className="self-center max-sm:hidden" />;
+  if (!track) return <div className="h-11 shrink-0" />;
   const own = bpm ?? track.bpm;
   const [is, played] = [own && Math.round(own), own && rate && Math.round(own * rate)];
   return (
-    <div className="flex min-w-0 items-center gap-3 self-center">
-      <Cover key={track.id} type="track" id={track.id} size={112} glow={lit ? "lit" : true} className="size-14 shrink-0" />
-      <div className="min-w-0">
-        <p className="t-label line-clamp-2 text-[13px] leading-[1.3] break-words">{track.title}</p>
+    <div className="flex h-11 min-w-0 shrink-0 items-center gap-3">
+      <Cover key={track.id} type="track" id={track.id} size={112} glow={lit ? "lit" : true} className="size-11 shrink-0" />
+      <div className="min-w-0 @max-3xl:flex-1">
+        <p className="t-label truncate text-[13px] leading-[1.3]">{track.title}</p>
         <p className="text-muted-foreground truncate text-[13px]">{track.artistName}</p>
-        <p className="mt-1 flex gap-1.5">
-          {is ? <span className="plate shadow-[inset_0_0_0_1px_var(--cab-line)]" aria-label={`${is} BPM${played && played !== is ? `, played at ${played}` : ""}`}>{played && played !== is ? `${is} → ${played}` : is}</span> : null}
-          {track.key ? <span className="plate shadow-[inset_0_0_0_1px_var(--cab-line)]" aria-label={`Key ${track.key}`}>{track.key}</span> : null}
-        </p>
       </div>
+      <p className="flex shrink-0 gap-1.5 @3xl:ml-2">
+        {is ? <span className="plate shadow-[inset_0_0_0_1px_var(--cab-line)]" aria-label={`${is} BPM${played && played !== is ? `, played at ${played}` : ""}`}>{played && played !== is ? `${is} → ${played}` : is}</span> : null}
+        {track.key ? <span className="plate shadow-[inset_0_0_0_1px_var(--cab-line)]" aria-label={`Key ${track.key}`}>{track.key}</span> : null}
+      </p>
     </div>
   );
 }

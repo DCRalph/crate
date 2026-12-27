@@ -1,7 +1,7 @@
 import { Directory, File, Paths } from "expo-file-system";
 import { create } from "zustand";
 
-import { analysisFiles, askAgain, gatherAnalysis, readAnalysis, readFineWaveform } from "./analysis";
+import { analysisFiles, askAgain, gatherAnalysis, readAnalysis, readBandsFile } from "./analysis";
 import { clientFor, type Track } from "./api";
 import { arrivesAs, fetchSealed, sentAs } from "./media";
 import { useNetwork } from "./network";
@@ -20,8 +20,8 @@ import { useSettings, type Quality } from "./settings";
 // changes, `refresh` fetches every track that would come out different now;
 // each one here plays until its new copy has arrived and taken its place.
 //
-// What the server's analysis knows of each track comes too (`analysis.ts`), so
-// that Automix mixes them with no connection.
+// What the server's analysis knows of each track always comes too
+// (`analysis.ts`), so that Automix mixes them and Mix draws them with no connection.
 
 type Download = {
   track: Track;
@@ -89,9 +89,9 @@ export function downloadOf(serverId: string, trackId: number) {
 /** A downloaded track's details as the server last gave them: its gain and key may have been worked out since it was queued. */
 export const latestOf = (serverId: string, track: Track) => useDownloads.getState().shelves[serverId]?.tracks[track.id]?.track ?? track;
 
-/** What a mix of a downloaded track is planned from, and its fine waveform. Null when they aren't on the phone. */
+/** What a mix of a downloaded track is planned from, and its bass, mids and highs. Null when they aren't on the phone. */
 export const analysisOf = (serverId: string, trackId: number) => readAnalysis(shelfDirectory(serverId), trackId);
-export const fineWaveformOf = (serverId: string, trackId: number) => readFineWaveform(shelfDirectory(serverId), trackId);
+export const bandsOf = (serverId: string, trackId: number) => readBandsFile(shelfDirectory(serverId), trackId);
 
 const index = () => new File(Paths.document, "downloads.json");
 const write = (shelves: Downloads["shelves"]) => {

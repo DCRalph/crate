@@ -17,7 +17,7 @@ import { deck, font, glass, glassLine, GroundContext, label, lamp } from "@/lib/
 import { Draggable } from "./drag";
 import { Like } from "./like";
 import { LitCover } from "./lit-cover";
-import { DeckName, Lanes, useMixDesk } from "./mix-desk";
+import { Decks, useMixDesk } from "./mix-desk";
 import { MixCount, SmallChannel } from "./mix-view";
 import { GlassGround } from "./window";
 import { Fade } from "./screen-header";
@@ -224,12 +224,10 @@ function Playing({ track }: { track: Track }) {
 
 /** The mix in a column: both decks moving past, how long until the next change, and the mixer to watch. Its own page has the one to use. */
 function SideMix({ track }: { track: Track }) {
-  const { decks, lanes, strips, count: until, message, action } = useMixDesk(track);
+  const { decks, lanes, overview, strips, count: until, message, action } = useMixDesk(track);
   return (
     <View style={{ flex: 1 }}>
-      <DeckName {...decks[0]} style={styles.deckName} />
-      <Lanes {...lanes} style={{ marginHorizontal: 14 }} />
-      <DeckName {...decks[1]} style={styles.deckName} />
+      <Decks decks={decks} lanes={lanes} overview={overview} side={14} />
       <View style={styles.desk}>
         <MixCount count={until} message={message} action={action} style={{ flexDirection: "column", alignItems: "stretch" }} />
         <View style={{ flexDirection: "row" }}>
@@ -260,5 +258,4 @@ const styles = StyleSheet.create({
   time: { fontFamily: font.body, fontSize: 12.5, color: deck.chrome2, fontVariant: ["tabular-nums"] },
   landing: { position: "absolute", left: 10, right: 10, height: 3, borderRadius: 2, backgroundColor: lamp, shadowColor: lamp, shadowOpacity: 0.8, shadowRadius: 5, shadowOffset: { width: 0, height: 0 } },
   name: { fontFamily: font.num, fontSize: 30, lineHeight: 32, color: deck.chrome, textTransform: "uppercase" },
-  deckName: { paddingHorizontal: 14 },
 });

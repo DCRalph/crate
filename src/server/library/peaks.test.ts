@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 
-import { downsample, loudnessMeter, toPeaks } from "./peaks";
+import { readBands } from "~/lib/bands";
+import { bandMeter, downsample, loudnessMeter, toBands, toPeaks } from "./peaks";
 
 /** `seconds` of a square wave at `level`, as 16-bit little-endian mono at 4 kHz. */
 function tone(level: number, seconds: number) {
@@ -56,4 +57,24 @@ test("a small waveform keeps the loudest slice of each bucket", () => {
 
 test("a waveform shorter than its buckets is stretched across them", () => {
   expect(downsample([10, 20], 4)).toEqual([10, 10, 20, 20]);
+});
+
+test("the three bands of a track share a scale, and are read back as they were measured", () => {
+  // Two seconds of bass, mids and highs at once: the mids at half the bass, and the highs only in the second one.
+  const samples = new Int16Array(22_050 * 2 * 3).map((_, i) => [8000, 4000, i < 22_050 * 3 ? 0 : 2000][i % 3]!);
+  const audio = new Uint8Array(samples.buffer);
+  const meter = bandMeter();
+  // An odd size, so chunks end halfway through a sample and between the bands.
+  for (let at = 0; at < audio.length; at += 4099) meter.add(audio.subarray(at, at + 4099));
+  const [low, mid, high] = readBands(Buffer.from(toBands(meter.windows)).toString("base64"));
+  expect([low.length, mid.length, high.length]).toEqual([100, 100, 100]);
+  expect(low[10]).toBe(255);
+  expect(mid[10]).toBeGreaterThan(high[60]!);
+  expect(mid[10]).toBeLessThan(255);
+  expect([high[10], high[60]! > 0]).toEqual([0, true]);
+});
+
+test("a set hours long is sent in no more than a long track is", () => {
+  const long = new Array<number>(3 * 60 * 60 * 50).fill(500);
+  expect(toBands([long, long, long])).toHaveLength(3 * 20 * 60 * 50);
 });

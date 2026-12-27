@@ -1,39 +1,36 @@
 "use dom";
 
-import { useEffect, useEffectEvent, useMemo, useRef, useState, type Ref } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type Ref } from "react";
 import { useDOMImperativeHandle, type DOMImperativeFactory, type DOMProps } from "expo/dom";
 
-import { laneTrack } from "~/lib/automix/desk";
-import { drawLanes, type LaneColours, type LaneCue } from "~/lib/automix/lanes";
-import type { Structure } from "~/lib/structure";
+import type { Slot } from "~/lib/automix/desk";
+import type { Turned } from "~/lib/automix/heard";
+import { drawLanes, type LaneColours } from "~/lib/automix/lanes";
 import { runningPlace } from "./dom-clock";
+import { loadFonts } from "./dom-fonts";
+import { useLanes, type LanesFeed, type Two } from "./use-lanes";
 
-type Two<T> = [T, T];
-/** Where both decks are, how fast each plays and how loud its channel is, how many seconds off the swap is, and what a lane says until its track comes into sight. */
-export type LanesFeed = { feed: (at: Two<number>, speed: Two<number>, level: Two<number>, swapIn: number | null, waiting: Two<string | null>) => void };
-export type StageLane = { duration: number; structure: Structure | null; coarse: number[] | null; fine: string | null; cues: LaneCue[] };
-type Props = { ref: Ref<LanesFeed>; lanes: Two<StageLane | null>; swapLabel: string; colours: LaneColours; playing: boolean; dom?: DOMProps };
+type Props = { ref: Ref<LanesFeed>; colours: LaneColours; playing: boolean; dom?: DOMProps } & Parameters<typeof useLanes>[0];
 
 /** Both decks' waveforms moving past now, drawn as the website draws them. It draws only while the music plays. */
-export default function LanesStage({ ref, lanes, swapLabel, colours, playing }: Props) {
+export default function LanesStage({ ref, lanes, plan, out, colours, playing }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [places] = useState(() => [runningPlace(), runningPlace()] as const);
-  const told = useRef<{ speed: Two<number>; level: Two<number>; swap: { at: number; deck: 0 | 1 } | null; waiting: Two<string | null> }>({ speed: [1, 1], level: [1, 0], swap: null, waiting: [null, null] });
-  const tracks = useMemo(() => lanes.map((lane) => lane && laneTrack(lane.duration, lane.structure, lane.coarse, lane.fine)), [lanes]);
+  const told = useRef<{ speed: Two<number>; waiting: Two<string | null> }>({ speed: [1, 1], waiting: [null, null] });
+  const { ruled, turn, laneOf, drawn } = useLanes({ lanes, plan, out });
   const redraw = useRef(() => {});
 
   useDOMImperativeHandle(
     // What comes over the bridge is plain JSON, so it is typed as that here and read with care.
     ref as Ref<DOMImperativeFactory>,
     () => ({
-      feed: (at, speed, level, swapIn, waiting) => {
-        const [ats, speeds, levels] = [at, speed, level] as Two<number>[];
-        if (!ats || !speeds || !levels) return;
+      feed: (at, speed, waiting, turned) => {
+        const [ats, speeds] = [at, speed] as Two<number>[];
+        if (!ats || !speeds) return;
         const moves = playing ? 1 : 0;
         ([0, 1] as const).forEach((deck) => places[deck].told(ats[deck], speeds[deck] * moves));
-        // Kept as a place in the louder deck's track, so that it moves with it in between.
-        const deck = levels[0] >= levels[1] ? 0 : 1;
-        told.current = { speed: speeds, level: levels, swap: typeof swapIn === "number" ? { at: ats[deck] + swapIn * speeds[deck], deck } : null, waiting: waiting as Two<string | null> };
+        told.current = { speed: speeds, waiting: waiting as Two<string | null> };
+        turn(turned as Two<Turned | null>);
         if (!playing) redraw.current();
       },
     }),
@@ -43,15 +40,11 @@ export default function LanesStage({ ref, lanes, swapLabel, colours, playing }: 
   const paint = useEffectEvent((element: HTMLCanvasElement) => {
     const g = element.getContext("2d");
     if (!g) return false;
-    const { speed, level, swap, waiting } = told.current;
-    const at: Two<number> = [places[0].now(), places[1].now()];
-    const laneOf = (deck: 0 | 1) => {
-      const [lane, track] = [lanes[deck], tracks[deck]];
-      return lane && track ? { track, at: at[deck], speed: speed[deck], level: level[deck], waiting: waiting[deck], cues: lane.cues } : null;
-    };
+    const { speed, waiting } = told.current;
+    const lane = (slot: Slot) => laneOf(slot, places[slot].now(), speed[slot], waiting[slot]);
     const ratio = element.width / Math.max(1, element.clientWidth);
     g.setTransform(ratio, 0, 0, ratio, 0, 0);
-    drawLanes(g, { width: element.clientWidth, height: element.clientHeight, lanes: [laneOf(0), laneOf(1)], swap: swap && { in: (swap.at - at[swap.deck]) / speed[swap.deck], label: swapLabel }, colours });
+    drawLanes(g, { width: element.clientWidth, height: element.clientHeight, lanes: [lane(0), lane(1)], ruled, colours });
     return playing;
   });
 
@@ -81,7 +74,8 @@ export default function LanesStage({ ref, lanes, swapLabel, colours, playing }: 
       redraw.current = () => {};
     };
   }, []);
-  useEffect(() => redraw.current(), [playing, lanes]);
+  useEffect(() => redraw.current(), [playing, drawn]);
+  useEffect(() => void loadFonts().then(() => redraw.current(), () => {}), []);
 
   return <canvas ref={canvas} style={{ position: "fixed", inset: 0, width: "100vw", height: "100vh" }} />;
 }

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { deskReader } from "./desk";
+import type { Channel } from "./moves";
 import type { MixPlan } from "./plan";
 
 const plan: MixPlan = { kind: "blend", start: 200, swap: 216, end: 232, cue: 20, entry: 4, rate: 1, speed: 1, glide: 190, beat: 0.5, harmonic: true, inStep: true, drums: true };
@@ -27,4 +28,15 @@ test("a knob in someone's hand stays where they put it, and the rest are the mix
   expect(shown.strips[0].low.held).toBe(false);
   // The bass has swapped, as planned.
   expect(shown.strips[1].low.value).toBe(0);
+});
+
+test("a turned knob is remembered from where it was turned, until it is given back", () => {
+  const read = deskReader();
+  const turned = (now: number, hand: Partial<Channel>) => read({ mix: null, cues: [], out: 0, heard: { now, isMixing: false, duration: 240, speed: 1, channels: null, hands: [hand, {}], playing: true }, time: 0 }).turned[0];
+  expect(turned(60, { low: -12 })).toEqual({ since: 60, knobs: { low: -12 } });
+  expect(turned(70, { low: -12 })?.since).toBe(60);
+  expect(turned(80, { low: -20 })?.since).toBe(80);
+  // Taken back to before that, it is still in the hand.
+  expect(turned(30, { low: -20 })?.since).toBe(30);
+  expect(turned(40, {})).toBeNull();
 });

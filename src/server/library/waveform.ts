@@ -17,7 +17,7 @@ import { levelMeter, levelOutput, type Level } from "./analysis/level";
 import { listen, modelReach, modelSampleRate } from "./analysis/music-model";
 import { qualityMeter, type Heard } from "./analysis/quality";
 import { swingOf } from "./analysis/swing";
-import { downsample, loudnessMeter, thumbBuckets, toPeaks, waveformSampleRate, waveformSlices } from "./peaks";
+import { bandFilter, bandMeter, downsample, loudnessMeter, thumbBuckets, toBands, toPeaks, waveformSampleRate, waveformSlices } from "./peaks";
 
 type FileRow = { id: number; path: string; relPath: string; size: number; mtimeMs: number };
 
@@ -374,32 +374,44 @@ export async function waveformOf(trackId: number) {
   return peaks ? [...peaks] : null;
 }
 
-/** The longest track drawn beat by beat, in seconds. Anything longer is a recorded set, and slow to decode while someone waits. */
-const detailSeconds = 20 * 60;
-
-/**
- * A track's loudness 50 times a second, as base64 of one byte each from 0 to
- * 255: fine enough to see its beats, for the Mix view. Decoded when asked for
- * and not kept, which takes about a second. Null when it can't be read.
- */
-export async function waveformDetail(trackId: number, duration: number) {
-  const file = duration > detailSeconds ? undefined : await fileOf(trackId);
+/** Decodes a track while someone waits, as the 16-bit samples `convert` has ffmpeg make of it. Says whether all of it could be read. */
+async function decodeNow(trackId: number, duration: number, convert: string[], take: (chunk: Uint8Array) => void) {
+  const file = await fileOf(trackId);
   const [source, ffmpeg] = file ? await Promise.all([getLibrarySource(file.libraryId), findFfmpeg()]) : [];
-  if (!file || !source || !ffmpeg) return null;
+  if (!file || !source || !ffmpeg) return false;
   const target = await source.ffmpegInput(file.relPath);
-  const meter = loudnessMeter();
-  const code = await new Promise<number | null>((resolve) => {
+  return new Promise<boolean>((resolve) => {
     const decode = spawn(
       ffmpeg.command,
-      ["-v", "error", ...(target.preInputArgs ?? []), "-i", target.input, "-map", "0:a:0", "-ac", "1", "-ar", String(waveformSampleRate), "-f", "s16le", "pipe:1"],
-      // A share that has stalled would hold the page's request for ever.
-      { stdio: ["ignore", "pipe", "ignore"], timeout: stallMs },
+      ["-v", "error", ...(target.preInputArgs ?? []), "-i", target.input, ...convert, "-f", "s16le", "pipe:1"],
+      // A share that has stalled would hold the request for ever. A set hours long is given a fiftieth of its length.
+      { stdio: ["ignore", "pipe", "ignore"], timeout: Math.max(stallMs, duration * 20) },
     );
-    decode.stdout.on("data", (chunk: Uint8Array) => meter.add(chunk));
-    decode.on("error", () => resolve(null));
-    decode.on("close", resolve);
+    decode.stdout.on("data", take);
+    decode.on("error", () => resolve(false));
+    decode.on("close", (code) => resolve(code === 0));
   });
-  return code === 0 && meter.windows.length ? Buffer.from(toPeaks(meter.windows, meter.windows.length)).toString("base64") : null;
+}
+
+/**
+ * A track's bass, mids and highs for the Mix view, fine enough to see its
+ * beats, as `readBands` takes them. Decoded when asked for and not kept, which
+ * takes about a second, or several for a set hours long. Null when it can't be read.
+ */
+export async function waveformBands(trackId: number, duration: number) {
+  const meter = bandMeter();
+  const isRead = await decodeNow(trackId, duration, bandFilter, meter.add);
+  return isRead && meter.windows[0].length ? Buffer.from(toBands(meter.windows)).toString("base64") : null;
+}
+
+/** The longest track `waveformDetail` draws, in seconds. */
+const detailSeconds = 20 * 60;
+
+/** A track's loudness 50 times a second, as base64 of one byte each from 0 to 255. What the iOS app before 0.8 draws Mix with; `waveformBands` took its place. */
+export async function waveformDetail(trackId: number, duration: number) {
+  const meter = loudnessMeter();
+  const isRead = duration <= detailSeconds && (await decodeNow(trackId, duration, ["-map", "0:a:0", "-ac", "1", "-ar", String(waveformSampleRate)], meter.add));
+  return isRead && meter.windows.length ? Buffer.from(toPeaks(meter.windows, meter.windows.length)).toString("base64") : null;
 }
 
 /** A track's structure as the music model heard it, or null when it hasn't listened (no model, or not analysed yet). Never decodes. */

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { useTRPC } from "@/lib/api";
-import { analysisOf, fineWaveformOf } from "@/lib/downloads";
+import { analysisOf, bandsOf } from "@/lib/downloads";
 import { useActiveServer } from "@/lib/servers";
 
 // What the server's analysis knows of a track, for drawing it. A downloaded
@@ -27,10 +27,10 @@ export function useWaveform(trackId: number | undefined) {
   return useQuery(trpc.library.waveform.queryOptions(input(trackId), { ...options(trackId), retry: false, initialData })).data ?? null;
 }
 
-/** Its waveform fine enough to see the beats, as base64. The server takes a second or two over it. */
-export function useFineWaveform(trackId: number | undefined) {
+/** Its bass, mids and highs, fine enough to see the beats, as base64 (`readBands`). The server takes a second or two over them. */
+export function useBands(trackId: number | undefined) {
   const trpc = useTRPC();
   const server = useActiveServer();
-  const initialData = () => (server && trackId !== undefined ? (fineWaveformOf(server.id, trackId) ?? undefined) : undefined);
-  return useQuery(trpc.library.waveformDetail.queryOptions(input(trackId), { ...options(trackId), retry: false, initialData })).data ?? null;
+  const initialData = () => (server && trackId !== undefined ? (bandsOf(server.id, trackId) ?? undefined) : undefined);
+  return useQuery(trpc.library.waveformBands.queryOptions(input(trackId), { ...options(trackId), retry: false, initialData })).data ?? null;
 }

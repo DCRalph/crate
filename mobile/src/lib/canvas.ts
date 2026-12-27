@@ -52,12 +52,12 @@ const degrees = 180 / Math.PI;
 
 const system = Skia.FontMgr.System();
 const fonts = new Map<string, SkFont>();
-/** The app's Jost in the weight and size a CSS font asks for, whatever family it names. */
+/** The app's own letters in the weight and size a CSS font asks for: Big Shoulders where that is named, and Jost for any other family. */
 function fontOf(css: string) {
   let font = fonts.get(css);
   if (!font) {
     const [, weight, size] = /(\d{3}) ([\d.]+)px/.exec(css) ?? [];
-    font = Skia.Font(system.matchFamilyStyle("Jost", { weight: Number(weight ?? 400) }), Number(size ?? 14));
+    font = Skia.Font(system.matchFamilyStyle(css.includes("Big Shoulders") ? "Big Shoulders Display" : "Jost", { weight: Number(weight ?? 400) }), Number(size ?? 14));
     fonts.set(css, font);
   }
   return font;

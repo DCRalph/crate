@@ -1,30 +1,53 @@
-import { useMemo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import { PanResponder, Platform, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 
 import { phraseLights } from "~/lib/automix/countdown";
 import { cuesOf } from "~/lib/automix/cues";
-import { deskReader, laneCues, noMix, nothingShown, type Slot } from "~/lib/automix/desk";
-import { scale, type LaneColours } from "~/lib/automix/lanes";
+import { deskReader, noMix, nothingShown, type Slot } from "~/lib/automix/desk";
+import { deckColours, ghostColour, viewOf, type LaneColours } from "~/lib/automix/lanes";
+import { momentOf } from "~/lib/automix/moment";
 import type { Channel } from "~/lib/automix/moves";
-import LanesStage, { type LanesFeed, type StageLane } from "@/components/lanes-stage.dom";
+import LanesStage from "@/components/lanes-stage.dom";
+import { MixOverview } from "@/components/mix-overview";
 import { Cover, Plate } from "@/components/ui";
-import { useFineWaveform, useStructure, useWaveform } from "@/components/use-analysis";
+import { useBands, useStructure, useWaveform } from "@/components/use-analysis";
+import type { LanesFeed, StageLane } from "@/components/use-lanes";
 import { useWhileOpen } from "@/components/use-while-open";
 import type { Track } from "@/lib/api";
 import { formatDuration } from "@/lib/format";
 import { canMix, handBack, holdKnob, look, useMix, type DeckLook } from "@/lib/mixer";
 import { positionNow, usePlayer } from "@/lib/player";
-import { useSettings } from "@/lib/settings";
-import { deck, font, glass, ink, label, lamp, usePalette } from "@/lib/theme";
+import { accents, useSettings } from "@/lib/settings";
+import { deck, font, glass, ink, label, lamp } from "@/lib/theme";
 
-/** What a deck's lane is drawn from. The fine waveform takes the server a second or two, and the coarse one stands in until then. */
+/** What a deck's lane is drawn from. A track that isn't downloaded has its bands from the server, in a second or two, and the coarse waveform stands in until then. */
 function useLane(track: Track | undefined) {
   const structure = useStructure(track?.id);
   const coarse = useWaveform(track?.id);
-  const fine = useFineWaveform(track?.id);
+  const bands = useBands(track?.id);
   const duration = track?.duration;
-  return useMemo(() => (duration === undefined ? null : { duration, structure, coarse, fine }), [duration, structure, coarse, fine]);
+  return useMemo(() => (duration === undefined ? null : { duration, structure, coarse, bands }), [duration, structure, coarse, bands]);
 }
+
+const useWhole = (lane: ReturnType<typeof useLane>) => useMemo(() => lane && { peaks: lane.coarse, duration: lane.duration }, [lane]);
+
+/** The website's colours for it. Its bass and its swap are the cabinet's own, whichever colour the bands are in Settings: that one could be a deck's. */
+const colours: LaneColours = {
+  text: deck.chrome,
+  muted: deck.chrome2,
+  box: "#0b2427",
+  veil: glass,
+  strip: deck.cab2,
+  stripOn: deck.cab3,
+  swap: deck.strip,
+  ink,
+  now: lamp,
+  bass: accents.coral.band,
+  ghost: ghostColour,
+  decks: deckColours,
+  font: "Jost, -apple-system, sans-serif",
+  numbers: '"Big Shoulders Display", -apple-system, sans-serif',
+};
 
 /** The track after the current one, as the queue has it. */
 const useUpcoming = () => usePlayer(({ queue, index, repeat }) => (repeat === "one" ? undefined : (queue[index + 1] ?? (repeat === "all" && queue.length > 1 ? queue[0] : undefined))));
@@ -37,7 +60,9 @@ const useUpcoming = () => usePlayer(({ queue, index, repeat }) => (repeat === "o
  */
 function useScrub(duration: number) {
   const [scrubbed, setScrubbed] = useState<number | null>(null);
+  const [width, setWidth] = useState(0);
   const handlers = useMemo(() => {
+    const { scale } = viewOf(width);
     // Null again when another track has come on under the finger, which is then let go of.
     let from: { at: number; speed: number } | null = null;
     const place = (dx: number) => from && Math.min(duration, Math.max(0, from.at - (dx / scale) * from.speed));
@@ -55,8 +80,8 @@ function useScrub(duration: number) {
       },
       onPanResponderTerminate: () => setScrubbed(null),
     }).panHandlers;
-  }, [duration]);
-  return { scrubbed, handlers };
+  }, [duration, width]);
+  return { scrubbed, handlers, measure: setWidth };
 }
 
 /** The knobs of a channel that a hand has, where it put them. */
@@ -70,7 +95,6 @@ const handOn = ({ held, channel }: DeckLook): Partial<Channel> => Object.fromEnt
  * can be used and not only watched; it is null where Automix isn't running, and on a TV.
  */
 export function useMixDesk(track: Track) {
-  const palette = usePalette();
   const { live, mix, without, dropped } = useMix();
   const automix = useSettings((state) => state.automix);
   const playing = usePlayer((state) => state.playing && !state.loading);
@@ -91,20 +115,12 @@ export function useMixDesk(track: Track) {
   const [read] = useState(deskReader);
   const [shown, setShown] = useState(nothingShown);
   const cues = useMemo(() => (plan ? cuesOf(plan) : []), [plan]);
-  const moves = useMemo(() => (plan ? laneCues(plan) : { out: [], into: [] }), [plan]);
   const stage = useRef<LanesFeed>(null);
-  const lanes = useMemo((): [StageLane | null, StageLane | null] => {
-    const laneOf = (slot: Slot, lane: typeof firstLane) => lane && { ...lane, cues: moves[slot === out ? "out" : "into"] };
-    return [laneOf(0, firstLane), laneOf(1, secondLane)];
-  }, [firstLane, secondLane, moves, out]);
-  const colours = useMemo(
-    (): LaneColours => ({ text: deck.chrome, muted: deck.chrome2, box: "#0a2226", strip: deck.cab3, swap: palette.band, ink, now: lamp, print: deck.strip, waves: [deck.chrome, "#7fb8b0"], font: "-apple-system, sans-serif" }),
-    [palette.band],
-  );
+  const lanes = useMemo((): [StageLane | null, StageLane | null] => [firstLane, secondLane], [firstLane, secondLane]);
   /** Counts turns of a knob, so that one is seen while the music is paused. */
   const [turned, setTurned] = useState(0);
 
-  const { scrubbed, handlers } = useScrub(track.duration);
+  const { scrubbed, handlers, measure } = useScrub(track.duration);
   const runs = playing && scrubbed === null;
   useWhileOpen(
     () => {
@@ -113,13 +129,17 @@ export function useMixDesk(track: Track) {
       const heard = { now: scrubbed ?? positionNow(), isMixing: isRunning && scrubbed === null, duration: track.duration, speed: both?.[live].speed ?? 1, channels: both && ([both[0].channel, both[1].channel] as const), hands: both ? ([handOn(both[0]), handOn(both[1])] as const) : undefined, playing: runs };
       const desk = read({ mix, cues, out, heard, time: performance.now() });
       const [a, b] = out === 0 ? [desk.out, desk.into] : [desk.into, desk.out];
-      stage.current?.feed?.([a.at, b.at], [a.speed, b.speed], [desk.channels[0].fader, desk.channels[1].fader], desk.swapIn, out === 0 ? [null, desk.waiting] : [desk.waiting, null]);
+      stage.current?.feed?.([a.at, b.at], [a.speed, b.speed], out === 0 ? [null, desk.waiting] : [desk.waiting, null], [...desk.turned]);
       setShown(desk.shown);
     },
     50,
     runs,
-    runs ? mix : `${scrubbed ?? position} ${firstLane?.fine?.length} ${secondLane?.fine?.length} ${turned}`,
+    runs ? mix : `${scrubbed ?? position} ${firstLane?.bands?.length} ${secondLane?.bands?.length} ${turned}`,
   );
+
+  const at = scrubbed ?? position;
+  const outAt = mix ? momentOf(mix, at).outAt : at;
+  const overview = { plan, out, first: useWhole(firstLane), second: useWhole(secondLane), at: outAt };
 
   const { count } = shown;
   const underWay = !!mix && !!count && count.until !== "start";
@@ -139,7 +159,6 @@ export function useMixDesk(track: Track) {
                 ? noMix[without]
                 : noMix.loading;
 
-  const lanesProps = { ref: stage, lanes, swapLabel: plan?.kind === "cut" ? "CUT" : "BASS SWAP", colours, playing: runs };
   const deckOf = (slot: Slot) => {
     const [on, lane] = slot === 0 ? [first, firstLane] : [second, secondLane];
     return { track: on, bpm: lane?.structure?.bpm ?? null, rate: plan && (out === slot ? plan.speed : plan.rate * plan.speed), lit: playing && live === slot };
@@ -154,7 +173,9 @@ export function useMixDesk(track: Track) {
 
   return {
     decks: [deckOf(0), deckOf(1)] as const,
-    lanes: { props: lanesProps, handlers },
+    lanes: { props: { ref: stage, lanes, plan, out, colours, playing: runs }, handlers, measure },
+    /** Both tracks whole, for the strip under them. */
+    overview,
     scrubbed,
     strips: shown.strips,
     moves: mix && shown.moves.length ? { list: shown.moves, titles: { out: mix.from.title, into: mix.to.title } } : null,
@@ -180,17 +201,32 @@ export function useMixDesk(track: Track) {
   };
 }
 
-/** Both decks' waveforms, in a page of their own (`lanes-stage.dom.tsx`), which a finger along them moves. */
-export function Lanes({ props, handlers, style }: ReturnType<typeof useMixDesk>["lanes"] & { style?: StyleProp<ViewStyle> }) {
+/** The stage is sent everything it draws from again each time it renders, so it does only when some of that has changed. */
+const Stage = memo(LanesStage);
+const stageDom = { style: StyleSheet.absoluteFill, scrollEnabled: false, pointerEvents: "none" } as const;
+
+/**
+ * Both decks, for each of the layouts: the first one's name, the two
+ * waveforms either side of their ruler, in a page of their own
+ * (`lanes-stage.dom.tsx`) which a finger along them moves, the second one's
+ * name, and the strip of both tracks whole. `side` is the room left either side.
+ */
+export function Decks({ decks, lanes: { props, handlers, measure }, overview, side, nameHeight, hasStrip = true }: Pick<ReturnType<typeof useMixDesk>, "decks" | "lanes" | "overview"> & { side: number; nameHeight?: number; hasStrip?: boolean }) {
+  const name = [{ paddingHorizontal: side }, nameHeight ? { height: nameHeight } : null];
   return (
-    <View style={[{ flex: 1, minHeight: 120 }, style]} {...handlers}>
-      <LanesStage {...props} dom={{ style: StyleSheet.absoluteFill, scrollEnabled: false, pointerEvents: "none" }} />
-    </View>
+    <>
+      <DeckName {...decks[0]} style={name} />
+      <View style={{ flex: 1, minHeight: 120, marginHorizontal: side }} onLayout={({ nativeEvent }) => measure(nativeEvent.layout.width)} {...handlers}>
+        <Stage {...props} dom={stageDom} />
+      </View>
+      <DeckName {...decks[1]} style={name} />
+      {hasStrip ? <MixOverview {...overview} style={{ marginHorizontal: side, marginBottom: 10 }} /> : null}
+    </>
   );
 }
 
 /** What is on a deck: its cover, its name, tempo (and what it is played at to match) and key. Lit on the one that is the current track. */
-export function DeckName({ track, bpm, rate, lit, style }: ReturnType<typeof useMixDesk>["decks"][number] & { style?: StyleProp<ViewStyle> }) {
+function DeckName({ track, bpm, rate, lit, style }: ReturnType<typeof useMixDesk>["decks"][number] & { style?: StyleProp<ViewStyle> }) {
   if (!track) return <View style={[styles.name, style]} />;
   const own = bpm ?? track.bpm;
   const [is, played] = [own && Math.round(own), own && rate && Math.round(own * rate)];

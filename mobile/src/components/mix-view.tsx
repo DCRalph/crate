@@ -5,28 +5,29 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { Strip } from "~/lib/automix/desk";
 import { kill } from "~/lib/automix/moves";
-import { DeckName, Lanes, PhraseLights, useMixDesk } from "@/components/mix-desk";
+import { Decks, PhraseLights, useMixDesk } from "@/components/mix-desk";
 import { MovesAhead } from "@/components/moves-ahead";
 import { Seek, Transport } from "@/components/transport";
 import { Key } from "@/components/ui";
 import type { Track } from "@/lib/api";
+import { useLayout } from "@/lib/layout";
 import { deck, font, glass, glassLine, ink, label, lamp } from "@/lib/theme";
 
 /**
- * Now playing's Mix on a phone, as on the website: the two decks one over the
- * other on their beats, what the mix does next and in how many beats, and the
+ * Now playing's Mix on a phone, as on the website: the two decks either side of
+ * their ruler of beats, both tracks whole under them, what the mix does next and in how many beats, and the
  * mixer under them, moving as Automix works it. The knobs are there to watch,
  * and the decks can be dragged.
  */
 export function MixView({ track, bar }: { track: Track; bar: ReactNode }) {
   const insets = useSafeAreaInsets();
-  const { decks, lanes, scrubbed, strips, moves, count, message, action } = useMixDesk(track);
+  const { height } = useLayout();
+  const { decks, lanes, overview, scrubbed, strips, moves, count, message, action } = useMixDesk(track);
   return (
     <View style={{ flex: 1 }}>
       {bar}
-      <DeckName {...decks[0]} />
-      <Lanes {...lanes} style={{ marginHorizontal: 16 }} />
-      <DeckName {...decks[1]} />
+      {/* A small phone keeps the room for the waveforms. */}
+      <Decks decks={decks} lanes={lanes} overview={overview} side={16} hasStrip={height >= 740} />
       <View style={styles.moves}>{moves ? <MovesAhead moves={moves.list} titles={moves.titles} /> : null}</View>
       <View style={[styles.desk, { paddingBottom: insets.bottom + 12 }]}>
         <MixCount count={count} message={message} action={action} style={{ marginBottom: 8 }} />

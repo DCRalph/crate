@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { Setting, Slot, Strip } from "~/lib/automix/desk";
 import type { Channel } from "~/lib/automix/moves";
-import { DeckName, Lanes, PhraseLights, useMixDesk } from "@/components/mix-desk";
+import { Decks, PhraseLights, useMixDesk } from "@/components/mix-desk";
 import { arc, decibels, eqAt, eqTurn, filterReads, wholeArc } from "@/components/mix-view";
 import { TransportLine } from "@/components/transport";
 import { Key } from "@/components/ui";
@@ -30,7 +30,7 @@ export function MixTable({ track, bar }: { track: Track; bar: ReactNode }) {
   // Clear of a TV's edges, which has more of an inset than this.
   const side = Math.max(20, insets.left);
   const isAcross = width > height && width >= 960;
-  const { decks, lanes, scrubbed, strips, count, message, action, hands } = useMixDesk(track);
+  const { decks, lanes, overview, scrubbed, strips, count, message, action, hands } = useMixDesk(track);
 
   const middle = (
     <View style={[styles.middle, isAcross && { width: 248 }]}>
@@ -56,9 +56,7 @@ export function MixTable({ track, bar }: { track: Track; bar: ReactNode }) {
   return (
     <View style={{ flex: 1 }}>
       {bar}
-      <DeckName {...decks[0]} style={[styles.name, { paddingHorizontal: side }]} />
-      <Lanes {...lanes} style={{ marginHorizontal: side }} />
-      <DeckName {...decks[1]} style={[styles.name, { paddingHorizontal: side }]} />
+      <Decks decks={decks} lanes={lanes} overview={overview} side={side} nameHeight={60} />
       {/* A TV's remote finds the one key here from anywhere above or below it. */}
       <TVFocusGuideView autoFocus style={[styles.desk, { paddingHorizontal: side }]}>
         {isAcross ? null : middle}
@@ -190,7 +188,6 @@ const Fader = memo(function Fader({ setting, slot, hold }: ControlProps) {
 });
 
 const styles = StyleSheet.create({
-  name: { height: 60 },
   desk: { backgroundColor: deck.cab2, experimental_backgroundImage: "linear-gradient(180deg, #22505a, #143a40)", borderTopWidth: 1, borderTopColor: glassLine, paddingTop: 16, paddingBottom: 12, gap: 14 },
   middle: { alignItems: "center", justifyContent: "center", minHeight: 158 },
   // Its own height, whatever is in it, so that nothing moves as a mix comes and goes.
