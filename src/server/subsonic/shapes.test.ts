@@ -16,7 +16,7 @@ const scope: Scope = {
 const row: TrackRow = {
   id: 1, title: "One", albumId: 7, albumName: "Night Drive", albumArtistName: "Alpha", artistId: 2, artistName: "Alpha",
   artists: [{ id: 2, name: "Alpha" }], trackNumber: 1, discNumber: null, year: null, genre: null, duration: 200, bitRate: 900, trackGain: null,
-  albumGain: null, trackPeak: null, albumPeak: null, bpm: null, key: null, size: 1, suffix: "flac", contentType: "audio/flac", relPath: "One.flac",
+  albumGain: null, trackPeak: null, albumPeak: null, bpm: null, key: null, swing: null, size: 1, suffix: "flac", contentType: "audio/flac", relPath: "One.flac",
   libraryId: 1, createdAt: new Date(0), starredAt: null, rating: null,
 };
 

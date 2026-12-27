@@ -60,6 +60,7 @@ export const infoRouter = router({
       quality: file?.quality ? { ...file.quality, ...qualityVerdict(found, file.quality) } : null,
       bpm: found.bpm,
       key: found.key,
+      swing: found.swing,
       size: found.size,
       libraryName: file?.libraryName ?? null,
       /** Path inside the library. */

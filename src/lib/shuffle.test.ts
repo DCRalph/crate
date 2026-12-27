@@ -16,6 +16,13 @@ describe("suits", () => {
     expect(suits(from, track(128, "9A"))).toBeGreaterThan(suits(from, track(128, "3B")));
   });
 
+  test("prefers a track that swings alike, but only where the two can be mixed", () => {
+    const swings = (bpm: number, late: number) => ({ ...track(bpm), swing: { offset: 0, hits: [0.25 + late, 0.75 + late].map((at) => ({ at, weight: 0.4 })) } });
+    expect(suits(swings(128, 0), swings(128, 0))).toBeGreaterThan(suits(swings(128, 0), swings(128, 0.07)));
+    expect(suits(swings(128, 0.07), track(128))).toBe(suits(track(128), track(128)));
+    expect(suits(swings(128, 0), swings(174, 0.07))).toBe(suits(track(128), track(174)));
+  });
+
   test("rules nothing out", () => {
     for (const other of [track(null), track(174, "3B"), track(0)]) expect(suits(track(128, "8A"), other)).toBeGreaterThan(0);
   });

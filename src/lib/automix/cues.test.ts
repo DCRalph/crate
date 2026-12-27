@@ -4,10 +4,11 @@ import { cuesFrom, cuesOf, headedFor } from "./cues";
 import { kill, movesAt, type Channel } from "./moves";
 import type { MixPlan } from "./plan";
 
-const blend: MixPlan = { kind: "blend", start: 100, swap: 116, end: 124, cue: 16, entry: 0, rate: 1.1, speed: 0.95, glide: 90, beat: 0.5, harmonic: true, drums: true };
+const blend: MixPlan = { kind: "blend", start: 100, swap: 116, end: 124, cue: 16, entry: 0, rate: 1.1, speed: 0.95, glide: 90, beat: 0.5, harmonic: true, inStep: true, drums: true };
 const plans: Record<string, MixPlan> = {
   blend,
   "blend of clashing keys": { ...blend, harmonic: false },
+  "blend of tracks that swing apart": { ...blend, inStep: false },
   cut: { ...blend, kind: "cut", start: 112, end: 116.5, cue: 0, rate: 1, speed: 1 },
   "cut into a quiet start": { ...blend, kind: "cut", start: 112, end: 116.5, cue: 0, rate: 1, speed: 1, drums: false },
 };

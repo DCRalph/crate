@@ -2,10 +2,11 @@ import { describe, expect, test } from "bun:test";
 
 import type { Camelot } from "~/lib/musical-key";
 import type { Section, SectionType, Structure } from "~/lib/structure";
+import type { Swing } from "~/lib/swing";
 import { entersAt, planMix, type MixPlan, type MixTrack } from "./plan";
 
 /** A track of these sections, each so many beats long, at an even tempo. `silence` is how many seconds of it at the end can't be heard. */
-function made(bpm: number, parts: [SectionType, number][], { key = null, silence = 0, wobble = 0 }: { key?: Camelot | null; silence?: number; wobble?: number } = {}): MixTrack {
+function made(bpm: number, parts: [SectionType, number][], { key = null, swing = null, silence = 0, wobble = 0 }: { key?: Camelot | null; swing?: Swing | null; silence?: number; wobble?: number } = {}): MixTrack {
   const beat = 60 / bpm;
   const sections: Section[] = [];
   let count = 0;
@@ -23,7 +24,7 @@ function made(bpm: number, parts: [SectionType, number][], { key = null, silence
     sections,
   };
   const duration = count * beat;
-  return { structure, key, duration, peaks: Array.from({ length: 1000 }, (_, i) => (i / 1000 < 1 - silence / duration ? 200 : 0)) };
+  return { structure, key, swing, duration, peaks: Array.from({ length: 1000 }, (_, i) => (i / 1000 < 1 - silence / duration ? 200 : 0)) };
 }
 
 const house: [SectionType, number][] = [["drive", 64], ["build", 28], ["pre-drop", 4], ["drop", 64], ["breakdown", 32], ["drop", 64], ["outro", 32]];
@@ -56,6 +57,21 @@ describe("planMix", () => {
     // Two minutes of intro is too much to leave out for it.
     const slow = planMix(made(128, house), made(128, [["drive", 288], ["drop", 64], ["outro", 32]]))!;
     expect(broughtInAt(slow)).toBeLessThan(20);
+  });
+
+  test("matches where the drums are heard, not the beat grid, once both are known", () => {
+    const heard = (offset: number | null) => made(128, house, { swing: { offset, hits: [] } });
+    const [on, off] = [planMix(heard(0), heard(0))!, planMix(heard(-0.002), heard(-0.009))!];
+    expect(off.swap - on.swap).toBeCloseTo(-0.002, 5);
+    expect(off.cue - on.cue).toBeCloseTo(-0.009, 5);
+    for (const unknown of [made(128, house), heard(null)]) expect(planMix(unknown, heard(-0.009))!.cue).toBeCloseTo(on.cue, 5);
+  });
+
+  test("says whether the two swing alike", () => {
+    const swung = (late: number) => made(128, house, { swing: { offset: 0, hits: [{ at: 0.25 + late, weight: 0.4 }, { at: 0.75 + late, weight: 0.4 }] } });
+    expect(planMix(swung(0.07), swung(0.075))!.inStep).toBe(true);
+    expect(planMix(swung(0), swung(0.07))!.inStep).toBe(false);
+    expect(planMix(swung(0.07), made(128, house))!.inStep).toBe(true);
   });
 
   test("goes before the very end of a track that ends on its drop", () => {

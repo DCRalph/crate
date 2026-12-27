@@ -1,8 +1,9 @@
 import { compatibleKeys, type Camelot } from "~/lib/musical-key";
 import type { SectionType, Structure } from "~/lib/structure";
+import { inStep, type Swing } from "~/lib/swing";
 
-/** What Automix knows of a track: its beats and sections, its waveform (0 to 255 a slice), its length in seconds and its key. */
-export type MixTrack = { structure: Structure; peaks: readonly number[]; duration: number; key: Camelot | null };
+/** What Automix knows of a track: its beats and sections, its waveform (0 to 255 a slice), its length in seconds, its key and its swing. */
+export type MixTrack = { structure: Structure; peaks: readonly number[]; duration: number; key: Camelot | null; swing: Swing | null };
 
 /**
  * How one track goes into the next. Times are seconds into the outgoing
@@ -33,6 +34,8 @@ export type MixPlan = {
   beat: number;
   /** Whether the two keys are known to go together, so their melodies can be heard at once. */
   harmonic: boolean;
+  /** Whether the two swing alike, as far as is known, so their hats can be heard at once. */
+  inStep: boolean;
   /** Whether the incoming track has its drums in at the swap. */
   drums: boolean;
 };
@@ -166,6 +169,9 @@ export const entersAt = (plan: Pick<MixPlan, "swap" | "cue" | "entry" | "rate">)
 /** Seconds a track takes to move between its own speed and `speed`: slowly enough to pass for the music, half a percent a second. */
 export const glideSeconds = (speed: number) => Math.min(24, Math.max(4, Math.abs(speed - 1) * 200));
 
+/** A track with its beats moved onto its drums, which land `offset` seconds off the beat grid: a few milliseconds, and each track by its own amount. */
+const onItsHits = (track: MixTrack, offset: number): MixTrack => ({ ...track, structure: { ...track.structure, beats: track.structure.beats.map((time) => Math.max(0, time + offset)) } });
+
 type Asked = {
   /** Nothing in the plan comes before this, in seconds into the outgoing track. */
   after?: number;
@@ -184,17 +190,21 @@ type Asked = {
  * play from its start, nor the last one to its end: every place to leave the
  * one is weighed against every place to take up the other, by how much music
  * that leaves out, how long there is to blend them, whether something starts
- * there in either, and whether the energy holds.
+ * there in either, and whether the energy holds. Beats are matched by where the
+ * drums are heard, once that is known of both.
  *
  * Null when there is no beat to go by or no time left.
  */
-export function planMix(from: MixTrack, to: MixTrack, { after = 0, exact = true, seeks = true, soon = false }: Asked = {}): MixPlan | null {
+export function planMix(outgoing: MixTrack, incoming: MixTrack, { after = 0, exact = true, seeks = true, soon = false }: Asked = {}): MixPlan | null {
+  const [late, later] = [outgoing.swing?.offset ?? null, incoming.swing?.offset ?? null];
+  const [from, to] = late === null || later === null ? [outgoing, incoming] : [onItsHits(outgoing, late), onItsHits(incoming, later)];
   const a = from.structure.beats;
   const b = to.structure.beats;
   const { end, outs } = waysOut(from, soon);
   const into = waysIn(to);
   const harmonic = !!from.key && !!to.key && compatibleKeys(from.key).includes(to.key);
   const clash = !!from.key && !!to.key && !harmonic;
+  const swingsAlike = inStep({ bpm: from.structure.bpm, swing: from.swing }, { bpm: to.structure.bpm, swing: to.swing });
   /** The time of a beat that may be the one after the last. */
   const timeOf = (beat: number, length: number) => a[beat] ?? a[a.length - 1]! + (beat - a.length + 1) * length;
   /** Where the incoming track is started for it to be at `cue` when it is brought in. */
@@ -261,6 +271,7 @@ export function planMix(from: MixTrack, to: MixTrack, { after = 0, exact = true,
           speed,
           beat,
           harmonic,
+          inStep: swingsAlike,
           drums: !section || !drumless.has(section),
         });
       }
@@ -288,6 +299,7 @@ export function planMix(from: MixTrack, to: MixTrack, { after = 0, exact = true,
       speed: 1,
       beat,
       harmonic,
+      inStep: swingsAlike,
       drums,
     });
   }

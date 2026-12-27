@@ -10,7 +10,7 @@ export type Cue = { deck: "out" | "into"; knob: keyof Channel | "tempo"; from: n
  * are the ones the knobs move by (`cues.test.ts` holds the two together).
  */
 export function cuesOf(plan: MixPlan): Cue[] {
-  const { kind, start, swap, end, beat, harmonic, drums, speed, rate } = plan;
+  const { kind, start, swap, end, beat, harmonic, inStep, drums, speed, rate } = plan;
   const lead = swap - start;
   const cues: Cue[] = [];
   const add = (deck: Cue["deck"], knob: Cue["knob"], from: number, to: number, label: string) => cues.push({ deck, knob, from, to, label });
@@ -23,11 +23,13 @@ export function cuesOf(plan: MixPlan): Cue[] {
     else add("out", "fader", swap - 4 * beat, end, "Fades out");
   } else {
     const melody = harmonic ? start + lead / 4 : swap - 4 * beat;
-    add("into", "fader", start, start + lead * 0.6, "Comes in, no bass");
-    add("into", "high", start + lead * 0.1, start + lead * 0.8, "Highs up");
+    add("into", "fader", start, start + lead * 0.6, inStep ? "Comes in, no bass" : "Comes in, no bass or hats");
+    if (inStep) add("into", "high", start + lead * 0.1, start + lead * 0.8, "Highs up");
+    else add("into", "high", swap - beat / 2, swap, "Hats in");
     add("into", "mid", melody, swap, "Mids up");
     add("out", "mid", melody, swap, "Mids down");
-    add("out", "high", start + lead / 2, swap, "Highs down");
+    if (inStep) add("out", "high", start + lead / 2, swap, "Highs down");
+    else add("out", "high", swap - beat / 2, swap, "Hats out");
     add("out", "low", swap - beat / 2, swap, "Bass out");
     add("into", "low", swap - beat / 2, swap, "Bass in");
     add("out", "filter", swap, end, "Filters out");

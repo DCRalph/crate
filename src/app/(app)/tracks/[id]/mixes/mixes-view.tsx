@@ -14,8 +14,9 @@ import { useTRPC } from "~/trpc/react";
 
 /**
  * The tracks that mix with one: a key beside its key on the Camelot wheel and
- * a tempo within 6% of its tempo, half and double time included. The track
- * itself heads the list, so the list plays from it into what mixes with it.
+ * a tempo within 6% of its tempo, half and double time included, those that
+ * swing alike first. The track itself heads the list, so the list plays from
+ * it into what mixes with it.
  */
 export function MixesView({ id }: { id: number }) {
   const trpc = useTRPC();
@@ -40,7 +41,7 @@ export function MixesView({ id }: { id: number }) {
           {tracks.length === 1 ? (
             <Empty icon={Blend}>Nothing else in the library mixes with this yet.</Empty>
           ) : (
-            <p className="text-muted-foreground mt-3 text-sm">{count(tracks.length - 1, "track")} that mix, closest tempo first.</p>
+            <p className="text-muted-foreground mt-3 text-sm">{count(tracks.length - 1, "track")} that mix. Those that swing alike first, then the closest tempo.</p>
           )}
         </>
       )}

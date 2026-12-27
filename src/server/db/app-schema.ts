@@ -21,6 +21,7 @@ import type { Level } from "~/server/library/analysis/level";
 import type { Heard } from "~/server/library/analysis/quality";
 import type { Structure } from "~/lib/structure";
 import type { SmartRules } from "~/lib/smart-rules";
+import type { Swing } from "~/lib/swing";
 import { user } from "./schema";
 
 const id = () => integer("id").primaryKey().generatedAlwaysAsIdentity();
@@ -229,6 +230,8 @@ export const trackWaveform = pgTable("track_waveform", {
   loudness: jsonb("loudness").$type<Level>(),
   /** The beat grid and sections the music model hears (src/server/library/analysis/music-model.ts). Null when it hasn't listened. */
   structure: jsonb("structure").$type<Structure>(),
+  /** Where its drums fall within the beat (src/server/library/analysis/swing.ts). Null when it was read before this was measured, or there was no beat grid to measure it against. */
+  swing: jsonb("swing").$type<Swing>(),
 });
 
 export const lookupSources = ["apple", "deezer"] as const;

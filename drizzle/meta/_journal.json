@@ -127,6 +127,13 @@
       "when": 1798322958843,
       "tag": "0017_track_loudness",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798327641338,
+      "tag": "0018_track_swing",
+      "breakpoints": true
     }
   ]
 }

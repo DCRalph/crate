@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { deskReader } from "./desk";
 import type { MixPlan } from "./plan";
 
-const plan: MixPlan = { kind: "blend", start: 200, swap: 216, end: 232, cue: 20, entry: 4, rate: 1, speed: 1, glide: 190, beat: 0.5, harmonic: true, drums: true };
+const plan: MixPlan = { kind: "blend", start: 200, swap: 216, end: 232, cue: 20, entry: 4, rate: 1, speed: 1, glide: 190, beat: 0.5, harmonic: true, inStep: true, drums: true };
 const at = (now: number, mix: MixPlan | null) =>
   deskReader()({ mix: mix && { plan: mix, swapped: false }, cues: [], out: 0, heard: { now, isMixing: false, duration: 240, speed: 1, channels: null, playing: true }, time: 0 });
 

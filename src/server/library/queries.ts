@@ -3,6 +3,7 @@ import { and, asc, count, countDistinct, desc, eq, gte, inArray, isNotNull, isNu
 
 import { genreKey } from "~/lib/browse";
 import { compatibleKeys } from "~/lib/musical-key";
+import { inStep } from "~/lib/swing";
 import { playsSince, type PlayRange } from "~/lib/most-played";
 import { inScope, type Scope } from "~/server/access";
 import { db, type Db } from "~/server/db";
@@ -31,6 +32,7 @@ import type { Sound } from "./sonic";
 import { trackBpm } from "./track-bpm";
 import { albumGain, albumPeak, trackGain, trackPeak } from "./track-gain";
 import { trackKey } from "./track-key";
+import { trackSwing } from "./track-swing";
 import { songsOf, type SongRow } from "./versions";
 
 // Every read of the library, for both the web API and the Subsonic API. Each
@@ -77,6 +79,7 @@ const trackColumns = {
   bpm: trackBpm,
   /** The key as a Camelot code. */
   key: trackKey,
+  swing: trackSwing,
   size: track.size,
   suffix: track.suffix,
   contentType: track.contentType,
@@ -778,9 +781,9 @@ const tempoReach = 0.06;
 /**
  * The tracks that mix with one: in a key next to its key on the Camelot wheel
  * (`compatibleKeys`) and at a tempo within `tempoReach` of its tempo, half or
- * double time included. The closest tempos first, the same key before its
- * neighbours. Undefined when the track isn't in scope; empty when it lacks a
- * key or a tempo, since a mix needs both.
+ * double time included. Those that swing alike first (`inStep`), then the
+ * closest tempos, the same key before its neighbours. Undefined when the track
+ * isn't in scope; empty when it lacks a key or a tempo, since a mix needs both.
  */
 export async function listMixes(scope: Scope, trackId: number, limit = 200) {
   const [seed] = await listTracks(scope, { where: eq(track.id, trackId), limit: 1 });
@@ -795,7 +798,7 @@ export async function listMixes(scope: Scope, trackId: number, limit = 200) {
     orderBy: [asc(tempoGap), desc(sql`${trackKey} = ${key}`), asc(track.id)],
     limit,
   });
-  return { track: seed, tracks };
+  return { track: seed, tracks: tracks.toSorted((a, b) => Number(inStep(seed, b)) - Number(inStep(seed, a))) };
 }
 
 /**

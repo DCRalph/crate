@@ -9,6 +9,7 @@ import { Button } from "~/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { count, formatDate, formatDuration, timeAgo } from "~/lib/format";
 import { formatBpm, keyName } from "~/lib/musical-key";
+import { swingPercent, type Swing } from "~/lib/swing";
 import { cn } from "~/lib/utils";
 import { useTRPC, type RouterOutputs } from "~/trpc/react";
 import { Cover } from "./cover";
@@ -25,6 +26,12 @@ const sourceNames = { apple: "Apple Music", deezer: "Deezer" } as const;
 
 /** A release date as a catalogue gives it: "2023-06-09" as a date, a bare year as it is. */
 const released = (date: string) => (/^\d{4}-\d{2}-\d{2}$/.test(date) ? formatDate(new Date(`${date}T00:00:00`)) : date);
+
+/** "Straight", or how far it swings as a drum machine says it: "62%". Null when it plays nothing between its half beats. */
+function swingLabel(swing: Swing) {
+  const percent = swingPercent(swing);
+  return percent && (percent < 53 ? "Straight" : `${Math.round(percent)}%`);
+}
 
 /** ReplayGain: "-6.20 dB, peak 0.988". */
 const gain = (db: number | null, peak: number | null) =>
@@ -158,6 +165,7 @@ function SoundPage({ data }: { data: TrackInfo }) {
       <Cells className="mt-3.5">
         <Cell label="BPM">{data.bpm ? formatBpm(data.bpm) : null}</Cell>
         <Cell label="Key">{data.key ? `${data.key}, ${keyName(data.key)}` : null}</Cell>
+        <Cell label="Swing">{data.swing ? swingLabel(data.swing) : null}</Cell>
         <Cell label="Length">{formatDuration(data.duration)}</Cell>
         <Cell label="Format">
           <span className="uppercase">{data.suffix}</span>

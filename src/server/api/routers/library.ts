@@ -61,6 +61,7 @@ export const toWebTrack = (scope: Scope, row: TrackRow) => ({
   albumGain: row.albumGain,
   bpm: row.bpm,
   key: row.key,
+  swing: row.swing,
   starred: !!row.starredAt,
   canDownload: scope.downloadLibraryIds.has(row.libraryId),
 });

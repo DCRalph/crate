@@ -230,11 +230,12 @@ public class MixerModule: Module {
     // Finding the length of some files takes a while, which the other deck shouldn't wait for.
     files.async {
       let file = MixerModule.open(uri)
+      let later = lead(of: uri)
       self.run {
         guard self.loads[slot] == load else { return }
         // One that can't be read is over before it began, and the queue moves on.
         guard let file else { return self.tell(slot, finished: true) }
-        mixer.load(slot, file)
+        mixer.load(slot, file, lead: later)
         if self.wanted[slot] { self.play(slot) }
       }
     }

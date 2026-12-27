@@ -82,6 +82,8 @@ final class Mixer {
     let eq = AVAudioUnitEQ(numberOfBands: 5)
     let fader = AVAudioMixerNode()
     var file: AVAudioFile?
+    /// How much later the server has everything in the track than its file here does (`lead(of:)`). Every time in seconds is the server's.
+    var lead = 0.0
     /// Where in the track the player's zero is, in seconds. Negative when silence was put before its start.
     var origin = 0.0
     /// What has gone into the unit, in seconds of the track, when it had given out `output` samples. The player's own count is only good to start from: it rounds with every buffer, and in half a minute is a tenth of a beat out.
@@ -121,7 +123,7 @@ final class Mixer {
       didSet { if steps != oldValue { pitch.rate = Float(steps / 512) } }
     }
 
-    var duration: Double { file.map { Double($0.length) / $0.processingFormat.sampleRate } ?? 0 }
+    var duration: Double { file.map { Double($0.length) / $0.processingFormat.sampleRate + lead } ?? 0 }
     /// The unit switches itself off when it has nothing to do, at the track's own speed, and each time it goes off or on the bass drops out for a moment. A tenth of a cent sharp, which can't be heard, keeps it on.
     init() { pitch.pitch = 0.1 }
 
@@ -220,10 +222,10 @@ final class Mixer {
   // MARK: The decks
 
   /// Puts a track on a deck, waiting at its start.
-  func load(_ slot: Int, _ file: AVAudioFile) {
+  func load(_ slot: Int, _ file: AVAudioFile, lead: Double = 0) {
     let deck = decks[slot]
     stop(deck)
-    deck.file = file
+    (deck.file, deck.lead) = (file, lead)
     letGo(deck)
     turn(deck, .flat)
     put(deck, at: 0)
@@ -331,7 +333,7 @@ final class Mixer {
       limiter = Mixer.makeLimiter()
       decks = was.map { old in
         let deck = Deck()
-        (deck.file, deck.last, deck.isOn, deck.level, deck.isFinished, deck.held) = (old.file, old.last, old.isOn, old.level, old.isFinished, old.held)
+        (deck.file, deck.lead, deck.last, deck.isOn, deck.level, deck.isFinished, deck.held) = (old.file, old.lead, old.last, old.isOn, old.level, old.isFinished, old.held)
         return deck
       }
       build()
@@ -389,10 +391,12 @@ final class Mixer {
   /// Gives a stopped player its track from `seconds` in. Below zero there is that much silence first.
   private func put(_ deck: Deck, at seconds: Double) {
     guard let file = deck.file, seconds.isFinite else { return }
-    (deck.origin, deck.last) = (seconds, seconds)
+    // From its start a track plays at once, whatever the server has before it: albums join with no gap.
+    let place = seconds == 0 ? max(0, deck.lead) : seconds
+    (deck.origin, deck.last) = (place, place)
     (deck.isFinished, deck.isFresh) = (false, true)
-    let first = min(AVAudioFramePosition((max(0, seconds) * file.processingFormat.sampleRate).rounded()), file.length)
-    let quiet = AVAudioFrameCount((max(0, -seconds) * deck.rate).rounded())
+    let first = min(AVAudioFramePosition((max(0, place - deck.lead) * file.processingFormat.sampleRate).rounded()), file.length)
+    let quiet = AVAudioFrameCount((max(0, deck.lead - place) * deck.rate).rounded())
     if quiet > 0, let silence = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: quiet) {
       silence.frameLength = silence.frameCapacity
       deck.player.scheduleBuffer(silence, completionHandler: nil)

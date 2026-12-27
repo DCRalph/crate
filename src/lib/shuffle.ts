@@ -1,7 +1,9 @@
 import { reach } from "~/lib/automix/plan";
 import { compatibleKeys, type Camelot } from "~/lib/musical-key";
+import { inStep, type Swing } from "~/lib/swing";
 
-type Mixable = { bpm: number | null; key: Camelot | null };
+/** `swing` is missing from a track that was queued before there was one. */
+type Mixable = { bpm: number | null; key: Camelot | null; swing?: Swing | null };
 
 /** How many tracks are drawn for each place when the order is to suit Automix. One of them gets it. */
 const drawn = 5;
@@ -15,7 +17,8 @@ function tempoGap(a: number, b: number) {
 /** How many times likelier one track is to be followed by another than by one that can't be mixed with it. Never nothing: any track can follow any other. */
 export function suits(a: Mixable, b: Mixable) {
   const gap = a.bpm && b.bpm ? tempoGap(a.bpm, b.bpm) : 1;
-  const inTempo = gap < 1 ? 5 - 2 * gap : 1;
+  // Drums that stumble over each other are heard as soon as the beats are matched.
+  const inTempo = gap < 1 ? (5 - 2 * gap) * (inStep(a, b) ? 1 : 0.4) : 1;
   return inTempo * (a.key && b.key && compatibleKeys(a.key).includes(b.key) ? 2 : 1);
 }
 
@@ -23,8 +26,8 @@ export function suits(a: Mixable, b: Mixable) {
  * A copy in a random order. With `after`, the track they are to follow, the
  * order suits Automix as well: a few tracks are drawn at random for each
  * place, and the one that gets it is drawn from those, with better odds the
- * closer it is in tempo and key to the one before. Every track is as likely
- * as any other to be drawn, so what plays is still down to chance.
+ * closer it is in tempo, swing and key to the one before. Every track is as
+ * likely as any other to be drawn, so what plays is still down to chance.
  */
 export function shuffled<T extends Mixable>(tracks: readonly T[], after?: T): T[] {
   const result = [...tracks];

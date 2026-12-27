@@ -34,7 +34,7 @@ function useMixTrack(track: WebTrack | undefined, enabled: boolean): MixTrack | 
   const peaks = useQuery(trpc.library.waveform.queryOptions({ trackId: track?.id ?? 0 }, options)).data;
   if (!track || structure === null || peaks === null) return null;
   if (!structure || !peaks) return undefined;
-  return { structure, peaks, duration: track.duration, key: track.key };
+  return { structure, peaks, duration: track.duration, key: track.key, swing: track.swing };
 }
 
 /**

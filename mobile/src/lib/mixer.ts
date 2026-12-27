@@ -205,23 +205,27 @@ export function hurryMix() {
 /** What is left of the last track goes, once the next has taken over: its deck is wanted. The mix is then done. */
 export const endTail = () => native?.hurry();
 
-/** What the planner needs of a track, from the phone for a downloaded one, kept for the tracks last asked about. Null for one the server never analysed. */
-const known = new Map<string, Promise<MixTrack | null>>();
-export function mixTrack(server: Server, track: Track): Promise<MixTrack | null> {
-  const { duration } = track;
-  // The queue may be from before the server had worked out the key.
-  const { key: camelot } = latestOf(server.id, track);
-  const saved = analysisOf(server.id, track.id);
-  if (saved) return Promise.resolve({ ...saved, duration, key: camelot });
+type Analysis = Pick<MixTrack, "structure" | "peaks">;
+/** What the server heard in a track, kept for the tracks last asked about. Null for one it never analysed. */
+const known = new Map<string, Promise<Analysis | null>>();
+function analysisFrom(server: Server, track: Track): Promise<Analysis | null> {
   const key = `${server.id}:${track.id}`;
   const asked = known.get(key);
   if (asked) return asked;
   const { library } = clientFor(server);
   const input = { trackId: track.id };
-  const answer = Promise.all([library.structure.query(input), library.waveform.query(input)]).then(([structure, peaks]) => (structure && peaks ? { structure, peaks, duration, key: camelot } : null));
+  const answer = Promise.all([library.structure.query(input), library.waveform.query(input)]).then(([structure, peaks]) => (structure && peaks ? { structure, peaks } : null));
   known.set(key, answer);
   // Asked again next time: the server was out of reach.
   answer.catch(() => known.delete(key));
   if (known.size > 40) known.delete(known.keys().next().value!);
   return answer;
+}
+
+/** What the planner needs of a track, from the phone for a downloaded one. Null for one the server never analysed. */
+export async function mixTrack(server: Server, track: Track): Promise<MixTrack | null> {
+  const analysis = analysisOf(server.id, track.id) ?? (await analysisFrom(server, track));
+  // The queue may be from before the server had worked these out.
+  const { key, swing } = latestOf(server.id, track);
+  return analysis && { ...analysis, duration: track.duration, key, swing };
 }

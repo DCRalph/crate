@@ -10,11 +10,13 @@ import { ffmpegCommand, findFfmpeg } from "~/server/media/ffmpeg";
 import { getLibrarySource, type LibrarySource } from "~/server/storage";
 import type { Camelot } from "~/lib/musical-key";
 import type { Structure } from "~/lib/structure";
+import type { Swing } from "~/lib/swing";
 import { runKeeper, traceRates, type Codec, type Kept } from "./analysis/encoder-trace";
 import { keyMeter } from "./analysis/key";
 import { levelMeter, levelOutput, type Level } from "./analysis/level";
 import { listen, modelReach, modelSampleRate } from "./analysis/music-model";
 import { qualityMeter, type Heard } from "./analysis/quality";
+import { swingOf } from "./analysis/swing";
 import { downsample, loudnessMeter, thumbBuckets, toPeaks, waveformSampleRate, waveformSlices } from "./peaks";
 
 type FileRow = { id: number; path: string; relPath: string; size: number; mtimeMs: number };
@@ -27,11 +29,12 @@ type Reach = Awaited<ReturnType<typeof modelReach>>;
 
 /**
  * Whether a drawn waveform still lacks what the model can now measure: any
- * structure, or with the section model, sections. A JSON null reads as SQL
- * null through `->>`, so one measured before there was a section model counts.
+ * structure, its swing, or with the section model, sections. A JSON null reads
+ * as SQL null through `->>`, so one measured before there was a section model
+ * counts.
  */
 const unheard = (reach: Reach) =>
-  reach === "sections" ? sql`${trackWaveform.structure}->>'sections' is null` : reach === "grid" ? isNull(trackWaveform.structure) : undefined;
+  reach ? or(isNull(trackWaveform.swing), reach === "sections" ? sql`${trackWaveform.structure}->>'sections' is null` : isNull(trackWaveform.structure)) : undefined;
 
 /** Whether a drawn waveform lacks its quality, or has one from before encoders' marks were looked for (`Heard.traces`). */
 const unmeasured = sql`${trackWaveform.quality}->'traces' is null`;
@@ -46,7 +49,7 @@ const unkeyed = and(isNull(trackWaveform.key), isNull(track.tagKey));
  * Whether a track (joined to its waveform, if any) still has to be analysed:
  * never drawn, drawn of an older file, failed, drawn at another detail, or
  * drawn before its quality, its loudness or its key was measured or an encoder's marks were
- * looked for. With the music model (`reach`), one it hasn't listened to as well.
+ * looked for. With the music model (`reach`), one it hasn't listened to, or whose swing wasn't measured, as well.
  */
 export const unanalysed = (reach: Reach) =>
   or(
@@ -81,8 +84,8 @@ const readers = 4;
 /** How long a decode may go without any audio coming out before it is given up on: a read from a share that stalled. */
 const stallMs = 60_000;
 
-/** What one decode of a file gives: its waveform, its key (null when it holds no notes), how loud it is, what its audio really holds, and with the model, its structure (null when not measured). */
-type Reading = { peaks: Uint8Array; key: Camelot | null; loudness: Level; quality: Heard; structure: Structure | null };
+/** What one decode of a file gives: its waveform, its key (null when it holds no notes), how loud it is, what its audio really holds, and with the model, its structure and swing (null when not measured). */
+type Reading = { peaks: Uint8Array; key: Camelot | null; loudness: Level; quality: Heard; structure: Structure | null; swing: Swing | null };
 
 /**
  * Decodes a file once and measures it: its waveform, its key and its loudness; the first minutes as
@@ -176,8 +179,8 @@ async function readFile(command: string, source: LibrarySource, relPath: string,
       }
     });
   });
-  const [traces, structure] = await Promise.all([encoderTraces(audio.kept), modelRate ? hear(audio.samples) : null]);
-  return { peaks: audio.peaks, key: audio.key, loudness: audio.loudness, quality: { ...audio.quality, traces }, structure } satisfies Reading;
+  const [traces, heard] = await Promise.all([encoderTraces(audio.kept), modelRate ? hear(audio.samples, modelRate) : null]);
+  return { peaks: audio.peaks, key: audio.key, loudness: audio.loudness, quality: { ...audio.quality, traces }, structure: heard?.structure ?? null, swing: heard?.swing ?? null } satisfies Reading;
 }
 
 /** Reads a pipe of 32-bit floats, whose chunks can end partway through one. */
@@ -208,8 +211,8 @@ async function encoderTraces(kept: Kept[]) {
   }
 }
 
-/** What the model hears in its audio. Null when it couldn't be measured, so a later analysis tries again. */
-async function hear(chunks: Buffer[]) {
+/** What the model hears in its audio, and how that swings against its beats. Null when it couldn't be measured, so a later analysis tries again. */
+async function hear(chunks: Buffer[], sampleRate: number) {
   const bytes = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
   // Copied rather than viewed: a Float32Array needs its start aligned to 4 bytes.
   const samples = new Float32Array(Math.floor(bytes / 4));
@@ -220,7 +223,8 @@ async function hear(chunks: Buffer[]) {
     at += chunk.length;
   }
   try {
-    return await listen(samples);
+    const structure = await listen(samples);
+    return structure && { structure, swing: swingOf(samples, sampleRate, structure.beats) };
   } catch (error) {
     console.warn("[waveform] the music model couldn't listen:", error);
     return null;
@@ -246,12 +250,13 @@ async function draw(command: string, source: LibrarySource, file: FileRow) {
         loudness: reading.loudness,
         quality: reading.quality,
         structure: reading.structure,
+        swing: reading.swing,
         size: file.size,
         mtimeMs: file.mtimeMs,
         failures: 0,
         failedAt: null,
       }
-    : { peaks: "", bpm: null, key: null, loudness: null, quality: null, structure: null, size: file.size, mtimeMs: file.mtimeMs, failures: 1, failedAt: new Date() };
+    : { peaks: "", bpm: null, key: null, loudness: null, quality: null, structure: null, swing: null, size: file.size, mtimeMs: file.mtimeMs, failures: 1, failedAt: new Date() };
   const sameFile = sql`${trackWaveform.size} = excluded.size and ${trackWaveform.mtimeMs} = excluded.mtime_ms`;
   await db
     .insert(trackWaveform)
@@ -269,7 +274,7 @@ async function draw(command: string, source: LibrarySource, file: FileRow) {
  * Draws the waveform of every track in a library that doesn't have one,
  * whose file has changed since it was drawn, or whose waveform was drawn at
  * another level of detail, measuring its key, its loudness and what its audio really holds as
- * it goes, and with the music model its beat grid, tempo and sections (one drawn
+ * it goes, and with the music model its beat grid, tempo, sections and swing (one drawn
  * before any of those could be measured is read again for it). One that failed is tried again by later scans, up
  * to `maxFailures` times, and by every full rescan or analysis (`full`). Run
  * at the end of a scan, so a track has its waveform from the moment it is
@@ -304,7 +309,7 @@ export async function drawWaveforms(
           and(unlevelled, sql`length(${trackWaveform.peaks}) = ${storedLength}`),
           // Drawn before its key was listened for, and the file doesn't say.
           and(unkeyed, sql`length(${trackWaveform.peaks}) = ${storedLength}`),
-          // Drawn before the model was there to listen, or before it could name sections.
+          // Drawn before the model was there to listen, or before it could name sections or swing was measured.
           reach ? and(unheard(reach), sql`length(${trackWaveform.peaks}) = ${storedLength}`) : undefined,
         ),
       ),
