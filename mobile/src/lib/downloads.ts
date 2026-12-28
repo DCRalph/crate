@@ -1,9 +1,9 @@
 import { Directory, File, Paths } from "expo-file-system";
 import { create } from "zustand";
 
-import { analysisFiles, askAgain, gatherAnalysis, readAnalysis, readBandsFile } from "./analysis";
+import { analysisFiles, askAgain, gatherAnalysis, readAnalysis, readBandsFile, renewAnalysis } from "./analysis";
 import { clientFor, type Track } from "./api";
-import { arrivesAs, fetchSealed, sentAs } from "./media";
+import { arrivesAs, fetchSealed, sentAs, sizeAt } from "./media";
 import { useNetwork } from "./network";
 import { useServers, type Server } from "./servers";
 import { useSettings, type Quality } from "./settings";
@@ -16,9 +16,13 @@ import { useSettings, type Quality } from "./settings";
 // system's background transfers, so they carry on while the app is behind
 // another or the screen is locked.
 //
-// A track keeps what it arrived as (`sent`). When the quality in Settings
-// changes, `refresh` fetches every track that would come out different now;
-// each one here plays until its new copy has arrived and taken its place.
+// A track keeps what it arrived as (`sent`). `refresh` fetches tracks again:
+// the ones that would come out different after the quality in Settings
+// changed, the ones that failed, or all of them. Each one here plays until its
+// new copy has arrived and taken its place.
+//
+// Everything waiting or on its way, and what has arrived since the last time
+// nothing was, is one run (`runOf`), which the Downloads page shows.
 //
 // What the server's analysis knows of each track always comes too
 // (`analysis.ts`), so that Automix mixes them and Mix draws them with no connection.
@@ -31,8 +35,10 @@ type Download = {
   bytes: number;
   /** What it arrived as (`sentAs`). Missing on a track downloaded before this was kept. */
   sent?: string;
-  /** A copy at the quality now chosen is waiting or on its way, to take this one's place. */
-  replacing?: "waiting" | "arriving";
+  /** A new copy, at the quality now chosen, is waiting or on its way to take this one's place, or couldn't be fetched. */
+  replacing?: "waiting" | "arriving" | "failed";
+  /** It arrived in the run of downloads still under way. */
+  fresh?: boolean;
 };
 export type DownloadedPlaylist = { id: number; name: string; coverKey: string; trackIds: number[] };
 type Shelf = { tracks: Record<number, Download>; playlists: Record<number, DownloadedPlaylist> };
@@ -57,8 +63,8 @@ type Downloads = {
   removeAll: (serverId: string) => void;
   /** Brings every downloaded playlist up to date with its server, when Settings asks for that and the connection is one downloads may use. */
   sync: () => Promise<void>;
-  /** Downloads again, at the quality now chosen, every track from a server that would come out different. */
-  refresh: (serverId: string) => void;
+  /** Downloads again, at the quality now chosen, tracks from a server: those that would come out `different`, those that `failed`, or `all`. */
+  refresh: (serverId: string, which: "different" | "failed" | "all") => void;
 };
 
 /** A folder name for a server, from its id. Not a secret, only something safe to name a folder with. */
@@ -79,6 +85,11 @@ const arrivedAs = (entry: Download) => entry.sent ?? (entry.suffix === entry.tra
 
 /** Whether a downloaded track would come out different at `quality`. */
 export const outdated = (entry: Download, quality: Quality) => entry.state === "downloaded" && arrivedAs(entry) !== sentAs(entry.track, quality);
+
+/** Whether a track, or a new copy of it, is waiting or on its way. */
+export const isPending = ({ state, replacing }: Download) => state === "waiting" || state === "arriving" || replacing === "waiting" || replacing === "arriving";
+const isArriving = ({ state, replacing }: Download) => state === "arriving" || replacing === "arriving";
+const hasFailed = ({ state, replacing }: Download) => state === "failed" || replacing === "failed";
 
 /** The copy of a track on the phone, once it has been downloaded. */
 export function downloadOf(serverId: string, trackId: number) {
@@ -124,18 +135,27 @@ function wanted(serverId: string, tracks: Shelf["tracks"], playlists: Shelf["pla
 }
 
 let arriving = 0;
+/** How much of each track on its way is here, by the address of its file. It changes many times a second, so it is read when wanted (`runOf`) and tells no one. */
+const arrivedSoFar = new Map<string, number>();
 let gathering = false;
 const allowed = () => useSettings.getState().downloadOver === "any" || !useNetwork.getState().mobileData;
 
 export const useDownloads = create<Downloads>()((set, get) => {
-  /** Changes one track's entry, saves, and tells the screens. */
+  /** Saves a server's shelf and tells the screens. With nothing left on its way the run is over, and the next one counts from nothing. */
+  const keep = (serverId: string, { tracks, playlists }: Shelf) => {
+    const entries = Object.entries(tracks);
+    const isOver = !entries.some(([, entry]) => isPending(entry)) && entries.some(([, entry]) => entry.fresh);
+    const shelves = { ...get().shelves, [serverId]: { tracks: isOver ? Object.fromEntries(entries.map(([id, entry]) => [id, { ...entry, fresh: undefined }])) : tracks, playlists } };
+    set({ shelves });
+    write(shelves);
+  };
+
+  /** Changes one track's entry. */
   const mark = (serverId: string, trackId: number, change: Partial<Download>) => {
     const shelf = get().shelves[serverId];
     const entry = shelf?.tracks[trackId];
     if (!shelf || !entry) return;
-    const shelves = { ...get().shelves, [serverId]: { ...shelf, tracks: { ...shelf.tracks, [trackId]: { ...entry, ...change } } } };
-    set({ shelves });
-    write(shelves);
+    keep(serverId, { ...shelf, tracks: { ...shelf.tracks, [trackId]: { ...entry, ...change } } });
   };
 
   /** Fetches the analysis of every track that is here or on its way and hasn't got it, until a round of the servers brings nothing new. */
@@ -172,19 +192,24 @@ export const useDownloads = create<Downloads>()((set, get) => {
         const into = replacing ? replacementFile(server.id, entry.track.id) : file;
         if (into.exists) into.delete();
         mark(server.id, entry.track.id, replacing ? { replacing: "arriving" } : { state: "arriving" });
-        void fetchSealed(server, entry.track, quality, into, { background: true })
-          .then((arrived) => {
-            if (replacing) into.moveSync(file, { overwrite: true });
-            mark(server.id, entry.track.id, { ...arrived, state: "downloaded", bytes: file.size, replacing: undefined });
+        void fetchSealed(server, entry.track, quality, into, { background: true, onBytes: (bytes) => arrivedSoFar.set(file.uri, bytes) })
+          .then(async (arrived) => {
+            if (replacing) {
+              // A new copy brings the server's latest analysis. A new track's is gathered as any missing one is.
+              await renewAnalysis(server, shelfDirectory(server.id), entry.track.id);
+              into.moveSync(file, { overwrite: true });
+            }
+            mark(server.id, entry.track.id, { ...arrived, state: "downloaded", bytes: file.size, replacing: undefined, fresh: true });
           })
           .catch(() => {
             if (!replacing) return mark(server.id, entry.track.id, { state: "failed" });
             // The copy already here stays, unless the move took it with it: then it is fetched again.
             if (into.exists) into.delete();
-            mark(server.id, entry.track.id, file.exists ? { replacing: undefined } : { state: "waiting", replacing: undefined });
+            mark(server.id, entry.track.id, file.exists ? { replacing: "failed" } : { state: "waiting", replacing: undefined });
           })
           .finally(() => {
             arriving--;
+            arrivedSoFar.delete(file.uri);
             pump();
           });
       }
@@ -226,18 +251,14 @@ export const useDownloads = create<Downloads>()((set, get) => {
       const quality = useSettings.getState().downloadQuality;
       for (const track of playlist.tracks) tracks[track.id] = { ...(tracks[track.id] ?? { suffix: arrivesAs(track, quality), state: "waiting", bytes: 0 }), track };
       const playlists = { ...shelf.playlists, [playlist.id]: { id: playlist.id, name: playlist.name, coverKey: playlist.coverKey, trackIds: playlist.tracks.map((track) => track.id) } };
-      const shelves = { ...get().shelves, [server.id]: { tracks: wanted(server.id, tracks, playlists), playlists } };
-      set({ shelves });
-      write(shelves);
+      keep(server.id, { tracks: wanted(server.id, tracks, playlists), playlists });
       pump();
     },
     remove: (server, playlistId) => {
       const shelf = get().shelves[server.id];
       if (!shelf) return;
       const { [playlistId]: _gone, ...playlists } = shelf.playlists;
-      const shelves = { ...get().shelves, [server.id]: { tracks: wanted(server.id, shelf.tracks, playlists), playlists } };
-      set({ shelves });
-      write(shelves);
+      keep(server.id, { tracks: wanted(server.id, shelf.tracks, playlists), playlists });
     },
     removeAll: (serverId) => {
       const directory = shelfDirectory(serverId);
@@ -260,14 +281,14 @@ export const useDownloads = create<Downloads>()((set, get) => {
         }
       }
     },
-    refresh: (serverId) => {
-      const quality = useSettings.getState().downloadQuality;
+    refresh: (serverId, which) => {
       const shelf = get().shelves[serverId];
       if (!shelf) return;
-      const tracks = Object.fromEntries(Object.entries(shelf.tracks).map(([id, entry]) => [id, outdated(entry, quality) ? { ...entry, replacing: entry.replacing ?? "waiting" } : entry]));
-      const shelves = { ...get().shelves, [serverId]: { ...shelf, tracks } };
-      set({ shelves });
-      write(shelves);
+      const quality = useSettings.getState().downloadQuality;
+      const isChosen = { different: (entry: Download) => outdated(entry, quality), failed: hasFailed, all: () => true }[which];
+      const again = (entry: Download): Download => (entry.state === "downloaded" ? { ...entry, replacing: "waiting" } : { ...entry, state: "waiting" });
+      const tracks = Object.fromEntries(Object.entries(shelf.tracks).map(([id, entry]) => [id, isChosen(entry) && !isPending(entry) ? again(entry) : entry]));
+      keep(serverId, { ...shelf, tracks });
       pump();
     },
   };
@@ -285,3 +306,39 @@ export function progressOf(shelf: Shelf | undefined, playlistId: number) {
     bytes: entries.reduce((sum, entry) => sum + entry.bytes, 0),
   };
 }
+
+/**
+ * The run of downloads under way on a server's shelf, or among one playlist's
+ * tracks: how many tracks have arrived out of how many, about how many bytes
+ * that is, and what is on its way now. `isAgain` is a run of new copies only,
+ * of tracks that are already here. A playlist arriving for the first time counts
+ * every track of it that is here, whenever it came. Null when nothing is
+ * waiting or on its way.
+ */
+export function runOf(serverId: string, shelf: Shelf | undefined, playlistId?: number) {
+  const tracks = playlistId === undefined ? Object.values(shelf?.tracks ?? {}) : (shelf?.playlists[playlistId]?.trackIds ?? []).flatMap((id) => shelf?.tracks[id] ?? []);
+  const pending = tracks.filter(isPending);
+  if (!pending.length) return null;
+  const quality = useSettings.getState().downloadQuality;
+  const isAgain = pending.every((entry) => entry.state === "downloaded");
+  const isHere = (entry: Download) => !isPending(entry) && (playlistId === undefined || isAgain ? !!entry.fresh : entry.state === "downloaded");
+  const here = tracks.filter(isHere);
+  const bytesHere = here.reduce((sum, entry) => sum + entry.bytes, 0);
+  const coming = pending.map((entry) => {
+    const bytes = arrivedSoFar.get(sealedFile(serverId, entry.track.id).uri) ?? 0;
+    // A copy that will come out as the one here did is the size of the one here.
+    const size = entry.state === "downloaded" && !outdated(entry, quality) ? entry.bytes : sizeAt(entry.track, quality);
+    return { track: entry.track, isArriving: isArriving(entry), bytes, size: Math.max(size, bytes) };
+  });
+  return {
+    total: tracks.filter((entry) => isHere(entry) || isPending(entry) || hasFailed(entry)).length,
+    done: here.length,
+    bytes: coming.reduce((sum, { bytes }) => sum + bytes, bytesHere),
+    size: coming.reduce((sum, { size }) => sum + size, bytesHere),
+    arriving: coming.filter((entry) => entry.isArriving),
+    isAgain,
+  };
+}
+
+/** How many tracks on a shelf couldn't be fetched, or fetched again. */
+export const failedOn = (shelf: Shelf | undefined) => Object.values(shelf?.tracks ?? {}).filter(hasFailed).length;

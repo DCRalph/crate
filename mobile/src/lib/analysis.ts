@@ -82,6 +82,15 @@ export async function gatherAnalysis(server: Server, directory: Directory, wante
   return hasNew;
 }
 
+/** Fetches a track's analysis again over what is here, which stays if the server has none or can't be reached. */
+export async function renewAnalysis(server: Server, directory: Directory, trackId: number) {
+  const { library } = clientFor(server);
+  for (const { ending, ask } of kinds) {
+    const found = await ask(library, { trackId }).catch(() => null);
+    if (found !== null && directory.exists) fileOf(directory, trackId, ending).write(found);
+  }
+}
+
 /** Reads back what a mix is planned from. Null when it isn't on the phone. */
 export function readAnalysis(directory: Directory, trackId: number) {
   const file = fileOf(directory, trackId, "json");

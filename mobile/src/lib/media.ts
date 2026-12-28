@@ -1,5 +1,5 @@
 import type { File } from "expo-file-system";
-import { downloadAsync, FileSystemSessionType } from "expo-file-system/legacy";
+import { createDownloadResumable, FileSystemSessionType } from "expo-file-system/legacy";
 
 import { decideWebStream, webStreamUrl } from "~/server/media/transcode";
 import type { Track } from "./api";
@@ -32,6 +32,12 @@ export function sentAs(track: Pick<Track, "suffix" | "bitRate">, quality: Qualit
   return sent.transcode ? `${sent.format}@${sent.bitRate}` : "original";
 }
 
+/** About how many bytes a track is at `quality`. 0 when the server doesn't know the file's bitrate. */
+export function sizeAt(track: Pick<Track, "suffix" | "bitRate" | "duration">, quality: Quality) {
+  const sent = decide(track, quality);
+  return (((sent.transcode ? sent.bitRate : track.bitRate) ?? 0) * 1000 * track.duration) / 8;
+}
+
 /** Where a track streams from, as it is. */
 export const streamUrl = (server: Server, track: Track, quality: Quality) => server.url + webStreamUrl(track.id, decide(track, quality));
 
@@ -50,14 +56,18 @@ function sealedRequest(server: Server, track: Track, quality: Quality) {
 /**
  * Fetches a track into `into`, sealed for this phone, and says what arrived.
  * `background` hands the transfer to the system, to carry on while the app is
- * away. Throws, leaving whatever came, if it isn't sealed audio: the server
- * answers a refusal with a few words, which would be saved like anything else.
+ * away, and `onBytes` hears how much has come so far. Throws, leaving whatever
+ * came, if it isn't sealed audio: the server answers a refusal with a few
+ * words, which would be saved like anything else.
  */
-export async function fetchSealed(server: Server, track: Track, quality: Quality, into: File, { background = false } = {}) {
+export async function fetchSealed(server: Server, track: Track, quality: Quality, into: File, { background = false, onBytes }: { background?: boolean; onBytes?: (bytes: number) => void } = {}) {
   const { url, headers } = sealedRequest(server, track, quality);
   // The older download call, as it can carry on in the background and gives the headers back.
-  const result = await downloadAsync(url, into.uri, { headers, sessionType: background ? FileSystemSessionType.BACKGROUND : FileSystemSessionType.FOREGROUND });
-  if (!isSealed(into)) throw new Error("Not sealed audio.");
+  const sessionType = background ? FileSystemSessionType.BACKGROUND : FileSystemSessionType.FOREGROUND;
+  const task = createDownloadResumable(url, into.uri, { headers, sessionType }, ({ totalBytesWritten }) => onBytes?.(totalBytesWritten));
+  // Cancelled once it is over, which is the only way to stop it listening: it would hear every later download otherwise.
+  const result = await task.downloadAsync().finally(() => void task.cancelAsync());
+  if (!result || !isSealed(into)) throw new Error("Not sealed audio.");
   // The server says what is inside: the account's cap may have made it convert a track the phone asked for as it is.
   const suffix = Object.entries(result.headers).find(([name]) => name.toLowerCase() === "x-crate-suffix")?.[1] ?? arrivesAs(track, quality);
   return { suffix, sent: sentAs(track, quality) };

@@ -14,7 +14,7 @@ import { crossfadeChoices, keptChoices, normaliseChoices, Row, Setting } from "@
 import { Card, Choice, Key, Note, SectionHeading } from "@/components/ui";
 import { useTRPC } from "@/lib/api";
 import { cloudAvailable, cloudBuiltIn } from "@/lib/cloud";
-import { outdated, useDownloads } from "@/lib/downloads";
+import { isPending, outdated, useDownloads } from "@/lib/downloads";
 import { count, formatBytes } from "@/lib/format";
 import { device, useLayout } from "@/lib/layout";
 import { canMix } from "@/lib/mixer";
@@ -117,8 +117,8 @@ export default function Settings() {
   const shelf = useDownloads((state) => (server ? state.shelves[server.id] : undefined));
   const downloads = Object.values(shelf?.tracks ?? {});
   const bytes = downloads.reduce((sum, entry) => sum + entry.bytes, 0);
-  const stale = downloads.filter((entry) => outdated(entry, settings.downloadQuality) && !entry.replacing).length;
-  const replacing = downloads.filter((entry) => entry.replacing).length;
+  const stale = downloads.filter((entry) => outdated(entry, settings.downloadQuality) && !isPending(entry)).length;
+  const replacing = downloads.filter((entry) => entry.state === "downloaded" && isPending(entry)).length;
   const kept = useRecent((state) => state.kept);
   const [cache, setCache] = useState(cacheBytes);
   const hasCloud = cloudAvailable();
@@ -242,7 +242,7 @@ export default function Settings() {
                 <Setting
                   title={replacing ? `Downloading ${count(replacing, "track")} again` : `${count(stale, "track")} at another quality`}
                   note={replacing ? "Each plays as it is until its new copy arrives." : `Download them again at ${qualityName(settings.downloadQuality)} to match.`}
-                  aside={replacing || !server ? null : <Key small label="Download" onPress={() => useDownloads.getState().refresh(server.id)} />}
+                  aside={replacing || !server ? null : <Key small label="Download" onPress={() => useDownloads.getState().refresh(server.id, "different")} />}
                 />
               ) : null}
               <Setting title="Download over">
