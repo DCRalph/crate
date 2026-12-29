@@ -116,7 +116,11 @@ async function artSource(albumId: number): Promise<ArtSource | null> {
   return first ? embeddedIn(files.source, first) : null;
 }
 
-const cachePath = (key: string, extension: "jpg" | "none") =>
+/** Thrown when a library can't be read for now: a drive unmounted, a share dropped. Says nothing about whether there is art. */
+class OutOfReach extends Error {}
+
+/** `bare` marks a file that was read and has no picture in it. */
+const cachePath = (key: string, extension: "jpg" | "bare") =>
   path.join(cacheDir, `${createHash("sha1").update(key).digest("hex")}.${extension}`);
 const exists = async (file: string) => !!(await stat(file).catch(() => null));
 
@@ -129,14 +133,14 @@ async function store(cached: string, image: Buffer) {
   return cached;
 }
 
-/** A cached JPEG of an album's art at `edge` pixels, or null when the source holds no picture. */
+/** A cached JPEG of an album's art at `edge` pixels, or null when the source holds no picture. Throws `OutOfReach` when it can't be read to tell. */
 async function albumArt(source: ArtSource, edge: number): Promise<string | null> {
   const key = `${source.path}\0${source.mtimeMs}\0${edge}`;
   const cached = cachePath(key, "jpg");
-  const missing = cachePath(key, "none");
+  const bare = cachePath(key, "bare");
   if (await exists(cached)) return cached;
   // Files with no embedded art are remembered too, so they aren't reparsed on every request.
-  if (await exists(missing)) return null;
+  if (await exists(bare)) return null;
 
   await mkdir(cacheDir, { recursive: true });
   let input: string | Uint8Array | null;
@@ -146,7 +150,9 @@ async function albumArt(source: ArtSource, edge: number): Promise<string | null>
     input = await source.source.readCoverInput(source.path).catch(() => null);
   }
   if (!input) {
-    await writeFile(missing, "");
+    // Only a file that is there to be read can be said to have no picture. An image file was found a moment ago, so it has one.
+    if (!source.embedded || !(await source.source.fileExists(source.relPath!))) throw new OutOfReach(source.path);
+    await writeFile(bare, "");
     return null;
   }
 
@@ -159,7 +165,7 @@ async function albumArt(source: ArtSource, edge: number): Promise<string | null>
     return await store(cached, image);
   } catch (error) {
     console.warn(`[cover] could not read art from ${source.path}:`, error);
-    await writeFile(missing, "");
+    await writeFile(bare, "");
     return null;
   }
 }
@@ -347,13 +353,20 @@ async function playlistCover(id: number, edge: number, scope: Scope, preview?: n
  * (`trackCover`); a
  * playlist's cover is generated (see `playlistCover`). The cache is keyed on
  * what each picture is made from (for art, the source file and its modified
- * time), so replacing a cover needs no invalidation.
+ * time), so replacing a cover needs no invalidation. While a library can't be
+ * read, what isn't cached yet is null too: anything drawn in its place would
+ * be kept, here and by whoever asked, long after the library is back.
  */
 export async function coverFile(target: CoverTarget, size: number | null, scope: Scope): Promise<string | null> {
   const edge = Math.min(size && size > 0 ? size : MAX_SIZE, MAX_SIZE);
-  if (target.type === "playlist") return playlistCover(target.id, edge, scope, target.seed);
+  try {
+    if (target.type === "playlist") return await playlistCover(target.id, edge, scope, target.seed);
 
-  const albumId = await albumFor(target.type, target.id, scope);
-  if (!albumId) return null;
-  return target.type === "track" ? trackCover(target.id, albumId, edge) : albumCover(albumId, edge);
+    const albumId = await albumFor(target.type, target.id, scope);
+    if (!albumId) return null;
+    return await (target.type === "track" ? trackCover(target.id, albumId, edge) : albumCover(albumId, edge));
+  } catch (error) {
+    if (error instanceof OutOfReach) return null;
+    throw error;
+  }
 }
