@@ -93,9 +93,9 @@ export default function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: glass }}>
       <SafeAreaProvider>
         <ThemeProvider value={theme}>
-          {/* Keyed by server, so changing server starts with nothing remembered from the last one. */}
+          {/* Keyed by its token, which is new each time the phone is paired: changing server, or pairing with one again, starts with nothing remembered from before. */}
           {server ? (
-            <ServerProvider key={server.id} server={server}>
+            <ServerProvider key={server.token} server={server}>
               <Frame />
             </ServerProvider>
           ) : (

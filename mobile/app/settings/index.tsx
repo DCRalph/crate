@@ -156,7 +156,7 @@ export default function Settings() {
                           if (usePlayer.getState().serverId === server.id) usePlayer.getState().stop();
                           useDownloads.getState().removeAll(server.id);
                           forgetRecent(server.id);
-                          void unpair(server);
+                          void unpair(server).then((isTold) => isTold || Alert.alert(`Couldn't reach ${server.name}`, `This ${device} is signed out, but the server hasn't been told. Remove it there under Music apps.`));
                           // Back to the library, which shows the next server or asks for one.
                           router.dismissTo("/");
                         },

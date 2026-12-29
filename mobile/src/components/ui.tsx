@@ -52,7 +52,8 @@ export function Segments<T>({ name, options, value, onChange, small = false }: {
               onPress={() => onChange(option.value)}
               style={{ height: small ? 26 : 30, paddingHorizontal: small ? 9 : 12, borderRadius: 5, alignItems: "center", justifyContent: "center", backgroundColor: chosen ? palette.strip : "transparent" }}
             >
-              <Text style={[label, { fontSize: small ? 10 : 11, color: chosen ? ink : ground.chrome2 }]}>{option.label}</Text>
+              {/* As lettering on a key it keeps its size: larger, a row of them would push what is beside it off a phone's screen. */}
+              <Text maxFontSizeMultiplier={1} style={[label, { fontSize: small ? 10 : 11, color: chosen ? ink : ground.chrome2 }]}>{option.label}</Text>
             </Press>
           );
         })}
@@ -206,7 +207,7 @@ export function SectionHeading({ title, letter, onMore, children }: { title: str
   const ground = useGround();
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 9, marginBottom: 10, minHeight: 24 }}>
-      {letter ? <Text style={{ fontFamily: font.num, fontSize: 18, color: lamp, width: 12 }}>{letter}</Text> : null}
+      {letter ? <Text style={{ fontFamily: font.num, fontSize: 18, color: lamp, minWidth: 12 }}>{letter}</Text> : null}
       <Text accessibilityRole="header" style={[label, { color: ground.chrome, fontSize: 12.5, flex: 1 }]}>
         {title}
       </Text>

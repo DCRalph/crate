@@ -33,6 +33,7 @@ declare class RemoteControls extends NativeModule<Buttons> {
   setEnabled(next: boolean, previous: boolean): void;
   showLinked(track: LinkedTrack): void;
   hideLinked(): void;
+  keepAwake(on: boolean): void;
 }
 
 const native = requireOptionalNativeModule<RemoteControls>("RemoteControls");
@@ -42,3 +43,14 @@ export const onRemote = <Button extends keyof Buttons>(button: Button, pressed: 
 export const setRemoteEnabled = (next: boolean, previous: boolean) => native?.setEnabled(next, previous);
 export const showLinked = (track: LinkedTrack) => native?.showLinked(track);
 export const hideLinked = () => native?.hideLinked();
+
+let underway = 0;
+/** Keeps the app running until `work` is done, or for as long as iOS allows (about half a minute). With the phone locked and nothing sounding it would be stopped where it is, and a track on its way would never arrive. */
+export async function awake<Result>(work: Promise<Result>) {
+  if (!underway++) native?.keepAwake(true);
+  try {
+    return await work;
+  } finally {
+    if (!--underway) native?.keepAwake(false);
+  }
+}

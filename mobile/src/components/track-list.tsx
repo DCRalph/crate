@@ -87,11 +87,11 @@ export function TrackList({ tracks, showCover = false, plays, from }: { tracks: 
   return (
     <Card>
       <View style={[styles.head, { backgroundColor: palette.band }]}>
-        <Text style={[label, styles.heading, { width: numberWidth - 10 }]}>No.</Text>
+        <Text maxFontSizeMultiplier={1} style={[label, styles.heading, { width: numberWidth - 10 }]}>No.</Text>
         <Text style={[label, styles.heading, { flex: 1 }]}>Title</Text>
         {hasWaves ? <View style={{ width: waveWidth }} /> : null}
         {plays ? <Text style={[label, styles.heading, { width: 52, textAlign: "right" }]}>Plays</Text> : null}
-        <Text style={[label, styles.heading, { width: 40, textAlign: "right" }]}>Time</Text>
+        <Text style={[label, styles.heading, { minWidth: 40, textAlign: "right" }]}>Time</Text>
         <View style={{ width: menuWidth }} />
       </View>
       {tracks.map((track, index) => {
@@ -127,7 +127,7 @@ export function TrackList({ tracks, showCover = false, plays, from }: { tracks: 
                 {hasWaves ? <View style={{ width: waveWidth, height: 26, justifyContent: "center" }}>{isCurrent ? <PlayingWave /> : peaks ? <Bars peaks={peaks} count={peaks.length} color={ink} opacity={0.4} /> : null}</View> : null}
                 {plays ? <Text style={[styles.figure, { width: 52, fontFamily: font.num, fontSize: 15 }]}>{(plays[track.id] ?? 0).toLocaleString()}</Text> : null}
                 {/* The playing row's length is at the end of its waveform, when that is under it. */}
-                <Text style={[styles.figure, { width: 40 }]}>{isCurrent && !hasWaves ? "" : formatDuration(track.duration)}</Text>
+                <Text numberOfLines={1} style={[styles.figure, { minWidth: 40 }]}>{isCurrent && !hasWaves ? "" : formatDuration(track.duration)}</Text>
                 <Pressable accessibilityRole="button" accessibilityLabel={`More for ${track.title}`} hitSlop={{ top: 12, bottom: 12, left: 4, right: 12 }} onPress={({ nativeEvent }) => menu(Number(nativeEvent.target))} style={styles.more}>
                   <Ellipsis size={18} color={ink2} />
                 </Pressable>
@@ -152,5 +152,5 @@ const styles = StyleSheet.create({
   figure: { fontFamily: font.body, fontSize: 13.5, color: ink2, fontVariant: ["tabular-nums"], textAlign: "right" },
   wave: { flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: numberWidth, paddingTop: 6, paddingBottom: 1 },
   more: { width: menuWidth, height: 28, alignItems: "flex-end", justifyContent: "center", marginRight: -4 },
-  time: { fontFamily: font.body, fontSize: 11, color: ink2, width: 30, fontVariant: ["tabular-nums"] },
+  time: { fontFamily: font.body, fontSize: 11, color: ink2, minWidth: 30, fontVariant: ["tabular-nums"] },
 });

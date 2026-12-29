@@ -1,0 +1,19 @@
+diff --git a/ios/NetworkType.swift b/ios/NetworkType.swift
+index 9fb50dce90eda413a229ed79f7ee9de0e890ffb5..cee6dd01ee4d984493394d11eb82f93cf3367f5f 100644
+--- a/ios/NetworkType.swift
++++ b/ios/NetworkType.swift
+@@ -2,11 +2,12 @@ import Network
+ 
+ extension NWInterface.InterfaceType: CaseIterable {
+   public static var allCases: [NWInterface.InterfaceType] = [
+-    .other,
+     .wifi,
+     .cellular,
++    .wiredEthernet,
+     .loopback,
+-    .wiredEthernet
++    // Last: a VPN is this kind as well as the kind it goes over, which is the one that matters.
++    .other
+   ]
+ }
+ 

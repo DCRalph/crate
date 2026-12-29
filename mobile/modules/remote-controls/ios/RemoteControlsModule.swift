@@ -13,6 +13,8 @@ import MediaPlayer
 public class RemoteControlsModule: Module {
   private var targets: [(MPRemoteCommand, Any)] = []
   private let linked = LinkedScreen()
+  /// What iOS knows the app to be busy with, while it is. Touched on the main thread only.
+  private var task = UIBackgroundTaskIdentifier.invalid
 
   public func definition() -> ModuleDefinition {
     Name("RemoteControls")
@@ -34,6 +36,11 @@ public class RemoteControlsModule: Module {
 
     Function("hideLinked") {
       DispatchQueue.main.async { self.linked.hide() }
+    }
+
+    // Asks iOS to let the app run on with nothing sounding: a track asked for from the lock screen is on its way.
+    Function("keepAwake") { (on: Bool) in
+      DispatchQueue.main.async { self.keepAwake(on) }
     }
 
     // Greys out a button that would do nothing: Next on the last track.
@@ -63,5 +70,11 @@ public class RemoteControlsModule: Module {
       for (command, target) in self.targets { command.removeTarget(target) }
       self.targets = []
     }
+  }
+
+  private func keepAwake(_ on: Bool) {
+    let last = task
+    task = on ? UIApplication.shared.beginBackgroundTask { [weak self] in self?.keepAwake(false) } : .invalid
+    if last != .invalid { UIApplication.shared.endBackgroundTask(last) }
   }
 }

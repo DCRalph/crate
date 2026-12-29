@@ -88,9 +88,10 @@ export async function createPlaylist(
  * skipped when counting), removed before `addTrackIds` are appended.
  * `trackIds` replaces the visible tracks outright. Tracks the user can't see
  * are always left in place. `expect` names the track the caller believes is
- * at a position; if the list has moved on since they looked, nothing is
- * changed. Who can listen is `setAudience`'s, since it is logged and allowed
- * on playlists from disk too, but a move that changes it is logged here.
+ * at a position, and `was` all the tracks they believe it has; if the list has
+ * moved on since they looked, nothing is changed. Who can listen is
+ * `setAudience`'s, since it is logged and allowed on playlists from disk too,
+ * but a move that changes it is logged here.
  */
 export async function updatePlaylist(
   scope: Scope,
@@ -103,6 +104,7 @@ export async function updatePlaylist(
     addTrackIds?: number[];
     removeIndexes?: number[];
     expect?: { index: number; trackId: number };
+    was?: number[];
   },
   from: ActivityOrigin = {},
 ) {
@@ -130,6 +132,10 @@ export async function updatePlaylist(
         .orderBy(asc(playlistTrack.position))
     ).map((row) => row.trackId);
     const visible = new Set(await visibleTrackIds(scope, current));
+    if (change.was) {
+      const seen = current.filter((trackId) => visible.has(trackId));
+      if (seen.length !== change.was.length || seen.some((trackId, index) => trackId !== change.was?.[index])) throw new PlaylistError("changed");
+    }
     const remove = new Set(change.removeIndexes);
 
     let seen = 0;

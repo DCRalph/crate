@@ -91,9 +91,9 @@ export default function RootLayout() {
       <View style={[styles.window, { width, height }]}>
         <SafeAreaInsetsContext.Provider value={insets}>
           <ThemeProvider value={theme}>
-            {/* Keyed by server, so changing server starts with nothing remembered from the last one. */}
+            {/* Keyed by its token, which is new each time the TV is paired: changing server, or pairing with one again, starts with nothing remembered from before. */}
             {server ? (
-              <ServerProvider key={server.id} server={server}>
+              <ServerProvider key={server.token} server={server}>
                 {pages}
               </ServerProvider>
             ) : (

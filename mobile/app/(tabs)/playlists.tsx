@@ -7,7 +7,7 @@ import { useBottomSpace } from "@/components/bottom";
 import { Screen } from "@/components/screen";
 import { useHeaderSpace, useScroll } from "@/components/screen-header";
 import { Card, Cover, Note } from "@/components/ui";
-import { useTRPC } from "@/lib/api";
+import { useTRPC, whyNot } from "@/lib/api";
 import { useDownloads } from "@/lib/downloads";
 import { count } from "@/lib/format";
 import { useActiveServer } from "@/lib/servers";
@@ -43,7 +43,7 @@ export default function Playlists() {
         data={playlists}
         keyExtractor={(playlist) => String(playlist.id)}
         contentContainerStyle={{ paddingTop: top, paddingHorizontal: space.lg, paddingBottom: bottom }}
-        ListEmptyComponent={tree.isPending ? null : <Note>{tree.isError ? "Couldn't reach the server. What you have downloaded is under Downloads." : "No playlists yet."}</Note>}
+        ListEmptyComponent={tree.isPending ? null : <Note>{tree.isError ? `${whyNot(tree.error)} What you have downloaded is under Downloads.` : "No playlists yet."}</Note>}
         renderItem={({ item, index }) => (
           <Card style={{ borderRadius: 0, borderTopLeftRadius: index ? 0 : 8, borderTopRightRadius: index ? 0 : 8, borderBottomLeftRadius: index === playlists.length - 1 ? 8 : 0, borderBottomRightRadius: index === playlists.length - 1 ? 8 : 0 }}>
             <Pressable

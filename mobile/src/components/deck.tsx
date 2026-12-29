@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useElsewhere } from "@/lib/decks";
 import { useCurrentTrack, usePlayer } from "@/lib/player";
+import { tabs, usePage } from "@/lib/tabs";
 import { deck, lamp, space } from "@/lib/theme";
 import { deckHeight, deckOffset, floatSpring } from "./bottom";
 import { Glass } from "./glass";
@@ -42,7 +43,9 @@ export function Deck() {
   const elsewhere = useElsewhere();
   const playsElsewhere = elsewhere?.playing ?? false;
 
-  const onTabs = section === "(tabs)";
+  // Of the page under a sheet, so opening one leaves the deck where it is.
+  const page = usePage();
+  const onTabs = tabs.some((tab) => tab === page);
   const offset = deckOffset(insets.bottom, onTabs);
   const lift = useSharedValue(offset);
   useEffect(() => {
@@ -52,7 +55,7 @@ export function Deck() {
 
   // Settings and the servers are about the phone, not the music.
   if (section === "settings" || section === "servers" || (!track && !elsewhere)) return null;
-  const openDecks = () => router.push("/decks");
+  const openDecks = () => router.navigate("/decks");
 
   return (
     <>
@@ -61,7 +64,7 @@ export function Deck() {
         <Glass night interactive style={styles.capsule}>
           {track ? (
             <>
-              <Pressable accessibilityRole="button" accessibilityLabel={`Now playing: ${track.title}, ${track.artistName}`} onPress={() => router.push("/now-playing")} style={[styles.open, { opacity: loading ? 0.6 : 1 }]}>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Now playing: ${track.title}, ${track.artistName}`} onPress={() => router.navigate("/now-playing")} style={[styles.open, { opacity: loading ? 0.6 : 1 }]}>
                 <View style={[styles.ring, playing && styles.lit]}>
                   <Cover type="album" id={track.albumId} size={160} style={styles.cover} />
                 </View>

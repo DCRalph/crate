@@ -8,13 +8,13 @@ import { isNextOnAlbum, planMix } from "~/lib/automix/plan";
 import { levelFor } from "~/lib/replay-gain";
 import { shuffled } from "~/lib/shuffle";
 import { clientFor, type Track } from "./api";
-import { downloadOf, latestOf } from "./downloads";
+import { downloadOf, latestOf, useDownloads } from "./downloads";
 import { toBase64 } from "./format";
 import { coverSource, rankOf, sentAs, streamUrl } from "./media";
 import { armMix, canMix, dropMix, emptyMixer, endTail, heardNow, hurryMix, listen, mixerDecks, mixTrack, onMix, useMix, type Deck, type DeckStatus, type MixEvent } from "./mixer";
 import { answers, useNetwork } from "./network";
 import { fetchRecent, forgetTrack, recentOf, touchRecent, trimRecent } from "./recent";
-import { setRemoteEnabled } from "./remote";
+import { awake, setRemoteEnabled } from "./remote";
 import { openSealed } from "./sealed";
 import { authHeaders, useServers, type Server } from "./servers";
 import { useSettings } from "./settings";
@@ -108,6 +108,11 @@ const mixerLead = 0.02;
 /** The soonest a mix is planned for, in seconds from now, and one that was asked for by skipping. */
 const planAhead = 3;
 const skipAhead = 2;
+/** Where a track is in a list: that very one, as a queue may have a track twice, or in a queue brought back at launch, whose lists were saved apart, the first like it. */
+const placeOf = (tracks: Track[], track: Track) => {
+  const at = tracks.indexOf(track);
+  return at < 0 ? tracks.findIndex(({ id }) => id === track.id) : at;
+};
 /** How long the old decks are given to let go of the sound before the mixer takes it. expo-audio gives up the phone's sound 100 ms after its last pause, whoever has it by then. */
 const letGoMs = 250;
 /** How long before a handover the end of the track is watched closely. */
@@ -135,7 +140,9 @@ let ready: { index: number; trackId: number } | null = null;
 let counted = false;
 /** Where to move to once a freshly loaded track can be moved in. */
 let pendingSeek = 0;
+/** Tracks in a row that couldn't be had, and where the first of them was, to go back to if none of the rest can be either. */
 let failures = 0;
+let lost: { track: Track; position: number } | null = null;
 /** When the track was last moved in. The deck gives its old place for a moment after. */
 let soughtAt = 0;
 let watching: ReturnType<typeof setInterval> | null = null;
@@ -189,12 +196,13 @@ type Source = Parameters<Deck["replace"]>[0];
  * needs a whole file; otherwise it plays straight from the server as it
  * arrives. A copy that is here but not as good still plays when the server
  * doesn't answer, or hasn't sent the better one in `patience` seconds.
+ * `isDownloadGood` is false once the download has turned out not to open.
  */
-async function sourceFor(server: Server, track: Track, patience: number): Promise<Source> {
+async function sourceFor(server: Server, track: Track, patience: number, isDownloadGood = true): Promise<Source> {
   const { sealStreams, streamOverDownloads, keepPlayed } = useSettings.getState();
   const { mobileData } = useNetwork.getState();
   const quality = streamQuality();
-  const download = downloadOf(server.id, track.id);
+  const download = isDownloadGood ? downloadOf(server.id, track.id) : null;
   const recent = recentOf(server.id, track.id);
   const here = recent && (!download || rankOf(recent.sent) > rankOf(download.sent)) ? recent : download;
 
@@ -203,11 +211,11 @@ async function sourceFor(server: Server, track: Track, patience: number): Promis
     touchRecent(server.id, track.id);
     try {
       return await opened(server, track, here);
-    } catch (failure) {
-      if (here !== recent) throw failure;
-      // Damaged, or cleared by iOS just now: what else there is, or a new copy, does instead.
-      forgetTrack(server.id, track.id);
-      return sourceFor(server, track, patience);
+    } catch {
+      // Damaged, cleared by iOS just now, or sealed for this phone before it was paired again: what else there is, or a new copy, does instead.
+      if (here === recent) forgetTrack(server.id, track.id);
+      else useDownloads.getState().renew(server.id, track.id);
+      return sourceFor(server, track, patience, isDownloadGood && here === recent);
     }
   }
 
@@ -343,10 +351,41 @@ export const usePlayer = create<Player>()((set, get) => {
     const cover = coverSource(server, "album", track.albumId, 600);
     const file = new File(openDirectory(), "cover.jpg");
     const marker = turn;
-    if (file.exists) file.delete();
-    void File.downloadFileAsync(cover.uri, file, { headers: cover.headers })
+    // Written over: the last track's may still be landing there.
+    void File.downloadFileAsync(cover.uri, file, { headers: cover.headers, idempotent: true })
       .then(() => marker === turn && deck.updateLockScreenMetadata({ ...about, artworkUrl: file.uri }))
       .catch(() => undefined);
+  };
+
+  /** Starts a deck. iOS doesn't let it have the sound during a call: then it waits for Play again. */
+  const start = (deck: Deck) => {
+    try {
+      deck.play();
+      return true;
+    } catch {
+      set({ playing: false, loading: false });
+      return false;
+    }
+  };
+
+  /** The current track can't be had. One that can't shouldn't stop the music: on to the next. But not round and round a queue none of which can be had, and not for a listener who has paused meanwhile. */
+  const passOver = () => {
+    const { queue, index, position, playing } = get();
+    const track = queue[index];
+    if (!failures && track) lost = { track, position };
+    failures++;
+    const to = upcoming();
+    if (playing && to !== null && failures < queue.length) {
+      set({ index: to });
+      return void load();
+    }
+    settle();
+    loaded = false;
+    // Out of tracks, most likely with no connection: back to where the listener was, for when there is one.
+    const back = playing && lost ? queue.indexOf(lost.track) : -1;
+    set({ loading: false, playing: false, ...(lost && back >= 0 && { index: back, position: lost.position, duration: lost.track.duration }) });
+    failures = 0;
+    changed();
   };
 
   /** The live deck said something: where it is, whether it is sounding, that it finished. */
@@ -355,14 +394,18 @@ export const usePlayer = create<Player>()((set, get) => {
     const track = queue[index];
     const deck = decks?.[live];
     if (!track || !deck || !loaded) return;
+    // It arrived and can't be played, or a stream of it broke off.
+    if (status.error) return passOver();
+    // Paused from the lock screen, which knows of one deck, in the middle of a crossfade: the other stops too.
+    if (fading && !status.playing && status.currentTime > 0) stopFading();
     if (pendingSeek && status.isLoaded) {
       void deck.seekTo(pendingSeek);
       pendingSeek = 0;
       return;
     }
     const duration = status.duration || track.duration;
-    // While a track is on its way the deck isn't sounding yet, which says nothing about whether the listener wants it to.
-    set({ ...(pendingSeek ? {} : { position: status.currentTime }), duration, playing: get().loading ? get().playing : status.playing, ...(status.playing ? { loading: false } : {}) });
+    // While a track is on its way the deck isn't sounding yet, which says nothing about whether the listener wants it to, nor where in it.
+    set({ ...(pendingSeek || !status.isLoaded ? {} : { position: status.currentTime }), duration, playing: get().loading ? get().playing : status.playing, ...(status.playing ? { loading: false } : {}) });
     if (status.playing) failures = 0;
 
     const server = serverOf();
@@ -415,8 +458,8 @@ export const usePlayer = create<Player>()((set, get) => {
   /** Automix was turned on or off: the current track moves to the other kind of deck, where it was. */
   const changeDecks = () => {
     if (!decks || (decks !== players) === isMixing()) return;
-    const { playing, link } = get();
-    const wasLoaded = loaded;
+    const { playing, loading, link } = get();
+    const wasLoaded = loaded || loading;
     const at = positionNow();
     silence();
     decks[live].clearLockScreenControls();
@@ -486,6 +529,9 @@ export const usePlayer = create<Player>()((set, get) => {
     const { queue, index } = get();
     const to = upcoming() ?? (index < queue.length - 1 ? index + 1 : null);
     if (to === null) return;
+    // Paused in the middle of a mix, both decks are to be going again for the next to take over.
+    const { mix } = useMix.getState();
+    if (loaded && mix?.started && !mix.swapped && !get().playing) decks?.[live].play();
     // Already loaded and waiting: it starts at once.
     if (loaded && (hurryMix() || handover(0, true))) return;
     set({ index: to });
@@ -531,8 +577,8 @@ export const usePlayer = create<Player>()((set, get) => {
     const to = upcoming();
     const next = to === null ? undefined : queue[to];
     if (!server || !decks || !current) return;
-    // The last track is still on the other deck, on its way out. Asked for again once it has gone.
-    if (useMix.getState().mix?.swapped) return;
+    // The last track is still on the other deck, on its way out, by a crossfade or a mix. Asked for again once it has gone.
+    if (fading || useMix.getState().mix?.swapped) return;
     tidy([openName(server.id, current.id), ...(next ? [openName(server.id, next.id)] : [])]);
     if (to === null || !next || repeat === "one") return void (ready = null);
     if (ready?.index === to && ready.trackId === next.id) return;
@@ -576,9 +622,9 @@ export const usePlayer = create<Player>()((set, get) => {
     ready = null;
     counted = false;
     into.volume = fadeFor ? 0 : level;
-    into.play();
+    const playing = start(into);
     if (cut) out.pause();
-    set({ index: to, position: 0, duration: next.duration, playing: true, loading: false });
+    set({ index: to, position: 0, duration: next.duration, playing, loading: false });
     announce(into, next);
     changed();
 
@@ -594,7 +640,10 @@ export const usePlayer = create<Player>()((set, get) => {
       fading = { timer, out, into, level };
     }
     // The deck that just finished is the spare now; it is given the following track once it has gone quiet.
-    afterHandover = setTimeout(() => void prepare(), fadeFor * 1000 + 400);
+    afterHandover = setTimeout(() => {
+      stopFading();
+      void prepare();
+    }, fadeFor * 1000 + 400);
     return true;
   };
 
@@ -608,7 +657,8 @@ export const usePlayer = create<Player>()((set, get) => {
     const [first, second] = ensureDecks();
     settle();
     const marker = nextTurn();
-    counted = false;
+    // Carried on from past where it counts, it has been counted: here before, or on the device it is from.
+    counted = at > 0 && at >= playedAfter(track.duration);
     ready = null;
     loaded = false;
     first.pause();
@@ -616,26 +666,21 @@ export const usePlayer = create<Player>()((set, get) => {
     set({ loading: true, playing: true, position: at, duration: track.duration });
     changed();
     try {
-      const source = await sourceFor(server, track, 8);
+      const source = await awake(sourceFor(server, track, 8));
       if (marker !== turn) return;
       const deck = [first, second][live]!;
       deck.replace(source);
       deck.volume = levelOf(track);
-      pendingSeek = at;
+      // Where it was asked for, unless it has been moved in since.
+      pendingSeek = get().position;
       loaded = true;
       // Paused while it was on its way: it is ready, and stays quiet.
-      if (get().playing) deck.play();
+      if (get().playing) start(deck);
       else set({ loading: false });
       announce(deck, track);
       void prepare();
     } catch {
-      if (marker !== turn) return;
-      // One track that can't be had shouldn't stop the music: on to the next. But not round and round a queue none of which can be had, and not for a listener who has paused meanwhile.
-      failures++;
-      const to = upcoming();
-      if (to === null || failures >= queue.length || !get().playing) return set({ loading: false, playing: false });
-      set({ index: to });
-      void load();
+      if (marker === turn) passOver();
     }
   };
 
@@ -647,9 +692,14 @@ export const usePlayer = create<Player>()((set, get) => {
     if (deck && (repeat === "one" || (repeat === "all" && queue.length === 1))) {
       counted = false;
       // Play only once it is back at the start: asked for at the end of a track, it does nothing.
-      return void deck.seekTo(0).then(() => deck.play());
+      return void deck.seekTo(0).then(() => start(deck));
     }
-    if (to === null) return set({ playing: false, loading: false });
+    if (to === null) {
+      // Back at the start of the last track, so Play has something to play.
+      const marker = turn;
+      void deck?.seekTo(0).then(() => marker === turn && (counted = false));
+      return set({ playing: false, loading: false, position: 0 });
+    }
     set({ index: to });
     void load();
   };
@@ -748,21 +798,21 @@ export const usePlayer = create<Player>()((set, get) => {
       // Still on its way: what is wanted changes, and the load goes by it when it lands. If it has landed and the deck just hasn't said it is sounding yet, the deck is told too.
       if (get().loading) {
         const deck = loaded ? decks?.[live] : undefined;
+        set({ playing: !playing, ...(deck ? { loading: false } : {}) });
         if (deck && playing) deck.pause();
-        else deck?.play();
-        return set({ playing: !playing, ...(deck ? { loading: false } : {}) });
+        else if (deck) start(deck);
+        return;
       }
       // A queue brought back at launch hasn't been loaded yet.
       if (!loaded) return void load(position);
       const deck = decks?.[live];
       if (!deck) return;
-      if (playing) {
-        stopFading();
-        deck.pause();
-        saveHere();
-        push();
-      } else deck.play();
       set({ playing: !playing });
+      if (!playing) return void start(deck);
+      stopFading();
+      deck.pause();
+      saveHere();
+      push();
     },
     next: () => {
       if (!mixOn()) moveOn();
@@ -786,7 +836,10 @@ export const usePlayer = create<Player>()((set, get) => {
       soughtAt = Date.now();
       useMix.setState({ skipping: false });
       dropMix(false);
-      if (loaded) void decks?.[live]?.seekTo(seconds);
+      const deck = loaded ? decks?.[live] : undefined;
+      // Not able to be moved in yet, it is once it can be.
+      if (deck?.isLoaded && !pendingSeek) void deck.seekTo(seconds);
+      else pendingSeek = seconds;
       set({ position: seconds });
       if (ready) void plan();
     },
@@ -814,7 +867,7 @@ export const usePlayer = create<Player>()((set, get) => {
       if (!gone) return;
       if (queue.length === 1) return link ? set(bare) : get().stop();
       const rest = queue.filter((_, position) => position !== at);
-      const without = unshuffled && unshuffled.filter((track, position) => position !== unshuffled.indexOf(gone));
+      const without = unshuffled && unshuffled.filter((_, position) => position !== placeOf(unshuffled, gone));
       if (at !== index) {
         set({ queue: rest, index: at < index ? index - 1 : index, unshuffled: without });
         return edited();
@@ -861,12 +914,15 @@ export const usePlayer = create<Player>()((set, get) => {
       if (!current) return;
       // What has been played stays where it is; only what is still to come is mixed, in an order that suits Automix while that is on.
       if (!unshuffled) set({ unshuffled: queue, queue: [...queue.slice(0, index + 1), ...shuffled(queue.slice(index + 1), isMixing() ? current : undefined)] });
-      else set({ queue: unshuffled, index: Math.max(0, unshuffled.indexOf(current)), unshuffled: null });
+      else set({ queue: unshuffled, index: Math.max(0, placeOf(unshuffled, current)), unshuffled: null });
       edited();
     },
     restore: () => {
       const file = savedFile();
-      if (!file.exists || get().queue.length) return;
+      if (get().queue.length) return;
+      // One still being opened as the app was closed would be taken for a whole track.
+      tidy([]);
+      if (!file.exists) return;
       let saved: Partial<Saved> = {};
       try {
         saved = JSON.parse(file.textSync()) as Partial<Saved>;

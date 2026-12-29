@@ -1,6 +1,6 @@
 {
   "name": "crate-mobile",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "main": "expo-router/entry",
   "private": true,
   "scripts": {
@@ -45,7 +45,7 @@
     "react-dom": "19.2.3",
     "react-native": "npm:react-native-tvos@0.86.3-0",
     "react-native-gesture-handler": "~2.32.0",
-    "react-native-reanimated": "4.5.1",
+    "react-native-reanimated": "4.5.5",
     "react-native-safe-area-context": "~5.7.0",
     "react-native-screens": "~4.26.0",
     "react-native-svg": "15.15.4",
@@ -62,15 +62,25 @@
   "patchedDependencies": {
     "expo-audio@57.0.5": "patches/expo-audio@57.0.5.patch",
     "react-native-screens@4.26.2": "patches/react-native-screens@4.26.2.patch",
-    "expo-gl@57.0.5": "patches/expo-gl@57.0.5.patch"
+    "expo-gl@57.0.5": "patches/expo-gl@57.0.5.patch",
+    "expo-file-system@57.0.7": "patches/expo-file-system@57.0.7.patch",
+    "expo-network@57.0.3": "patches/expo-network@57.0.3.patch"
   },
   "trustedDependencies": [
     "@shopify/react-native-skia"
   ],
   "expo": {
+    "autolinking": {
+      "apple": {
+        "buildFromSource": [
+          "expo-file-system"
+        ]
+      }
+    },
     "install": {
       "exclude": [
-        "react-native"
+        "react-native",
+        "react-native-reanimated"
       ]
     }
   }

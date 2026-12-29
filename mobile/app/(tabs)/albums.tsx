@@ -1,13 +1,12 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { Animated, View } from "react-native";
+import { Animated } from "react-native";
 
 import { useBottomSpace } from "@/components/bottom";
-import { RowLight } from "@/components/light";
 import { Screen } from "@/components/screen";
 import { useHeaderSpace, useScroll } from "@/components/screen-header";
-import { AlbumTile } from "@/components/tile";
+import { AlbumTile, Cell } from "@/components/tile";
 import { Note } from "@/components/ui";
-import { useTRPC } from "@/lib/api";
+import { useTRPC, whyNot } from "@/lib/api";
 import { useLayout } from "@/lib/layout";
 import { space } from "@/lib/theme";
 
@@ -37,13 +36,11 @@ export default function Albums() {
         numColumns={columns}
         columnWrapperStyle={{ gap: space.md }}
         contentContainerStyle={{ paddingTop: top, paddingHorizontal: space.lg, paddingBottom: bottom, gap: space.xl }}
-        ListEmptyComponent={albums.isPending ? null : <Note>{albums.isError ? "Couldn't reach the server." : "No albums yet."}</Note>}
+        ListEmptyComponent={albums.isPending ? null : <Note>{albums.isError ? whyNot(albums.error) : "No albums yet."}</Note>}
         renderItem={({ item, index }) => (
-          <View style={{ flex: 1, maxWidth: `${100 / columns}%` }}>
-            {index === 0 ? <RowLight covers={covers.slice(0, columns)} /> : null}
-            {index % columns === 0 ? <RowLight below covers={covers.slice(index + columns, index + columns * 2)} /> : null}
+          <Cell index={index} columns={columns} covers={covers}>
             <AlbumTile album={item} />
-          </View>
+          </Cell>
         )}
         onEndReachedThreshold={0.6}
         onEndReached={() => albums.hasNextPage && !albums.isFetchingNextPage && void albums.fetchNextPage()}

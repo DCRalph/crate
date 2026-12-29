@@ -5,8 +5,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Input, type InputProps } from "@/components/input";
 import { Card, Key, Mark, Note } from "@/components/ui";
+import { useDownloads } from "@/lib/downloads";
 import { device } from "@/lib/layout";
 import { usePlayer } from "@/lib/player";
+import { forgetRecent } from "@/lib/recent";
 import { hello, normaliseUrl, pair, useServers } from "@/lib/servers";
 import { bad, font, ink, ink2, label, space, usePalette } from "@/lib/theme";
 
@@ -59,8 +61,8 @@ export default function AddServer() {
   };
   const find = () =>
     attempt(async () => {
-      const url = normaliseUrl(address);
-      setFound({ url, name: (await hello(url)).name });
+      const { url, name } = await hello(normaliseUrl(address));
+      setFound({ url, name });
     });
   const signIn = () =>
     attempt(async () => {
@@ -69,8 +71,11 @@ export default function AddServer() {
       // The queue belongs to the server it was played from, and the new one is now the one in use.
       usePlayer.getState().stop();
       useServers.getState().add(server);
-      // The app's pages are made again around the new server, and open on Home.
-      router.replace("/");
+      // Paired again, the phone has a new key, which what it had from there before doesn't open with.
+      forgetRecent(server.id);
+      useDownloads.getState().refresh(server.id, "all");
+      // Back to the library, which shows the new server.
+      router.dismissTo("/");
     });
 
   return (
@@ -83,13 +88,13 @@ export default function AddServer() {
         <Card style={{ padding: space.lg, gap: space.lg }}>
           {found ? (
             <>
-              <Field label="Username" value={username} onChangeText={setUsername} textContentType="username" autoFocus returnKeyType="next" />
+              <Field key="username" label="Username" value={username} onChangeText={setUsername} textContentType="username" autoFocus returnKeyType="next" />
               <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry textContentType="password" returnKeyType="go" onSubmitEditing={signIn} />
               <Note onPrint>Your password is used once to pair this {device} and isn&apos;t kept on it. It then shows under Music apps on the server, where it can be removed.</Note>
             </>
           ) : (
             <>
-              <Field label="Server address" value={address} onChangeText={setAddress} placeholder="192.168.1.20:3000" keyboardType="url" autoFocus returnKeyType="go" onSubmitEditing={find} />
+              <Field key="address" label="Server address" value={address} onChangeText={setAddress} placeholder="192.168.1.20:3000" keyboardType="url" autoFocus returnKeyType="go" onSubmitEditing={find} />
               <Note onPrint>The address you open the website at.</Note>
             </>
           )}

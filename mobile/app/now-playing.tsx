@@ -119,11 +119,14 @@ function Layouts() {
   }
 
   const cover = { type: "album", id: track.albumId } as const;
+  // In every layout, as one that left it out would keep what the last one asked for.
+  const statusBar = <Stack.Screen options={{ statusBarHidden: full.isFull, statusBarAnimation: "fade", autoHideHomeIndicator: full.isFull }} />;
 
   if (mode === "mix") {
     const View = isWide ? MixTable : MixView;
     return (
       <GroundContext value="glass">
+        {statusBar}
         <GlassGround />
         <View track={track} bar={bar} />
       </GroundContext>
@@ -133,7 +136,7 @@ function Layouts() {
   if (canFill) {
     return (
       <GroundContext value="glass">
-        <Stack.Screen options={{ statusBarHidden: full.isFull, statusBarAnimation: "fade", autoHideHomeIndicator: full.isFull }} />
+        {statusBar}
         {/* Round everything, so that it is told of a touch on anything, and has those on nothing else to itself. */}
         <Pressable accessible={false} disabled={!full.isFull} onTouchStart={full.stir} onPress={full.tap} style={styles.page}>
           {mode === "visual" ? <VisualView track={track} bar={bar} isBare={full.isBare} /> : <Minimal track={track} bar={bar} isBare={full.isBare} />}
@@ -168,6 +171,7 @@ function Layouts() {
 
   return (
     <GroundContext value="glass">
+      {statusBar}
       <View style={styles.page}>
         <GlassGround>
           <CoverPool cover={cover} at="player" x={(isWide ? 32 : 20) + side / 2} y={isWide && width > height ? height * 0.4 : barHeight + 23 + side / 2} rx={side * 1.32} ry={side * 1.5} strength={0.4} />
@@ -266,7 +270,7 @@ function QueueList({ under, children }: { under: number; children?: ReactNode })
             accessibilityRole="button"
             accessibilityLabel={`Play ${item.title}`}
             onPress={() => usePlayer.getState().jump(position)}
-            onLongPress={({ nativeEvent }) => server && showTrackMenu({ server, track: item, router, queuePosition: position, anchor: Number(nativeEvent.target) })}
+            onLongPress={({ nativeEvent }) => server && showTrackMenu({ server, track: item, router, queuePosition: position, inPlayer: true, anchor: Number(nativeEvent.target) })}
             style={({ pressed }) => [styles.row, { backgroundColor: pressed ? "rgba(227,235,232,0.08)" : "transparent" }]}
           >
             <Lamp lit={position === index && playing} />

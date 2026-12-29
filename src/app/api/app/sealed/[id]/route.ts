@@ -17,9 +17,11 @@ import { openLibrarySource } from "~/server/storage";
  * the device's token and, in `x-crate-key`, its public key. What comes back
  * can only be opened on that device. The app keeps it as it is for playing
  * offline, and plays streamed tracks from it too when asked to keep streams
- * encrypted. `q` and `f` ask for a conversion, as they do for a stream, and
- * the account's bitrate cap applies either way. The app asks for `m4a`,
- * which is made once and kept (`transcode-cache.ts`).
+ * encrypted. Being sealed, it is open to anyone who can stream the library:
+ * the library's Download permission is for plain files. `q` and `f` ask for a
+ * conversion, as they do for a stream, and the account's bitrate cap applies
+ * either way. The app asks for `m4a`, which is made once and kept
+ * (`transcode-cache.ts`).
  */
 export async function GET(request: Request, ctx: { params: Promise<{ id: string }> }) {
   const startedAt = Date.now();

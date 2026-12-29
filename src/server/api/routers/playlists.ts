@@ -150,10 +150,10 @@ export const playlistsRouter = router({
       write(() => updatePlaylist(ctx.scope, input.id, { removeIndexes: [input.index], expect: { index: input.index, trackId: input.trackId } })),
     ),
 
-  /** Replaces the tracks with `trackIds` in that order, which is how reordering is saved. */
+  /** Replaces the tracks with `trackIds` in that order, which is how reordering is saved. `was` is what the caller saw before: if the list has changed since, nothing is. */
   setTracks: protectedProcedure
-    .input(z.object({ id, trackIds }))
-    .mutation(({ ctx, input }) => write(() => updatePlaylist(ctx.scope, input.id, { trackIds: input.trackIds }))),
+    .input(z.object({ id, trackIds, was: trackIds.optional() }))
+    .mutation(({ ctx, input }) => write(() => updatePlaylist(ctx.scope, input.id, { trackIds: input.trackIds, was: input.was }))),
 
   /** Makes an editable copy of any playlist you can see, and returns its id. */
   duplicate: protectedProcedure.input(z.object({ id })).mutation(({ ctx, input }) => write(() => duplicatePlaylist(ctx.scope, input.id))),

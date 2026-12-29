@@ -130,7 +130,8 @@ function Tab({ index, position, label: text, Icon, focused, onPress }: { index: 
             <Icon color={ink} size={iconSize} strokeWidth={2.25} />
           </Animated.View>
         </View>
-        <Animated.Text numberOfLines={1} style={[label, styles.label, name]}>
+        {/* At one size, whatever text size iOS is set to, as the system's own tabs are: the pill has no more room. */}
+        <Animated.Text numberOfLines={1} maxFontSizeMultiplier={1} style={[label, styles.label, name]}>
           {text}
         </Animated.Text>
       </Animated.View>

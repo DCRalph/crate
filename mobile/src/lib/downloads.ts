@@ -65,6 +65,8 @@ type Downloads = {
   sync: () => Promise<void>;
   /** Downloads again, at the quality now chosen, tracks from a server: those that would come out `different`, those that `failed`, or `all`. */
   refresh: (serverId: string, which: "different" | "failed" | "all") => void;
+  /** Fetches one track again, whose copy here doesn't open: it is damaged, or was sealed for the phone as it was before it was paired again. */
+  renew: (serverId: string, trackId: number) => void;
 };
 
 /** A folder name for a server, from its id. Not a secret, only something safe to name a folder with. */
@@ -105,11 +107,29 @@ export const analysisOf = (serverId: string, trackId: number) => readAnalysis(sh
 export const bandsOf = (serverId: string, trackId: number) => readBandsFile(shelfDirectory(serverId), trackId);
 
 const index = () => new File(Paths.document, "downloads.json");
+/** Where the index is written before it takes the last one's place, so being closed halfway, or running out of room, never leaves half of one. */
+const nextIndex = () => new File(Paths.document, "downloads.json.new");
 const write = (shelves: Downloads["shelves"]) => {
-  const file = index();
-  if (!file.exists) file.create();
-  file.write(JSON.stringify(shelves));
+  try {
+    const file = nextIndex();
+    if (!file.exists) file.create();
+    file.write(JSON.stringify(shelves));
+    file.moveSync(index(), { overwrite: true });
+  } catch {
+    // No room left on the phone. The last one saved stands, and what has changed since is saved with the next change.
+  }
 };
+/** The index as it was last saved. The new one is whole if the app was closed after the old one went and before it took its place. */
+function readIndex(): Downloads["shelves"] {
+  for (const file of [index(), nextIndex()]) {
+    try {
+      if (file.exists) return JSON.parse(file.textSync()) as Downloads["shelves"];
+    } catch {
+      // Cut short, by a version that wrote over it.
+    }
+  }
+  return {};
+}
 
 /** Removes every sealed file the index doesn't know: what a version before this one left, or a server that is gone. */
 function sweep(shelves: Downloads["shelves"]) {
@@ -129,12 +149,16 @@ function wanted(serverId: string, tracks: Shelf["tracks"], playlists: Shelf["pla
   const kept: Shelf["tracks"] = {};
   for (const entry of Object.values(tracks)) {
     if (ids.has(entry.track.id)) kept[entry.track.id] = entry;
-    else for (const file of [sealedFile(serverId, entry.track.id), replacementFile(serverId, entry.track.id), ...analysisFiles(shelfDirectory(serverId), entry.track.id)]) if (file.exists) file.delete();
+    else {
+      transfers.get(sealedFile(serverId, entry.track.id).uri)?.stop.abort();
+      for (const file of [sealedFile(serverId, entry.track.id), replacementFile(serverId, entry.track.id), ...analysisFiles(shelfDirectory(serverId), entry.track.id)]) if (file.exists) file.delete();
+    }
   }
   return kept;
 }
 
-let arriving = 0;
+/** The tracks on their way, by the address of their file. A server's own count against how many it may send at once, so one that can't be reached holds up no other. */
+const transfers = new Map<string, { serverId: string; stop: AbortController }>();
 /** How much of each track on its way is here, by the address of its file. It changes many times a second, so it is read when wanted (`runOf`) and tells no one. */
 const arrivedSoFar = new Map<string, number>();
 let gathering = false;
@@ -178,37 +202,45 @@ export const useDownloads = create<Downloads>()((set, get) => {
   /** Starts as many waiting tracks as there is room for, on a connection downloads may use. Runs again each time one finishes. */
   const pump = () => {
     set({ held: !allowed() });
-    if (!allowed()) return;
+    // Tracks on their way when the phone leaves Wi-Fi stop too, and wait for it.
+    if (!allowed()) return transfers.forEach(({ stop }) => stop.abort());
     void gather();
     const quality = useSettings.getState().downloadQuality;
     for (const server of useServers.getState().servers) {
       for (const entry of Object.values(get().shelves[server.id]?.tracks ?? {})) {
-        if (arriving >= useSettings.getState().downloadsAtOnce) return;
+        if ([...transfers.values()].filter(({ serverId }) => serverId === server.id).length >= useSettings.getState().downloadsAtOnce) break;
         const replacing = entry.state === "downloaded" && entry.replacing === "waiting";
         if (entry.state !== "waiting" && !replacing) continue;
-        arriving++;
         const file = sealedFile(server.id, entry.track.id);
+        // One that was called off a moment ago is still letting go of its file. This runs again once it has.
+        if (transfers.has(file.uri)) continue;
+        const transfer = { serverId: server.id, stop: new AbortController() };
+        const { signal } = transfer.stop;
+        transfers.set(file.uri, transfer);
         // A new copy arrives beside the one it replaces, which plays until then.
         const into = replacing ? replacementFile(server.id, entry.track.id) : file;
         if (into.exists) into.delete();
         mark(server.id, entry.track.id, replacing ? { replacing: "arriving" } : { state: "arriving" });
-        void fetchSealed(server, entry.track, quality, into, { background: true, onBytes: (bytes) => arrivedSoFar.set(file.uri, bytes) })
+        const wifiOnly = useSettings.getState().downloadOver === "wifi";
+        void fetchSealed(server, entry.track, quality, into, { background: true, wifiOnly, signal, onBytes: (bytes) => arrivedSoFar.set(file.uri, bytes) })
           .then(async (arrived) => {
-            if (replacing) {
-              // A new copy brings the server's latest analysis. A new track's is gathered as any missing one is.
-              await renewAnalysis(server, shelfDirectory(server.id), entry.track.id);
-              into.moveSync(file, { overwrite: true });
-            }
+            // A new copy brings the server's latest analysis. A new track's is gathered as any missing one is.
+            if (replacing) await renewAnalysis(server, shelfDirectory(server.id), entry.track.id);
+            // Removed from the phone just as it arrived.
+            if (signal.aborted) throw new Error("Called off.");
+            if (replacing) into.moveSync(file, { overwrite: true });
             mark(server.id, entry.track.id, { ...arrived, state: "downloaded", bytes: file.size, replacing: undefined, fresh: true });
           })
           .catch(() => {
-            if (!replacing) return mark(server.id, entry.track.id, { state: "failed" });
-            // The copy already here stays, unless the move took it with it: then it is fetched again.
+            // Called off, it wasn't at fault: it waits its turn again, if it is still wanted.
+            const outcome = signal.aborted ? "waiting" : "failed";
             if (into.exists) into.delete();
-            mark(server.id, entry.track.id, file.exists ? { replacing: "failed" } : { state: "waiting", replacing: undefined });
+            // The copy a new one was to replace stays, unless the move took it with it: then it is fetched again.
+            if (replacing && file.exists) mark(server.id, entry.track.id, { replacing: outcome });
+            else mark(server.id, entry.track.id, { state: replacing ? "waiting" : outcome, replacing: undefined });
           })
           .finally(() => {
-            arriving--;
+            transfers.delete(file.uri);
             arrivedSoFar.delete(file.uri);
             pump();
           });
@@ -221,8 +253,7 @@ export const useDownloads = create<Downloads>()((set, get) => {
     ready: false,
     held: false,
     load: () => {
-      const file = index();
-      const shelves = file.exists ? (JSON.parse(file.textSync()) as Downloads["shelves"]) : {};
+      const shelves = readIndex();
       // Anything that was on its way when the app closed starts again.
       for (const shelf of Object.values(shelves)) {
         for (const entry of Object.values(shelf.tracks)) {
@@ -261,6 +292,7 @@ export const useDownloads = create<Downloads>()((set, get) => {
       keep(server.id, { tracks: wanted(server.id, shelf.tracks, playlists), playlists });
     },
     removeAll: (serverId) => {
+      transfers.forEach((transfer) => transfer.serverId === serverId && transfer.stop.abort());
       const directory = shelfDirectory(serverId);
       if (directory.exists) directory.delete();
       const { [serverId]: _gone, ...shelves } = get().shelves;
@@ -289,6 +321,12 @@ export const useDownloads = create<Downloads>()((set, get) => {
       const again = (entry: Download): Download => (entry.state === "downloaded" ? { ...entry, replacing: "waiting" } : { ...entry, state: "waiting" });
       const tracks = Object.fromEntries(Object.entries(shelf.tracks).map(([id, entry]) => [id, isChosen(entry) && !isPending(entry) ? again(entry) : entry]));
       keep(serverId, { ...shelf, tracks });
+      pump();
+    },
+    renew: (serverId, trackId) => {
+      const entry = get().shelves[serverId]?.tracks[trackId];
+      if (!entry || isPending(entry)) return;
+      mark(serverId, trackId, { replacing: "waiting" });
       pump();
     },
   };

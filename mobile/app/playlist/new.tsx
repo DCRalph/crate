@@ -1,15 +1,16 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { ScrollView, Text, TextInput, View } from "react-native";
 
 import { Card, Key, Note } from "@/components/ui";
-import { useTRPC } from "@/lib/api";
+import { useTRPC, whyNot } from "@/lib/api";
 import { bad, font, ink, ink2, label, space, usePalette } from "@/lib/theme";
 
 /** A new playlist: its name, and the track it starts with when it was reached from a track's menu (`trackId`). */
 export default function NewPlaylist() {
   const router = useRouter();
+  const navigation = useNavigation();
   const palette = usePalette();
   const trpc = useTRPC();
   const queryClient = useQueryClient();
@@ -19,7 +20,8 @@ export default function NewPlaylist() {
     trpc.playlists.create.mutationOptions({
       onSuccess: async (id) => {
         await queryClient.invalidateQueries(trpc.playlists.pathFilter());
-        router.dismissTo(`/playlist/${id}`);
+        // Unless the sheet was put away already: the page under it is then where the person is.
+        if (navigation.isFocused()) router.dismissTo(`/playlist/${id}`);
       },
     }),
   );
@@ -43,7 +45,7 @@ export default function NewPlaylist() {
           />
         </View>
         {trackId ? <Note onPrint>It starts with the track you chose.</Note> : null}
-        {create.error ? <Text style={{ fontFamily: font.medium, fontSize: 14, color: bad }}>{create.error.message}</Text> : null}
+        {create.error ? <Text style={{ fontFamily: font.medium, fontSize: 14, color: bad }}>{whyNot(create.error)}</Text> : null}
         <View style={{ flexDirection: "row", gap: space.sm }}>
           <Key tone="brand" label="Create" disabled={!name.trim() || create.isPending} onPress={submit} />
           <Key label="Cancel" onPress={() => router.back()} />

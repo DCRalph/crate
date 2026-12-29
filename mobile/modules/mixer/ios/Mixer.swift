@@ -269,7 +269,8 @@ final class Mixer {
     guard deck.file != nil else { return }
     let wasOn = deck.isOn
     stop(deck)
-    put(deck, at: seconds)
+    // A little short of the end at most: with nothing left to play, it would never be said to have ended.
+    put(deck, at: min(seconds, max(0, deck.duration - 0.05)))
     if wasOn {
       // The system may have stopped it a moment ago, and not said so yet.
       if !engine.isRunning { try? engine.start() }

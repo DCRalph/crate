@@ -1,0 +1,44 @@
+diff --git a/build/legacy/FileSystem.types.d.ts b/build/legacy/FileSystem.types.d.ts
+index 2bc953f8bb35b8f1184911ce37cc09c3001b56e8..88c017bebae802eb23f5ba8d308c470144887da3 100644
+--- a/build/legacy/FileSystem.types.d.ts
++++ b/build/legacy/FileSystem.types.d.ts
+@@ -43,6 +43,12 @@ export type DownloadOptions = {
+      * @platform ios
+      */
+     sessionType?: FileSystemSessionType;
++    /**
++     * Whether the transfer may use mobile data. A background one waits for another connection.
++     * @default true
++     * @platform ios
++     */
++    allowsCellularAccess?: boolean;
+ };
+ export type FileSystemHttpResult = {
+     /**
+diff --git a/ios/Legacy/FileSystemLegacyModule.swift b/ios/Legacy/FileSystemLegacyModule.swift
+index 0db6a3f9c25b0344fddc793bfc5e66460ace8bc3..1bf598b1cf33921369fead8b56918b7561e3e2fa 100644
+--- a/ios/Legacy/FileSystemLegacyModule.swift
++++ b/ios/Legacy/FileSystemLegacyModule.swift
+@@ -277,7 +277,8 @@ public final class FileSystemLegacyModule: Module {
+       if let resumeDataString, let resumeData = Data(base64Encoded: resumeDataString) {
+         task = session.downloadTask(withResumeData: resumeData)
+       } else {
+-        let request = createUrlRequest(url: sourceUrl, headers: options.headers)
++        var request = createUrlRequest(url: sourceUrl, headers: options.headers)
++        request.allowsCellularAccess = options.allowsCellularAccess
+         task = session.downloadTask(with: request)
+       }
+ 
+diff --git a/ios/Legacy/FileSystemLegacyRecords.swift b/ios/Legacy/FileSystemLegacyRecords.swift
+index c94b25dec566d85dc582183b4c4a90f32eb1147d..b385ba2ef653ff58c164adf2c4a771b44d725d45 100644
+--- a/ios/Legacy/FileSystemLegacyRecords.swift
++++ b/ios/Legacy/FileSystemLegacyRecords.swift
+@@ -43,6 +43,8 @@ struct DownloadOptionsLegacy: Record {
+   @Field var cache: Bool = false
+   @Field var headers: [String: String]?
+   @Field var sessionType: SessionType = .background
++  // Whether the transfer may use mobile data. A background one waits for another connection, app or no app.
++  @Field var allowsCellularAccess: Bool = true
+ }
+ 
+ struct UploadOptions: Record {

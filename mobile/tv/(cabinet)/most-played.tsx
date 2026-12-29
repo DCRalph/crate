@@ -6,7 +6,7 @@ import { Screen } from "@/components/screen";
 import { useHeaderSpace, useScroll } from "@/components/screen-header";
 import { TrackTable } from "@/components/tv/track-table";
 import { Note, Segments } from "@/components/ui";
-import { useTRPC } from "@/lib/api";
+import { useTRPC, whyNot } from "@/lib/api";
 import { space } from "@/lib/theme";
 import type { PlayRange } from "~/lib/most-played";
 import { ranges } from "../../app/most-played";
@@ -26,7 +26,7 @@ export default function MostPlayed() {
         {tracks.length ? (
           <TrackTable tracks={tracks} plays={Object.fromEntries(tracks.map((track) => [track.id, track.plays]))} showCover from={`most-played:${range}`} />
         ) : list.isPending ? null : (
-          <Note>{list.isError ? "Couldn't reach the server." : "Nothing played in this time yet."}</Note>
+          <Note>{list.isError ? whyNot(list.error) : "Nothing played in this time yet."}</Note>
         )}
       </View>
     </Screen>

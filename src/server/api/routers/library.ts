@@ -320,7 +320,7 @@ export const libraryRouter = router({
     .input(z.object({ type: z.enum(annotationTypes), id: z.number().int(), starred: z.boolean() }))
     .mutation(({ ctx, input }) => annotate(ctx.scope.user.id, input.type, input.id, { starred: input.starred })),
 
-  /** Called by the web player once a track has mostly played. */
+  /** Called by the website's player and the app's once a track has mostly played. */
   recordPlay: protectedProcedure.input(z.object({ trackId: z.number().int() })).mutation(async ({ ctx, input }) => {
     const [found] = await listTracks(ctx.scope, { where: eq(track.id, input.trackId) });
     if (!found) throw new TRPCError({ code: "NOT_FOUND", message: "Track not found." });
@@ -330,7 +330,7 @@ export const libraryRouter = router({
       trackId: found.id,
       title: found.title,
       artistName: found.artistName,
-      client: "Web",
+      client: ctx.caller.client,
       ip: clientIp(ctx.headers),
     });
   }),

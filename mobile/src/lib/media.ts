@@ -56,15 +56,17 @@ function sealedRequest(server: Server, track: Track, quality: Quality) {
 /**
  * Fetches a track into `into`, sealed for this phone, and says what arrived.
  * `background` hands the transfer to the system, to carry on while the app is
- * away, and `onBytes` hears how much has come so far. Throws, leaving whatever
- * came, if it isn't sealed audio: the server answers a refusal with a few
- * words, which would be saved like anything else.
+ * away, `wifiOnly` has the system hold it while there is only mobile data,
+ * `signal` calls it off, and `onBytes` hears how much has come so far. Throws,
+ * leaving whatever came, if it was called off or isn't sealed audio: the server
+ * answers a refusal with a few words, which would be saved like anything else.
  */
-export async function fetchSealed(server: Server, track: Track, quality: Quality, into: File, { background = false, onBytes }: { background?: boolean; onBytes?: (bytes: number) => void } = {}) {
+export async function fetchSealed(server: Server, track: Track, quality: Quality, into: File, { background = false, wifiOnly = false, signal, onBytes }: { background?: boolean; wifiOnly?: boolean; signal?: AbortSignal; onBytes?: (bytes: number) => void } = {}) {
   const { url, headers } = sealedRequest(server, track, quality);
   // The older download call, as it can carry on in the background and gives the headers back.
   const sessionType = background ? FileSystemSessionType.BACKGROUND : FileSystemSessionType.FOREGROUND;
-  const task = createDownloadResumable(url, into.uri, { headers, sessionType }, ({ totalBytesWritten }) => onBytes?.(totalBytesWritten));
+  const task = createDownloadResumable(url, into.uri, { headers, sessionType, allowsCellularAccess: !wifiOnly }, ({ totalBytesWritten }) => onBytes?.(totalBytesWritten));
+  signal?.addEventListener("abort", () => void task.cancelAsync());
   // Cancelled once it is over, which is the only way to stop it listening: it would hear every later download otherwise.
   const result = await task.downloadAsync().finally(() => void task.cancelAsync());
   if (!result || !isSealed(into)) throw new Error("Not sealed audio.");

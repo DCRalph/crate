@@ -1,6 +1,7 @@
 import { useRouter } from "expo-router";
 import { Pin } from "lucide-react-native";
-import { StyleSheet, type StyleProp, type ViewStyle } from "react-native";
+import type { ReactNode } from "react";
+import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 
 import type { Album, Playlist } from "@/lib/api";
 import { count } from "@/lib/format";
@@ -8,6 +9,7 @@ import type { CoverOf } from "@/lib/halo";
 import { useCurrentTrack, usePlayer } from "@/lib/player";
 import { lamp } from "@/lib/theme";
 import { Draggable } from "./drag";
+import { RowLight } from "./light";
 import { LitCover } from "./lit-cover";
 import { Press } from "./press";
 import { Plate, Strip } from "./ui";
@@ -43,7 +45,7 @@ export function AlbumTile({ album, code, style }: { album: Pick<Album, "id" | "n
   const lit = useCurrentTrack()?.albumId === album.id;
   return (
     <Draggable cargo={{ kind: "album", album }}>
-      <Tile name={album.name} cover={{ type: "album", id: album.id }} band={[album.artistName, album.year].filter(Boolean).join(" · ")} code={code} lit={lit} onPress={() => router.push(`/album/${album.id}`)} style={style} />
+      <Tile name={album.name} cover={{ type: "album", id: album.id }} band={[album.artistName, album.year].filter(Boolean).join(" · ")} code={code} lit={lit} onPress={() => router.navigate(`/album/${album.id}`)} style={style} />
     </Draggable>
   );
 }
@@ -61,14 +63,37 @@ export function PlaylistTile({ playlist, code, style }: { playlist: Pick<Playlis
         code={code}
         lit={lit}
         pinned={!!playlist.pinnedAt}
-        onPress={() => router.push(`/playlist/${playlist.id}`)}
+        onPress={() => router.navigate(`/playlist/${playlist.id}`)}
         style={style}
       />
     </Draggable>
   );
 }
 
+/**
+ * A tile's place in a list with `columns` to a row, as wide as every other.
+ * The first of a row carries the light for the next one down, and the very
+ * first its own row's. The last of all fills out its row with blanks, or it
+ * would take their room.
+ */
+export function Cell({ index, columns, covers, children }: { index: number; columns: number; covers: CoverOf[]; children: ReactNode }) {
+  const blanks = index === covers.length - 1 ? columns - 1 - (index % columns) : 0;
+  return (
+    <>
+      <View style={styles.cell}>
+        {index === 0 ? <RowLight covers={covers.slice(0, columns)} /> : null}
+        {index % columns === 0 ? <RowLight below covers={covers.slice(index + columns, index + columns * 2)} /> : null}
+        {children}
+      </View>
+      {Array.from({ length: blanks }, (_, blank) => (
+        <View key={blank} style={styles.cell} />
+      ))}
+    </>
+  );
+}
+
 const styles = StyleSheet.create({
+  cell: { flex: 1 },
   code: { position: "absolute", top: 6, left: 6 },
   pin: { position: "absolute", top: 6, right: 6, paddingVertical: 4 },
 });

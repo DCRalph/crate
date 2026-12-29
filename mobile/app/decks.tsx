@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { GlassButton } from "@/components/glass";
 import { Cover, Inset, Key, Lamp, Note, Strip } from "@/components/ui";
 import { Waveform } from "@/components/waveform";
-import { useTRPC } from "@/lib/api";
+import { useTRPC, whyNot } from "@/lib/api";
 import { useRack } from "@/lib/decks";
 import { device } from "@/lib/layout";
 import { positionNow, useCurrentTrack, usePlayer } from "@/lib/player";
@@ -89,7 +89,7 @@ function Deck({ deck, at }: { deck: RackDeck; at: number }) {
   const linked = usePlayer((state) => state.link?.id === deck.id);
   const time = useDeckTime(deck, at);
   const here = useCurrentTrack();
-  const failed = (error: { message: string }) => Alert.alert("That didn't work", error.message);
+  const failed = (error: unknown) => Alert.alert("That didn't work", whyNot(error));
   const send = useMutation(trpc.decks.send.mutationOptions({ onError: failed }));
   const pickUp = useMutation(
     trpc.decks.pickUp.mutationOptions({

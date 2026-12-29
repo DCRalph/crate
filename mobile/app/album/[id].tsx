@@ -8,7 +8,7 @@ import { Screen } from "@/components/screen";
 import { useHeaderSpace, useScroll } from "@/components/screen-header";
 import { TrackList } from "@/components/track-list";
 import { Note } from "@/components/ui";
-import { useTRPC } from "@/lib/api";
+import { useTRPC, whyNot } from "@/lib/api";
 import { count, formatLength } from "@/lib/format";
 import { deck, space } from "@/lib/theme";
 
@@ -41,7 +41,7 @@ export default function AlbumPage() {
             <TrackList tracks={data.tracks} from={from} />
           </>
         ) : album.isError ? (
-          <Note>{album.error.message}</Note>
+          <Note>{whyNot(album.error)}</Note>
         ) : (
           <ActivityIndicator color={deck.chrome2} style={{ marginTop: 96 }} />
         )}

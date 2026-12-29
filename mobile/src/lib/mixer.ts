@@ -15,8 +15,8 @@ import type { Server } from "./servers";
 // tracks and how is worked out here with the website's own planner. A build
 // without the module has no Automix.
 
-/** What a deck says of itself: the part of expo-audio's status the player reads. */
-export type DeckStatus = Pick<AudioStatus, "currentTime" | "duration" | "playing" | "isLoaded" | "didJustFinish">;
+/** What a deck says of itself: the part of expo-audio's status the player reads. The mixer has no `error`: a track it can't play finishes at once. */
+export type DeckStatus = Pick<AudioStatus, "currentTime" | "duration" | "playing" | "isLoaded" | "didJustFinish"> & Partial<Pick<AudioStatus, "error">>;
 type About = { title: string; artist: string; albumTitle: string; artworkUrl?: string };
 /** A deck as the player works it: one of expo-audio's players, or one of the mixer's. */
 export type Deck = {

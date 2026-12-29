@@ -12,7 +12,7 @@ import { positionNow, usePlayer } from "./player";
 import { activeServer, useServers, type Server } from "./servers";
 import { useSettings } from "./settings";
 
-/** What is on the person's other devices, and when that was true by this phone's clock. Null before the server has said, and while it can't be reached. */
+/** What is on the person's other devices, and when that was true by this phone's clock. Null before the server has said (`at` is then 0), and while it can't be reached. */
 export const useRack = create<{ decks: RackDeck[] | null; at: number }>()(() => ({ decks: null, at: 0 }));
 
 /** Another device that is playing, or failing that one that could. */
@@ -128,7 +128,7 @@ const linkTo = (server: Server) =>
     onRack: (news) => {
       latest = news;
       if (news) following?.hear(news);
-      useRack.setState(news ? { decks: news.rack, at: news.at } : { decks: null });
+      useRack.setState(news ? { decks: news.rack, at: news.at } : { decks: null, at: Date.now() });
     },
   });
 

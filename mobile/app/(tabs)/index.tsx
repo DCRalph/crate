@@ -9,7 +9,7 @@ import { Screen } from "@/components/screen";
 import { useHeaderSpace, useScroll } from "@/components/screen-header";
 import { AlbumTile, PlaylistTile } from "@/components/tile";
 import { Card, Key, Note, SectionHeading } from "@/components/ui";
-import { useTRPC, type Album, type Playlist } from "@/lib/api";
+import { useTRPC, whyNot, type Album, type Playlist } from "@/lib/api";
 import { playAll } from "@/lib/cargo";
 import { formatDuration } from "@/lib/format";
 import type { CoverOf } from "@/lib/halo";
@@ -128,7 +128,7 @@ export default function Home() {
         <CarryOn />
         {home.isError ? (
           <View style={{ paddingHorizontal: space.lg }}>
-            <Note>Couldn&apos;t reach the server. What you have downloaded is under Downloads.</Note>
+            <Note>{whyNot(home.error)} What you have downloaded is under Downloads.</Note>
           </View>
         ) : null}
         {rows.map((row, index) => {

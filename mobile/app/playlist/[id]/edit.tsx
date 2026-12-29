@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { isTRPCClientError } from "@trpc/client";
+import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { ArrowDown, ArrowUp, GripVertical, Minus } from "lucide-react-native";
 import { Alert, Animated, Text, TextInput, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -9,10 +10,12 @@ import { useBottomSpace } from "@/components/bottom";
 import { Screen } from "@/components/screen";
 import { useHeaderSpace, useScroll } from "@/components/screen-header";
 import { Card, Key, Note, SectionHeading } from "@/components/ui";
-import { useTRPC, type RouterOutputs } from "@/lib/api";
+import { useTRPC, whyNot, type RouterOutputs } from "@/lib/api";
 import { rowNumber } from "@/lib/format";
 import { useLayout } from "@/lib/layout";
+import { openTab } from "@/lib/tabs";
 import { bad, font, ink, ink2, label, space, usePalette } from "@/lib/theme";
+import type { AppRouter } from "~/server/api/root";
 
 type Playlist = RouterOutputs["playlists"]["byId"];
 
@@ -23,6 +26,7 @@ export default function EditPlaylistPage() {
   const id = Number(useLocalSearchParams<{ id: string }>().id);
   const trpc = useTRPC();
   const playlist = useQuery(trpc.playlists.byId.queryOptions({ id }, { refetchOnMount: "always" }));
+  const [openedAt] = useState(Date.now);
   const { scroll, scrollProps } = useScroll();
   const top = useHeaderSpace();
   const bottom = useBottomSpace();
@@ -30,15 +34,18 @@ export default function EditPlaylistPage() {
   return (
     <Screen scroll={scroll} title="Edit playlist" back>
       <Animated.ScrollView {...scrollProps} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingTop: top, paddingHorizontal: space.lg, paddingBottom: bottom, gap: space.lg }}>
-        {/* The form copies the playlist once, so it waits for the server's answer rather than start from a remembered one that may be behind. */}
-        {playlist.data && playlist.isFetchedAfterMount ? <Form playlist={playlist.data} /> : playlist.isError ? <Note>{playlist.error.message}</Note> : null}
+        {/* The form copies the playlist once, so it waits for the server's answer rather than start from a remembered one that may be behind. Asking again later, and getting none, doesn't take it away. */}
+        {playlist.data && playlist.dataUpdatedAt >= openedAt ? <Form opened={playlist.data} /> : playlist.isError ? <Note>{whyNot(playlist.error)}</Note> : null}
       </Animated.ScrollView>
     </Screen>
   );
 }
 
-function Form({ playlist }: { playlist: Playlist }) {
+function Form({ opened }: { opened: Playlist }) {
+  // As it was when the page opened, which is what changes are told from, whatever is heard of it since.
+  const [playlist] = useState(opened);
   const router = useRouter();
+  const navigation = useNavigation();
   const palette = usePalette();
   const { isWide } = useLayout();
   const trpc = useTRPC();
@@ -82,11 +89,14 @@ function Form({ playlist }: { playlist: Playlist }) {
     setError(null);
     try {
       if (name.trim() !== playlist.name) await update.mutateAsync({ id: playlist.id, name: name.trim() });
-      if (!sameTracks) await setOrder.mutateAsync({ id: playlist.id, trackIds: tracks.map((track) => track.id) });
+      if (!sameTracks) await setOrder.mutateAsync({ id: playlist.id, trackIds: tracks.map((track) => track.id), was: playlist.tracks.map((track) => track.id) });
       await done();
-      router.back();
+      // Unless the person has left already.
+      if (navigation.isFocused()) router.back();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "That didn't save.");
+      // Saving again would be refused again: the form is of the playlist as it was.
+      const hasChanged = isTRPCClientError<AppRouter>(failure) && failure.data?.code === "CONFLICT";
+      setError(hasChanged ? "The playlist was changed somewhere else while you were editing it. Press Cancel, then edit it again." : whyNot(failure));
     }
   };
 
@@ -148,7 +158,11 @@ function Form({ playlist }: { playlist: Playlist }) {
         </View>
       )}
 
-      {error ? <Text style={{ fontFamily: font.medium, fontSize: 14, color: bad }}>{error}</Text> : null}
+      {error ? (
+        <Card style={{ padding: space.lg }}>
+          <Text style={{ fontFamily: font.medium, fontSize: 14, color: bad }}>{error}</Text>
+        </Card>
+      ) : null}
       <View style={{ flexDirection: "row", gap: space.sm }}>
         <Key tone="brand" label="Save" disabled={busy || !name.trim() || (name.trim() === playlist.name && sameTracks)} onPress={() => void save()} />
         <Key label="Cancel" onPress={() => router.back()} />
@@ -169,9 +183,9 @@ function Form({ playlist }: { playlist: Playlist }) {
                     {
                       onSuccess: async () => {
                         await done();
-                        router.dismissTo("/playlists");
+                        if (navigation.isFocused()) openTab(router, "/playlists");
                       },
-                      onError: (failure) => setError(failure.message),
+                      onError: (failure) => setError(whyNot(failure)),
                     },
                   ),
               },

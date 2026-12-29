@@ -98,7 +98,8 @@ export function Screen({
     <GroundContext value={ground}>
       <View style={[{ flex: 1 }, ground === "glass" ? glassGround : { backgroundColor: palette.cab }]}>
         {children}
-        <SystemScrollEdge isFocused={isFocused} pointerEvents="none" style={styles.hidden} />
+        {/* Afresh when the page changes width: its scroller may then be another one (Albums). */}
+        <SystemScrollEdge key={pane} isFocused={isFocused} pointerEvents="none" style={styles.hidden} />
         {full && titleAt !== undefined ? (
           <View pointerEvents="none" accessibilityElementsHidden style={styles.hidden}>
             <Text allowFontScaling={false} onTextLayout={({ nativeEvent }) => setLine(nativeEvent.lines[0]?.text.trim())} style={[styles.name, { width: room }]}>

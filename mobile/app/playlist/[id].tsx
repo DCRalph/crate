@@ -10,7 +10,7 @@ import { Screen } from "@/components/screen";
 import { useHeaderSpace, useScroll } from "@/components/screen-header";
 import { TrackList } from "@/components/track-list";
 import { Key, Note } from "@/components/ui";
-import { useTRPC } from "@/lib/api";
+import { useTRPC, whyNot } from "@/lib/api";
 import { progressOf, useDownloads } from "@/lib/downloads";
 import { count, formatBytes, formatLength } from "@/lib/format";
 import { device } from "@/lib/layout";
@@ -89,11 +89,11 @@ export default function PlaylistPage() {
               {downloadKey}
             </Hero>
             {held && progress && progress.done < progress.total ? <Note>Waiting for Wi-Fi. Settings can allow mobile data.</Note> : null}
-            {progress?.failed ? <Note>{count(progress.failed, "track")} couldn&apos;t be fetched. They are tried again when the app next opens.</Note> : null}
+            {progress?.failed ? <Note>{count(progress.failed, "track")} couldn&apos;t be fetched. {progress.failed === 1 ? "It is" : "They are"} tried again when the app next opens.</Note> : null}
             {data.tracks.length ? <TrackList tracks={data.tracks} showCover from={from} /> : <Note>No tracks.</Note>}
           </>
         ) : playlist.isError ? (
-          <Note>{playlist.error.message}</Note>
+          <Note>{whyNot(playlist.error)}</Note>
         ) : (
           <ActivityIndicator color={deck.chrome2} style={{ marginTop: 96 }} />
         )}

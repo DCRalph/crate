@@ -71,9 +71,9 @@ export function Seek({ track, bare = false, still = false, lit, at, style }: { t
   const duration = usePlayer((state) => state.duration);
   const row = (
     <>
-      <Text style={styles.time}>{formatDuration(position)}</Text>
+      <Text numberOfLines={1} style={styles.time}>{formatDuration(position)}</Text>
       <Waveform trackId={track.id} position={position} duration={duration} color={deck.chrome} lit={lit} height={bare ? 44 : 36} onSeek={still ? undefined : usePlayer.getState().seek} />
-      <Text style={[styles.time, { textAlign: "right" }]}>{formatDuration(duration)}</Text>
+      <Text numberOfLines={1} style={[styles.time, { textAlign: "right" }]}>{formatDuration(duration)}</Text>
     </>
   );
   return bare ? <View style={[styles.seek, style]}>{row}</View> : <Inset style={[styles.seek, styles.inset, style]}>{row}</Inset>;
@@ -100,7 +100,7 @@ const styles = StyleSheet.create({
   along: { flex: 1, height: 50 },
   seek: { flexDirection: "row", alignItems: "center", gap: 8 },
   inset: { paddingHorizontal: 10, paddingVertical: 6 },
-  time: { fontFamily: font.body, fontSize: 12, color: deck.chrome2, width: 34, fontVariant: ["tabular-nums"] },
+  time: { fontFamily: font.body, fontSize: 12, color: deck.chrome2, minWidth: 34, fontVariant: ["tabular-nums"] },
   transport: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   mode: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
   side: { width: 56, height: 46, paddingHorizontal: 0 },

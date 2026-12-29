@@ -212,7 +212,7 @@ function Playing({ track }: { track: Track }) {
           {track.key ? <Plate>{track.key}</Plate> : null}
         </View>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 14 }}>
-          <Key small label="Go to album" onPress={() => router.push(`/album/${track.albumId}`)} />
+          <Key small label="Go to album" onPress={() => router.navigate(`/album/${track.albumId}`)} />
           <Key small label="Add to a playlist" onPress={() => router.push({ pathname: "/playlist/add", params: { trackId: String(track.id) } })} />
         </View>
       </ScrollView>

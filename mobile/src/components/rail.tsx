@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { usePathname, useRouter, useSegments, type Href } from "expo-router";
+import { useRouter, type Href } from "expo-router";
 import { ArrowDownToLine, ChartNoAxesColumn, ChevronDown, ChevronRight, Disc3, Folder, House, ListMusic, Plus, Search, Settings, type LucideIcon } from "lucide-react-native";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
@@ -8,7 +8,7 @@ import { useTRPC, type RouterOutputs } from "@/lib/api";
 import { playlistIsAt, railIsAt, useDrag } from "@/lib/drag";
 import { useLayout } from "@/lib/layout";
 import { usePlayer } from "@/lib/player";
-import { openTab, tabs } from "@/lib/tabs";
+import { openTab, tabs, usePage } from "@/lib/tabs";
 import { font, ink, label, lamp, radius, usePalette } from "@/lib/theme";
 import { Draggable } from "./drag";
 import { Cover } from "./ui";
@@ -22,17 +22,6 @@ const pages = [
   { to: "/most-played", name: "Most played", icon: ChartNoAxesColumn },
   { to: "/downloads", name: "Downloads", icon: ArrowDownToLine },
 ] as const satisfies { to: Href; name: string; icon: LucideIcon }[];
-/** What opens over the window, and leaves the page under it the one you are on. */
-const sheets = new Set(["/now-playing", "/decks", "/playlist/new", "/playlist/add", "/servers/add"]);
-
-/** The page that is open, whatever sheet is over it. */
-export function usePage() {
-  const path = usePathname();
-  const [page, setPage] = useState(path);
-  if (path !== page && !sheets.has(path)) setPage(path);
-  return page;
-}
-
 /** One line of the rail: a sign or a cover, and its name where there is room for it. The page you are on is the ivory one. */
 function Line({ name, icon: Icon, cover, isOn, isTarget, depth = 0, aside, onPress }: { name: string; icon?: LucideIcon; cover?: ReactNode; isOn?: boolean; isTarget?: boolean; depth?: number; aside?: ReactNode; onPress: () => void }) {
   const palette = usePalette();
@@ -92,7 +81,6 @@ export function Rail() {
   const palette = usePalette();
   const { isRoomy, rail, corner } = useLayout();
   const page = usePage();
-  const [section] = useSegments();
   const tree = useQuery(trpc.playlists.tree.queryOptions());
   const playing = usePlayer((state) => state.playing);
   const [closed, setClosed] = useState<ReadonlySet<number>>(new Set());
@@ -103,9 +91,9 @@ export function Rail() {
   const go = (to: (typeof pages)[number]["to"] | "/search" | "/settings" | `/playlist/${number}`) => {
     if (to === page) return;
     const tab = tabs.find((tab) => tab === to);
-    if (tab) openTab(router, tab);
-    else if (section === "(tabs)") router.push(to);
-    else router.replace(to);
+    if (tab) return openTab(router, tab);
+    if (router.canDismiss()) router.dismissAll();
+    router.push(to);
   };
 
   const { folders = [], playlists = [] } = tree.data ?? {};

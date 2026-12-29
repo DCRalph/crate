@@ -1,4 +1,4 @@
-import { useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react-native";
 import { findNodeHandle, StyleSheet, Text, View } from "react-native";
@@ -34,6 +34,8 @@ function Grip({ cargo, onHeld, children }: Held) {
   const isCarried = useDrag((state) => state.key === key);
   const start = (x: number, y: number) => pickUp(cargo, key, x, y);
   const view = useRef<View>(null);
+  // Gone while it is carried (a row of the queue whose turn came), its gesture may never say that it ended.
+  useEffect(() => () => void (useDrag.getState().key === key && letFall()), [key]);
   const end = () => {
     if (!putDown(queryClient)) onHeld?.(findNodeHandle(view.current));
   };

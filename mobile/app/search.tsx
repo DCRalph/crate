@@ -11,7 +11,7 @@ import { RowLight } from "@/components/light";
 import { AlbumTile } from "@/components/tile";
 import { TrackList } from "@/components/track-list";
 import { Inset, Note, SectionHeading } from "@/components/ui";
-import { useTRPC } from "@/lib/api";
+import { useTRPC, whyNot } from "@/lib/api";
 import { useLayout } from "@/lib/layout";
 import { deck, font, radius, space } from "@/lib/theme";
 
@@ -63,10 +63,10 @@ export default function SearchPage() {
         </View>
         {found.isError && query ? (
           <View style={{ paddingHorizontal: space.lg }}>
-            <Note>Couldn&apos;t reach the server.</Note>
+            <Note>{whyNot(found.error)}</Note>
           </View>
         ) : null}
-        {data && !data.albums.length && !data.tracks.length ? (
+        {data && !found.isPlaceholderData && !data.albums.length && !data.tracks.length ? (
           <View style={{ paddingHorizontal: space.lg }}>
             <Note>{`Nothing matches “${query}”.`}</Note>
           </View>

@@ -7,7 +7,7 @@ import { Screen } from "@/components/screen";
 import { useHeaderSpace, useScroll } from "@/components/screen-header";
 import { TrackList } from "@/components/track-list";
 import { Note, Segments } from "@/components/ui";
-import { useTRPC } from "@/lib/api";
+import { useTRPC, whyNot } from "@/lib/api";
 import { space } from "@/lib/theme";
 import type { PlayRange } from "~/lib/most-played";
 
@@ -37,7 +37,7 @@ export default function MostPlayed() {
           <TrackList tracks={tracks} plays={plays} showCover from={`most-played:${range}`} />
         ) : list.isPending ? null : (
           <View>
-            <Note>{list.isError ? "Couldn't reach the server." : "Nothing played in this time yet."}</Note>
+            <Note>{list.isError ? whyNot(list.error) : "Nothing played in this time yet."}</Note>
           </View>
         )}
       </Animated.ScrollView>

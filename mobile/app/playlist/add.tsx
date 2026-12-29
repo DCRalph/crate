@@ -1,16 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { Plus } from "lucide-react-native";
 import { Pressable, ScrollView, Text, View } from "react-native";
 
 import { Card, Cover, Key, Note } from "@/components/ui";
-import { useTRPC } from "@/lib/api";
+import { useTRPC, whyNot } from "@/lib/api";
 import { count } from "@/lib/format";
 import { bad, font, ink, ink2, space, usePalette } from "@/lib/theme";
 
 /** Puts one track (`trackId`) in a playlist: touch one of the playlists this person may change, or start a new one with it. */
 export default function AddToPlaylist() {
   const router = useRouter();
+  const navigation = useNavigation();
   const palette = usePalette();
   const trpc = useTRPC();
   const queryClient = useQueryClient();
@@ -22,7 +23,8 @@ export default function AddToPlaylist() {
     trpc.playlists.addTracks.mutationOptions({
       onSuccess: async () => {
         await queryClient.invalidateQueries(trpc.playlists.pathFilter());
-        router.back();
+        // Unless the sheet was put away already: that would close the page under it.
+        if (navigation.isFocused()) router.back();
       },
     }),
   );
@@ -30,7 +32,11 @@ export default function AddToPlaylist() {
   return (
     <ScrollView style={{ flex: 1, backgroundColor: palette.cab }} contentContainerStyle={{ padding: space.xl, gap: space.lg }}>
       <Text style={{ fontFamily: font.title, fontSize: 30, color: palette.chrome, textTransform: "uppercase" }}>Add to a playlist</Text>
-      {add.error ? <Text style={{ fontFamily: font.medium, fontSize: 14, color: bad }}>{add.error.message}</Text> : null}
+      {add.error ? (
+        <Card style={{ padding: space.lg }}>
+          <Text style={{ fontFamily: font.medium, fontSize: 14, color: bad }}>{whyNot(add.error)}</Text>
+        </Card>
+      ) : null}
       {playlists.length ? (
         <Card>
           {playlists.map((playlist, index) => (
@@ -53,7 +59,7 @@ export default function AddToPlaylist() {
           ))}
         </Card>
       ) : tree.isPending ? null : (
-        <Note>{tree.isError ? "Couldn't reach the server." : "No playlists of yours to add to yet."}</Note>
+        <Note>{tree.isError ? whyNot(tree.error) : "No playlists of yours to add to yet."}</Note>
       )}
       <View style={{ flexDirection: "row", gap: space.sm }}>
         <Key tone="brand" icon={Plus} label="New playlist" onPress={() => router.replace({ pathname: "/playlist/new", params: { trackId: String(trackId) } })} />

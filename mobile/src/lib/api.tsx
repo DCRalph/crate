@@ -1,11 +1,14 @@
 import { useState, type ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createTRPCClient, httpBatchLink, httpLink, splitLink, type TRPCClient } from "@trpc/client";
+import { focusManager, onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createTRPCClient, httpBatchLink, httpLink, isTRPCClientError, splitLink, type TRPCClient } from "@trpc/client";
 import type { inferRouterOutputs } from "@trpc/server";
 import { createTRPCContext } from "@trpc/tanstack-react-query";
+import { addNetworkStateListener } from "expo-network";
+import { AppState } from "react-native";
 import superjson from "superjson";
 
 import type { AppRouter } from "~/server/api/root";
+import { device } from "./layout";
 import { authHeaders, type Server } from "./servers";
 
 /**
@@ -44,16 +47,34 @@ export function clientFor(server: Server) {
   return client;
 }
 
+/** Why the server's answer didn't come, for the person. */
+export function whyNot(error: unknown) {
+  if (!isTRPCClientError<AppRouter>(error)) return "That didn't work.";
+  if (error.data?.code === "UNAUTHORIZED") return `The server has signed this ${device} out. Add the server again to pair it.`;
+  return error.data ? error.message : "Couldn't reach the server.";
+}
+
+// What is on screen is asked for again when the app is come back to and when the phone is back on a network, if it is older than `staleTime`. In a browser these are known without being told.
+focusManager.setEventListener((setFocused) => {
+  const returned = AppState.addEventListener("change", (state) => setFocused(state === "active"));
+  return () => returned.remove();
+});
+onlineManager.setEventListener((setOnline) => {
+  const changed = addNetworkStateListener((state) => setOnline(state.isConnected ?? true));
+  return () => changed.remove();
+});
+
 /**
- * Everything under it talks to `server`. Give it the server's id as its key,
- * so changing server starts with nothing remembered from the last one.
+ * Everything under it talks to `server`. Give it the server's token as its key,
+ * so changing server, or pairing with one again, starts with nothing remembered.
  */
 export function ServerProvider({ server, children }: { server: Server; children: ReactNode }) {
   const [queryClient] = useState(
     () =>
       new QueryClient({
         // A phone changes network all the time, so what is on screen is kept and refreshed when it is back.
-        defaultOptions: { queries: { staleTime: 30_000, retry: 1, refetchOnReconnect: true } },
+        // Asked even with no connection, so a page can say it couldn't reach the server instead of waiting for one.
+        defaultOptions: { queries: { staleTime: 30_000, retry: 1, networkMode: "always", refetchOnReconnect: true }, mutations: { networkMode: "always" } },
       }),
   );
   return (

@@ -113,5 +113,5 @@ const styles = StyleSheet.create({
   row: { height: rowHeight, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14 },
   number: { flexDirection: "row", alignItems: "center", gap: 7, width: numberWidth },
   cover: { width: 34, borderRadius: 3 },
-  figure: { width: 44, fontFamily: font.body, fontSize: 14, fontVariant: ["tabular-nums"], textAlign: "right" },
+  figure: { minWidth: 44, fontFamily: font.body, fontSize: 14, fontVariant: ["tabular-nums"], textAlign: "right" },
 });

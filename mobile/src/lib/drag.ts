@@ -5,7 +5,7 @@ import { Alert, type FlatList, type View } from "react-native";
 import { makeMutable } from "react-native-reanimated";
 import { create } from "zustand";
 
-import { clientFor, type Track } from "./api";
+import { clientFor, whyNot, type Track } from "./api";
 import { cargoName, tracksOf, type Cargo } from "./cargo";
 import { count } from "./format";
 import { say } from "./notice";
@@ -128,7 +128,7 @@ export function putDown(queryClient: QueryClient) {
   clearInterval(scrolling);
   useDrag.setState({ cargo: null, key: null, over: null });
   if (Math.hypot(at.x - from.x, at.y - from.y) < still) return false;
-  if (cargo && over) void land(cargo, over, queryClient).catch((failure: unknown) => Alert.alert(`Couldn't add ${cargoName(cargo)}`, failure instanceof Error ? failure.message : "Try again."));
+  if (cargo && over) void land(cargo, over, queryClient).catch((failure: unknown) => Alert.alert(`Couldn't add ${cargoName(cargo)}`, whyNot(failure)));
   return true;
 }
 
